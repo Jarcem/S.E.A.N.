@@ -1,0 +1,136 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+)
+
+const turnCols = "id,session_id,turn_seq,conclusion_digest,content,content_ref,content_hash,project_id,knowledge_domain,post_id,tool_call_summary,artifact_refs,status,created_at"
+
+func scanTurn(sc rowScanner) (domain.TurnConclusion, error) {
+	var t domain.TurnConclusion
+	var refs string
+	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.ConclusionDigest, &t.Content, &t.ContentRef, &t.ContentHash, &t.ProjectID, &t.KnowledgeDomain, &t.PostID, &t.ToolCallSummary, &refs, &t.Status, &t.CreatedAt)
+	if err != nil {
+		return t, err
+	}
+	_ = json.Unmarshal([]byte(refs), &t.ArtifactRefs)
+	return t, nil
+}
+
+func (s *Store) GetTurnConclusionBySessionSeq(ctx context.Context, sessionID string, turnSeq int) (domain.TurnConclusion, error) {
+	t, err := scanTurn(s.queryRow(ctx, "SELECT "+turnCols+" FROM turn_conclusion WHERE session_id = ? AND turn_seq = ?", sessionID, turnSeq))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+// InsertTurnConclusionIfAbsent is idempotent for identical content and returns
+// ErrConflict for the same (session_id, turn_seq) with different content.
+func (s *Store) InsertTurnConclusionIfAbsent(ctx context.Context, t domain.TurnConclusion) (domain.TurnConclusion, bool, error) {
+	existing, err := s.GetTurnConclusionBySessionSeq(ctx, t.SessionID, t.TurnSeq)
+	if err == nil {
+		if existing.ContentHash != t.ContentHash {
+			return existing, false, ErrConflict
+		}
+		return existing, false, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return t, false, err
+	}
+	refs, _ := json.Marshal(t.ArtifactRefs)
+	if t.ArtifactRefs == nil {
+		refs = []byte("[]")
+	}
+	_, err = s.exec(ctx, "INSERT INTO turn_conclusion("+turnCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.ConclusionDigest, t.Content, t.ContentRef, t.ContentHash, t.ProjectID, t.KnowledgeDomain, t.PostID, t.ToolCallSummary, string(refs), t.Status, t.CreatedAt)
+	if err != nil {
+		// Handle a racing duplicate insert.
+		existing, gerr := s.GetTurnConclusionBySessionSeq(ctx, t.SessionID, t.TurnSeq)
+		if gerr == nil {
+			if existing.ContentHash != t.ContentHash {
+				return existing, false, ErrConflict
+			}
+			return existing, false, nil
+		}
+		return t, false, fmt.Errorf("insert turn conclusion: %w", err)
+	}
+	return t, true, nil
+}
+
+func (s *Store) SetTurnConclusionStatus(ctx context.Context, id, status string) error {
+	_, err := s.exec(ctx, "UPDATE turn_conclusion SET status = ? WHERE id = ?", status, id)
+	return err
+}
+
+const taskCols = "id,session_id,turn_seq,api_key_id,status,error_message,created_at,updated_at"
+
+func scanDistillTask(sc rowScanner) (domain.DistillationTask, error) {
+	var t domain.DistillationTask
+	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.APIKeyID, &t.Status, &t.ErrorMessage, &t.CreatedAt, &t.UpdatedAt)
+	return t, err
+}
+
+func (s *Store) InsertDistillationTask(ctx context.Context, t domain.DistillationTask) error {
+	_, err := s.exec(ctx, "INSERT INTO distillation_task("+taskCols+") VALUES(?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.APIKeyID, t.Status, t.ErrorMessage, t.CreatedAt, t.UpdatedAt)
+	return err
+}
+
+func (s *Store) GetDistillationTask(ctx context.Context, id string) (domain.DistillationTask, error) {
+	t, err := scanDistillTask(s.queryRow(ctx, "SELECT "+taskCols+" FROM distillation_task WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+func (s *Store) FindDistillationTask(ctx context.Context, sessionID string, turnSeq int) (domain.DistillationTask, error) {
+	t, err := scanDistillTask(s.queryRow(ctx, "SELECT "+taskCols+" FROM distillation_task WHERE session_id = ? AND turn_seq = ? ORDER BY created_at DESC LIMIT 1", sessionID, turnSeq))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+func (s *Store) UpdateDistillationTask(ctx context.Context, t domain.DistillationTask) error {
+	_, err := s.exec(ctx, "UPDATE distillation_task SET status=?, error_message=?, updated_at=? WHERE id=?", t.Status, t.ErrorMessage, t.UpdatedAt, t.ID)
+	return err
+}
+
+func (s *Store) ListDistillationTasks(ctx context.Context, statuses []string, limit int) ([]domain.DistillationTask, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{}
+	q := "SELECT " + taskCols + " FROM distillation_task"
+	if len(statuses) > 0 {
+		q += " WHERE status IN (" + placeholders(len(statuses)) + ")"
+		for _, v := range statuses {
+			args = append(args, v)
+		}
+	}
+	q += " ORDER BY created_at, id LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.DistillationTask{}
+	for rows.Next() {
+		t, err := scanDistillTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func validStatus(status string) bool { return strings.TrimSpace(status) != "" }

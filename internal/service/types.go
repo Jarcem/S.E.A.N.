@@ -1,0 +1,49 @@
+package service
+
+import (
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+)
+
+type SearchOptions struct {
+	ProjectID         string `json:"project_id,omitempty"`
+	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
+	PostID            string `json:"post_id,omitempty"`
+	TopK              int    `json:"top_k,omitempty"`
+	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
+	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
+}
+
+type SearchItem struct {
+	KnowledgeID     string            `json:"knowledge_id"`
+	NodeID          string            `json:"node_id"`
+	Title           string            `json:"title"`
+	Summary         string            `json:"summary"`
+	Score           float64           `json:"score"`
+	VectorScore     float64           `json:"vector_score,omitempty"`
+	BM25Score       float64           `json:"bm25_score,omitempty"`
+	ActivationScore float64           `json:"activation_score"`
+	SourceType      string            `json:"source_type"`
+	Confidence      float64           `json:"confidence"`
+	ACLPolicyID     string            `json:"acl_policy_id"`
+	Status          string            `json:"status"`
+	ValidTo         *string           `json:"valid_to,omitempty"`
+	Evidence        []domain.Evidence `json:"evidence"`
+}
+
+type SearchResponse struct {
+	Results           []SearchItem `json:"results"`
+	Total             int          `json:"total"`
+	HasMore           bool         `json:"has_more"`
+	ActivationTraceID *string      `json:"activation_trace_id"`
+}
+
+type domainView struct {
+	Knowledge domain.Knowledge
+	Chunk     domain.KnowledgeChunk
+}
+
+type domainEvidence = domain.Evidence
+
+func domainAudit(actor, action, resourceType, resourceID, aclID, decision, detail string) domain.AuditEvent {
+	return domain.AuditEvent{Actor: actor, ActorType: "api_key", Action: action, ResourceType: resourceType, ResourceID: resourceID, ACLPolicyID: aclID, Decision: decision, Detail: detail}
+}

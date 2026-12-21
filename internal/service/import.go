@@ -1,0 +1,289 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/ingest"
+	"github.com/Jarcem/S.E.A.N/internal/search"
+)
+
+type SourceImportInput struct {
+	Filename        string
+	Data            []byte
+	SourceURL       string
+	ProjectID       string
+	KnowledgeDomain string
+	ACLPolicyID     string
+	Actor           string
+}
+
+func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+func truncateRunes(s string, n int) string {
+	if n <= 0 || utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n]) + "…"
+}
+
+func (s *Service) StartSourceImport(ctx context.Context, in SourceImportInput) (domain.SourceDocument, domain.SourceImportJob, error) {
+	filename := filepath.Base(strings.TrimSpace(in.Filename))
+	data := in.Data
+	var mime, sourceType string
+	if strings.TrimSpace(in.SourceURL) != "" && len(data) == 0 {
+		b, ct, fn, err := downloadSource(ctx, in.SourceURL)
+		if err != nil {
+			return domain.SourceDocument{}, domain.SourceImportJob{}, err
+		}
+		data, mime = b, ct
+		if filename == "" || filename == "." {
+			filename = fn
+		}
+		sourceType = "url"
+	} else {
+		sourceType = "upload"
+	}
+	if filename == "" || filename == "." {
+		filename = "untitled.txt"
+	}
+	if len(data) == 0 {
+		return domain.SourceDocument{}, domain.SourceImportJob{}, errors.New("empty source content")
+	}
+	if in.ProjectID == "" {
+		return domain.SourceDocument{}, domain.SourceImportJob{}, errors.New("project_id is required")
+	}
+	if in.KnowledgeDomain == "" {
+		return domain.SourceDocument{}, domain.SourceImportJob{}, errors.New("knowledge_domain is required")
+	}
+	if in.ACLPolicyID == "" {
+		return domain.SourceDocument{}, domain.SourceImportJob{}, errors.New("acl policy is required")
+	}
+	now := domain.Now()
+	doc := domain.SourceDocument{ID: domain.NewID("src"), OriginalFilename: filename, SourceURL: in.SourceURL, SourceType: sourceType, ContentHash: sha256Hex(data), MimeType: mime, SizeBytes: int64(len(data)), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, ACLPolicyID: in.ACLPolicyID, Status: "active", CreatedBy: in.Actor, CreatedAt: now, UpdatedAt: now}
+	rawDir := filepath.Join(s.Cfg.DataDir, "sources")
+	if err := os.MkdirAll(rawDir, 0o755); err != nil {
+		return doc, domain.SourceImportJob{}, err
+	}
+	doc.RawFileRef = filepath.Join(rawDir, doc.ID+".blob")
+	if err := os.WriteFile(doc.RawFileRef, data, 0o600); err != nil {
+		return doc, domain.SourceImportJob{}, err
+	}
+	if err := s.St.InsertSourceDocument(ctx, doc); err != nil {
+		_ = os.Remove(doc.RawFileRef)
+		return doc, domain.SourceImportJob{}, err
+	}
+	job := domain.SourceImportJob{ID: domain.NewID("job"), SourceDocumentID: doc.ID, Status: "queued", TriggeredBy: in.Actor, CreatedAt: now}
+	if err := s.St.InsertImportJob(ctx, job); err != nil {
+		return doc, job, err
+	}
+	go func(id string) { _ = s.ProcessImportJob(context.Background(), id) }(job.ID)
+	return doc, job, nil
+}
+
+func downloadSource(ctx context.Context, rawURL string) ([]byte, string, string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("invalid source_url: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, "", "", errors.New("source_url must use http or https")
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("download source: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", "", fmt.Errorf("download source: HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 100<<20+1))
+	if err != nil {
+		return nil, "", "", err
+	}
+	if len(data) > 100<<20 {
+		return nil, "", "", errors.New("source exceeds 100 MiB")
+	}
+	filename := path.Base(u.Path)
+	if filename == "/" || filename == "." {
+		filename = "remote-source"
+	}
+	return data, resp.Header.Get("Content-Type"), filename, nil
+}
+
+func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
+	job, err := s.St.GetImportJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	if job.Status == "ready" {
+		return nil
+	}
+	doc, err := s.St.GetSourceDocument(ctx, job.SourceDocumentID)
+	if err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	now := domain.Now()
+	job.Attempt++
+	job.StartedAt = &now
+	job.Status = "parsing"
+	job.ErrorMessage = ""
+	if err := s.St.UpdateImportJob(ctx, job); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(doc.RawFileRef)
+	if err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	parsed, err := ingest.Parse(doc.OriginalFilename, data)
+	if err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	text := strings.TrimSpace(parsed.Text)
+	if text == "" {
+		return s.failJob(ctx, job, errors.New("parsed document has no extractable text"))
+	}
+	job.Status = "chunking"
+	_ = s.St.UpdateImportJob(ctx, job)
+	pieces := ingest.Chunk(text, 1000, 150)
+	if len(pieces) == 0 {
+		return s.failJob(ctx, job, errors.New("no chunks produced"))
+	}
+	kID := domain.NewID("k")
+	now = domain.Now()
+	title := strings.TrimSuffix(doc.OriginalFilename, filepath.Ext(doc.OriginalFilename))
+	if strings.TrimSpace(title) == "" {
+		title = doc.OriginalFilename
+	}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: truncateRunes(title, 200), Summary: truncateRunes(text, 1200), ProjectID: doc.ProjectID, KnowledgeDomain: doc.KnowledgeDomain, ACLPolicyID: doc.ACLPolicyID, Status: "active", Confidence: 0.8, SourceType: "rag", SourceDocumentID: doc.ID, Version: 1, CreatedAt: now, UpdatedAt: now}
+	if k.Confidence < s.MVP.ConfidencePublish {
+		k.Confidence = s.MVP.ConfidencePublish
+	}
+	chunks := make([]domain.KnowledgeChunk, 0, len(pieces))
+	evs := make([]domain.Evidence, 0, len(pieces))
+	for i, p := range pieces {
+		vec64 := s.Embedder.Embed(p)
+		vec := make([]float32, len(vec64))
+		for j := range vec64 {
+			vec[j] = float32(vec64[j])
+		}
+		ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: i, Content: p, ContentHash: sha256Hex([]byte(p)), Embedding: vec, ACLPolicyID: doc.ACLPolicyID, SourceDocID: doc.ID}
+		chunks = append(chunks, ch)
+		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, ChunkID: ch.ID, EvidenceType: "doc", RefPath: doc.OriginalFilename, Quote: truncateRunes(p, 300)})
+	}
+	job.Status = "indexing"
+	_ = s.St.UpdateImportJob(ctx, job)
+	if err := s.St.DeleteKnowledgeBySource(ctx, doc.ID); err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	if err := s.St.SaveKnowledgeBundle(ctx, k, chunks, evs, doc.CreatedBy); err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	if err := s.connectKnowledge(ctx, k, chunks); err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	fin := domain.Now()
+	job.Status = "ready"
+	job.FinishedAt = &fin
+	job.ErrorMessage = ""
+	if err := s.St.UpdateImportJob(ctx, job); err != nil {
+		return err
+	}
+	_ = s.St.UpdateSourceDocumentStatus(ctx, doc.ID, "active")
+	_ = s.audit(ctx, "system", "source_import", "source_document", doc.ID, doc.ACLPolicyID, "allow", fmt.Sprintf("job=%s knowledge=%s", job.ID, k.ID))
+	return nil
+}
+
+func (s *Service) failJob(ctx context.Context, job domain.SourceImportJob, cause error) error {
+	fin := domain.Now()
+	job.Status = "failed"
+	job.FinishedAt = &fin
+	job.ErrorMessage = truncateRunes(cause.Error(), 2000)
+	_ = s.St.UpdateImportJob(ctx, job)
+	_ = s.audit(ctx, "system", "source_import", "source_document", job.SourceDocumentID, "", "deny", cause.Error())
+	return cause
+}
+
+func (s *Service) ReindexSource(ctx context.Context, id, actor string) (domain.SourceImportJob, error) {
+	job, err := s.St.ReindexSource(ctx, id, actor)
+	if err != nil {
+		return job, err
+	}
+	go func(jid string) { _ = s.ProcessImportJob(context.Background(), jid) }(job.ID)
+	return job, nil
+}
+
+func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chunks []domain.KnowledgeChunk) error {
+	if len(chunks) == 0 {
+		return nil
+	}
+	_ = s.St.UpsertActivationNode(ctx, k.ID, "knowledge")
+	// Embedding-based explicit links (a conservative bootstrap before Hebbian learning).
+	all, err := s.St.ListAllKnowledge(ctx)
+	if err != nil {
+		return err
+	}
+	vec := chunks[0].Embedding
+	type candidate struct {
+		id  string
+		sim float64
+	}
+	var top []candidate
+	for _, other := range all {
+		if other.ID == k.ID || other.ACLPolicyID != k.ACLPolicyID {
+			continue
+		}
+		oc, err := s.St.GetKnowledgeChunks(ctx, other.ID)
+		if err != nil || len(oc) == 0 {
+			continue
+		}
+		ov := oc[0].Embedding
+		if len(ov) != len(vec) {
+			continue
+		}
+		a := make([]float64, len(vec))
+		b := make([]float64, len(ov))
+		for i := range vec {
+			a[i] = float64(vec[i])
+			b[i] = float64(ov[i])
+		}
+		sim := search.CosineSimilarity(a, b)
+		if sim >= 0.55 {
+			top = append(top, candidate{other.ID, sim})
+		}
+	}
+	for i := 0; i < len(top); i++ {
+		for j := i + 1; j < len(top); j++ {
+			if top[j].sim > top[i].sim {
+				top[i], top[j] = top[j], top[i]
+			}
+		}
+	}
+	if len(top) > 3 {
+		top = top[:3]
+	}
+	for _, c := range top {
+		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: k.ID, DstID: c.id, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
+		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: c.id, DstID: k.ID, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
+	}
+	return nil
+}

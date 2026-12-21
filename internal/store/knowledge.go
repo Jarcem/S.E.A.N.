@@ -1,0 +1,281 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+)
+
+const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at"
+const chunkCols = "id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id"
+
+func scanKnowledge(sc rowScanner) (domain.Knowledge, error) {
+	var k domain.Knowledge
+	var vf, vt sql.NullString
+	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt)
+	k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
+	return k, err
+}
+
+func decodeEmbedding(b []byte) []float32 {
+	if len(b)%4 != 0 {
+		return nil
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return out
+}
+
+func encodeEmbedding(v []float32) []byte {
+	b := make([]byte, len(v)*4)
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(f))
+	}
+	return b
+}
+
+func scanChunk(sc rowScanner) (domain.KnowledgeChunk, error) {
+	var c domain.KnowledgeChunk
+	var emb []byte
+	err := sc.Scan(&c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
+	c.Embedding = decodeEmbedding(emb)
+	return c, err
+}
+
+func (s *Store) GetKnowledge(ctx context.Context, id string) (domain.Knowledge, error) {
+	k, err := scanKnowledge(s.queryRow(ctx, "SELECT "+knowledgeCols+" FROM knowledge WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return k, ErrNotFound
+	}
+	return k, err
+}
+
+func (s *Store) GetKnowledgeByNode(ctx context.Context, nodeID string) (domain.Knowledge, error) {
+	k, err := scanKnowledge(s.queryRow(ctx, "SELECT "+knowledgeCols+" FROM knowledge WHERE node_id = ?", nodeID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return k, ErrNotFound
+	}
+	return k, err
+}
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func (s *Store) ListKnowledge(ctx context.Context, aclIDs []string, projectID, domainName string, includeInactive bool) ([]domain.Knowledge, error) {
+	if len(aclIDs) == 0 {
+		return []domain.Knowledge{}, nil
+	}
+	args := make([]any, 0, len(aclIDs)+2)
+	args = append(args, aclIDsAsAny(aclIDs)...)
+	query := "SELECT " + knowledgeCols + " FROM knowledge WHERE acl_policy_id IN (" + placeholders(len(aclIDs)) + ")"
+	if !includeInactive {
+		query += " AND status IN ('active','provisional')"
+	}
+	if projectID != "" {
+		query += " AND project_id = ?"
+		args = append(args, projectID)
+	}
+	if domainName != "" {
+		query += " AND knowledge_domain = ?"
+		args = append(args, domainName)
+	}
+	query += " ORDER BY updated_at DESC, id DESC"
+	rows, err := s.query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Knowledge{}
+	for rows.Next() {
+		k, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func aclIDsAsAny(ids []string) []any {
+	out := make([]any, len(ids))
+	for i, v := range ids {
+		out[i] = v
+	}
+	return out
+}
+
+func (s *Store) ListAllKnowledge(ctx context.Context) ([]domain.Knowledge, error) {
+	rows, err := s.query(ctx, "SELECT "+knowledgeCols+" FROM knowledge ORDER BY updated_at DESC, id DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Knowledge{}
+	for rows.Next() {
+		k, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountKnowledge(ctx context.Context) (int, error) {
+	var n int
+	err := s.queryRow(ctx, "SELECT COUNT(*) FROM knowledge").Scan(&n)
+	return n, err
+}
+
+func (s *Store) GetKnowledgeChunks(ctx context.Context, knowledgeID string) ([]domain.KnowledgeChunk, error) {
+	rows, err := s.query(ctx, "SELECT "+chunkCols+" FROM knowledge_chunk WHERE knowledge_id = ? ORDER BY chunk_index", knowledgeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.KnowledgeChunk{}
+	for rows.Next() {
+		c, err := scanChunk(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+type SearchChunk struct {
+	Knowledge domain.Knowledge
+	Chunk     domain.KnowledgeChunk
+}
+
+// ListSearchableChunks returns candidate chunks after server-side ACL and
+// optional project/domain filtering.
+func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, projectID, domainName string) ([]SearchChunk, error) {
+	if len(aclIDs) == 0 {
+		return []SearchChunk{}, nil
+	}
+	args := make([]any, 0, len(aclIDs)+2)
+	args = append(args, aclIDsAsAny(aclIDs)...)
+	query := "SELECT " + prefixCols("k", knowledgeCols) + "," + prefixCols("c", chunkCols) + " FROM knowledge_chunk c JOIN knowledge k ON k.id = c.knowledge_id WHERE k.acl_policy_id IN (" + placeholders(len(aclIDs)) + ") AND k.status IN ('active','provisional')"
+	if projectID != "" {
+		query += " AND k.project_id = ?"
+		args = append(args, projectID)
+	}
+	if domainName != "" {
+		query += " AND k.knowledge_domain = ?"
+		args = append(args, domainName)
+	}
+	rows, err := s.query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SearchChunk{}
+	for rows.Next() {
+		var k domain.Knowledge
+		var c domain.KnowledgeChunk
+		var scopes struct{ dummy int }
+		_ = scopes
+		var vf, vt sql.NullString
+		var emb []byte
+		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
+		if err != nil {
+			return nil, err
+		}
+		k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
+		c.Embedding = decodeEmbedding(emb)
+		out = append(out, SearchChunk{Knowledge: k, Chunk: c})
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListKnowledgeChunksByACL(ctx context.Context, aclID string) ([]domain.KnowledgeChunk, error) {
+	rows, err := s.query(ctx, "SELECT c.id,c.knowledge_id,c.chunk_index,c.content,c.content_hash,c.embedding,c.acl_policy_id,c.page_no,c.source_doc_id FROM knowledge_chunk c WHERE c.acl_policy_id = ? ORDER BY c.knowledge_id,c.chunk_index", aclID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.KnowledgeChunk{}
+	for rows.Next() {
+		c, err := scanChunk(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SaveKnowledgeBundle inserts a new knowledge item, its first version, chunks,
+// and evidence in one transaction.
+func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chunks []domain.KnowledgeChunk, evidence []domain.Evidence, createdBy string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	commit := false
+	defer func() {
+		if !commit {
+			_ = tx.Rollback()
+		}
+	}()
+	q := s.q
+	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("insert knowledge: %w", err)
+	}
+	h := sha256.Sum256([]byte(k.Title + "\n" + k.Summary))
+	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge_version(id,knowledge_id,version,title,summary,content_hash,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)"), domain.NewID("kv"), k.ID, k.Version, k.Title, k.Summary, hex.EncodeToString(h[:]), "published", createdBy, k.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("insert knowledge version: %w", err)
+	}
+	for _, c := range chunks {
+		_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge_chunk("+chunkCols+") VALUES(?,?,?,?,?,?,?,?,?)"), c.ID, c.KnowledgeID, c.ChunkIndex, c.Content, c.ContentHash, encodeEmbedding(c.Embedding), c.ACLPolicyID, c.PageNo, c.SourceDocID)
+		if err != nil {
+			return fmt.Errorf("insert knowledge chunk: %w", err)
+		}
+	}
+	for _, e := range evidence {
+		_, err = tx.ExecContext(ctx, q("INSERT INTO evidence(id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote) VALUES(?,?,?,?,?,?,?)"), e.ID, e.KnowledgeID, e.ChunkID, e.EvidenceType, e.RefPath, e.PageNo, e.Quote)
+		if err != nil {
+			return fmt.Errorf("insert evidence: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	commit = true
+	return nil
+}
+
+func (s *Store) GetEvidenceForKnowledge(ctx context.Context, knowledgeID string) ([]domain.Evidence, error) {
+	rows, err := s.query(ctx, "SELECT id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote FROM evidence WHERE knowledge_id = ? ORDER BY id", knowledgeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Evidence{}
+	for rows.Next() {
+		var e domain.Evidence
+		if err := rows.Scan(&e.ID, &e.KnowledgeID, &e.ChunkID, &e.EvidenceType, &e.RefPath, &e.PageNo, &e.Quote); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

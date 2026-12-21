@@ -1,0 +1,8 @@
+# build output
+/sean.exe
+/sean
+/sean.test
+/coverage.out
+/data/
+/.env
+*.local

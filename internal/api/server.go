@@ -1,0 +1,304 @@
+// Package api implements SEAN's HTTP API, MCP endpoint and embedded admin UI.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/service"
+	"github.com/Jarcem/S.E.A.N/internal/store"
+)
+
+const sessionCookie = "sean_session"
+
+type Server struct {
+	Svc               *service.Service
+	St                *store.Store
+	Cfg               config.Config
+	Auth              *auth.Enforcer
+	Sessions          *auth.SessionStore
+	Mux               *http.ServeMux
+	BootstrapAdminKey string // only kept in memory for tests/first-run tooling, never serialized
+}
+
+type ctxKey string
+
+const principalKey ctxKey = "principal"
+
+type apiError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *apiError) Error() string   { return e.Message }
+func badRequest(msg string) error   { return &apiError{400, "E4001", msg} }
+func unauthorized(msg string) error { return &apiError{401, "E4011", msg} }
+func forbidden(msg string) error    { return &apiError{403, "E4031", msg} }
+func notFound(msg string) error     { return &apiError{404, "E4041", msg} }
+func conflict(msg string) error     { return &apiError{409, "E4091", msg} }
+
+func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.Config) (*Server, error) {
+	acls, err := st.ListACLs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(acls) == 0 {
+		_, err = st.EnsureDefaultACL(ctx)
+		if err != nil {
+			return nil, err
+		}
+		acls, _ = st.ListACLs(ctx)
+	}
+	ids := make([]string, 0, len(acls))
+	for _, a := range acls {
+		ids = append(ids, a.ID)
+	}
+	enf, err := auth.NewEnforcerWithDefaults(ids...)
+	if err != nil {
+		return nil, fmt.Errorf("create enforcer: %w", err)
+	}
+	s := &Server{Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux()}
+	s.register()
+	if err := s.ensureBootstrapAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		s.Mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) ensureBootstrapAdmin(ctx context.Context) error {
+	n, err := s.St.CountAPIKeys(ctx)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	acl, err := s.St.EnsureDefaultACL(ctx)
+	if err != nil {
+		return err
+	}
+	raw := s.Cfg.BootstrapKey
+	if raw == "" {
+		k, err := auth.GenerateAPIKey()
+		if err != nil {
+			return err
+		}
+		raw = k.Raw
+	}
+	h, err := auth.HashAPIKey(raw)
+	if err != nil {
+		return err
+	}
+	k := domainKey("admin", acl.ID, h)
+	if err := s.St.InsertAPIKey(ctx, k); err != nil {
+		return err
+	}
+	s.BootstrapAdminKey = raw
+	if s.Cfg.BootstrapKey == "" {
+		path := filepath.Join(s.Cfg.DataDir, "bootstrap_admin_key.txt")
+		if err := os.MkdirAll(s.Cfg.DataDir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(raw+"\n"), 0o600); err != nil {
+			return err
+		}
+		log.Printf("sean: bootstrap admin key written to %s (shown once; protect this file)", path)
+	}
+	return nil
+}
+
+func (s *Server) register() {
+	s.Mux.HandleFunc("GET /health", s.handleHealth)
+	s.Mux.HandleFunc("GET /ready", s.handleReady)
+	s.Mux.HandleFunc("POST /api/admin/session", s.handleLogin)
+	s.Mux.HandleFunc("DELETE /api/admin/session", s.handleLogout)
+	s.Mux.HandleFunc("GET /api/admin/me", s.adminHandler(s.handleMe))
+	s.Mux.HandleFunc("GET /api/admin/api-keys", s.adminHandler(s.handleListKeys))
+	s.Mux.HandleFunc("POST /api/admin/api-keys", s.adminHandler(s.handleCreateKey))
+	s.Mux.HandleFunc("POST /api/admin/api-keys/{id}/revoke", s.adminHandler(s.handleRevokeKey))
+	s.Mux.HandleFunc("POST /api/admin/role-bindings", s.adminHandler(s.handleUpdateRole))
+	s.Mux.HandleFunc("GET /api/admin/acl-policies", s.adminHandler(s.handleListACLs))
+	s.Mux.HandleFunc("POST /api/admin/acl-policies", s.adminHandler(s.handleCreateACL))
+	s.Mux.HandleFunc("GET /api/sources", s.authHandler(s.handleListSources))
+	s.Mux.HandleFunc("POST /api/sources/import", s.authHandler(s.handleImport))
+	s.Mux.HandleFunc("GET /api/sources/imports/{id}", s.authHandler(s.handleGetImportJob))
+	s.Mux.HandleFunc("POST /api/sources/{id}/reindex", s.authHandler(s.handleReindex))
+	s.Mux.HandleFunc("GET /api/knowledge", s.authHandler(s.handleListKnowledge))
+	s.Mux.HandleFunc("GET /api/knowledge/{id}", s.authHandler(s.handleGetKnowledge))
+	s.Mux.HandleFunc("POST /api/knowledge", s.authHandler(s.handlePropose))
+	s.Mux.HandleFunc("GET /api/config/mvp", s.authHandler(s.handleGetMVPConfig))
+	s.Mux.HandleFunc("POST /api/config/mvp", s.adminHandler(s.handleSetMVPConfig))
+	s.Mux.HandleFunc("GET /api/config/activation", s.authHandler(s.handleGetActivation))
+	s.Mux.HandleFunc("POST /api/config/activation", s.adminHandler(s.handleSetActivation))
+	s.Mux.HandleFunc("GET /api/audit", s.adminHandler(s.handleAudit))
+	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))
+	s.registerMCP()
+	s.registerWeb()
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "0.1.0"})
+}
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if err := s.St.DB.PingContext(r.Context()); err != nil {
+		writeError(w, &apiError{503, "E5031", "database not ready"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"status": "ready", "db_backend": s.St.Backend, "search_backend": s.Cfg.SearchBackend})
+}
+
+func (s *Server) authHandler(next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.authenticate(r)
+		if err != nil {
+			s.writeAuthError(w, err)
+			return
+		}
+		next(w, r, p)
+	}
+}
+func (s *Server) adminHandler(next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
+	return s.authHandler(func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if p.Role != "admin" {
+			writeError(w, forbidden("admin role required"))
+			return
+		}
+		next(w, r, p)
+	})
+}
+func (s *Server) writeAuthError(w http.ResponseWriter, err error) {
+	writeError(w, unauthorized("invalid or missing credentials"))
+	_ = err
+}
+func (s *Server) authenticate(r *http.Request) (auth.Principal, error) {
+	if raw := bearer(r); raw != "" {
+		return s.authenticateKey(r.Context(), raw)
+	}
+	if raw := strings.TrimSpace(r.Header.Get("X-API-Key")); raw != "" {
+		return s.authenticateKey(r.Context(), raw)
+	}
+	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		if sess, ok := s.Sessions.Get(c.Value); ok && !sess.Expired(time.Now()) && sess.Principal.IsActive(time.Now()) {
+			return sess.Principal, nil
+		}
+	}
+	return auth.Principal{}, errors.New("missing credentials")
+}
+func bearer(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if strings.HasPrefix(strings.ToLower(h), "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+func (s *Server) authenticateKey(ctx context.Context, raw string) (auth.Principal, error) {
+	fp := auth.Fingerprint(raw)
+	cands, err := s.St.FindAPIKeysByFingerprint(ctx, fp)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	for _, k := range cands {
+		ok, err := auth.VerifyAPIKey(raw, k.KeyHash)
+		if err != nil || !ok {
+			continue
+		}
+		p := auth.PrincipalFromAPIKey(k)
+		if !p.IsActive(time.Now()) {
+			return auth.Principal{}, errors.New("inactive or expired key")
+		}
+		_ = s.St.TouchAPIKey(ctx, k.ID)
+		return p, nil
+	}
+	return auth.Principal{}, errors.New("invalid api key")
+}
+func (s *Server) can(p auth.Principal, obj, act, tool string) bool {
+	ok, err := s.Auth.Allowed(p, p.ACLPolicyID, obj, act, tool)
+	if err != nil {
+		return false
+	}
+	return ok
+}
+func (s *Server) allowedACLIDs(p auth.Principal) []string {
+	acls, err := s.St.ListACLs(context.Background())
+	if err != nil {
+		return []string{p.ACLPolicyID}
+	}
+	ids := make([]string, 0, len(acls))
+	for _, a := range acls {
+		ids = append(ids, a.ID)
+	}
+	if p.Role == "admin" {
+		return ids
+	}
+	allowed, err := s.Auth.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, ids)
+	if err != nil {
+		return []string{p.ACLPolicyID}
+	}
+	// Always include the key's own policy if permitted to read.
+	if len(allowed) == 0 {
+		return []string{p.ACLPolicyID}
+	}
+	return allowed
+}
+func containsString(xs []string, v string) bool {
+	for _, x := range xs {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+func domainNow() string                { return domain.Now() }
+func domainNewID(prefix string) string { return domain.NewID(prefix) }
+func domainKey(name, aclID, hash string) domain.APIKey {
+	now := domainNow()
+	return domain.APIKey{ID: domainNewID("key"), KeyHash: hash, Name: name, Owner: "system", Role: "admin", ACLPolicyID: aclID, Status: "active", Scopes: []string{"*"}, CreatedAt: now}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func writeError(w http.ResponseWriter, err error) {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		ae = &apiError{500, "E5001", err.Error()}
+	}
+	writeJSON(w, ae.Status, map[string]any{"error": map[string]any{"code": ae.Code, "message": ae.Message}})
+}
+func readJSON(r *http.Request, dst any) error {
+	ct := r.Header.Get("Content-Type")
+	if ct != "" && !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		return badRequest("Content-Type must be application/json")
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	if err := dec.Decode(dst); err != nil {
+		return badRequest("invalid JSON: " + err.Error())
+	}
+	return nil
+}

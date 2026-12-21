@@ -1,0 +1,84 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+)
+
+// MVPConfig is the persisted, tunable M1 configuration. The seed is stored with
+// the generated values so a restart does not silently re-roll them.
+type MVPConfig struct {
+	Seed              int64   `json:"seed"`
+	SearchVector      float64 `json:"search_vector_weight"`
+	SearchBM25        float64 `json:"search_bm25_weight"`
+	SearchActivation  float64 `json:"search_activation_weight"`
+	ConfidencePublish float64 `json:"confidence_publish_threshold"`
+	ObservationHours  int     `json:"observation_window_hours"`
+	MergeWindowSec    int     `json:"merge_window_seconds"`
+	DailyTokenBudget  int     `json:"daily_token_budget"`
+	CircuitBreakerPct float64 `json:"circuit_breaker_failure_rate"`
+	M1ConfigVersion   int     `json:"version"`
+}
+
+func clamp(v, lo, hi float64) float64 { return max(lo, min(hi, v)) }
+
+// GenerateMVPConfig derives an initial configuration from a fixed seed. Safety
+// and permission constraints are never generated.
+func GenerateMVPConfig(seed int64) MVPConfig {
+	// PCG's two seeds are stable across runs and architectures.
+	r := rand.New(rand.NewPCG(uint64(seed), uint64(seed)^0x9e3779b97f4a7c15))
+	// Draw vector and BM25 weights, derive activation as the remainder so they sum to 1.
+	sv := 0.25 + r.Float64()*0.35
+	var sb float64 = 0.20 + r.Float64()*0.30
+	if sv+sb > 0.85 {
+		scale := 0.85 / (sv + sb)
+		sv, sb = sv*scale, sb*scale
+	}
+	return MVPConfig{
+		Seed:              seed,
+		SearchVector:      round3(sv),
+		SearchBM25:        round3(sb),
+		SearchActivation:  round3(1 - round3(sv) - round3(sb)),
+		ConfidencePublish: round3(0.55 + r.Float64()*0.30),
+		ObservationHours:  0 + r.IntN(72),
+		MergeWindowSec:    30 + r.IntN(271),
+		DailyTokenBudget:  50000 + r.IntN(150001),
+		CircuitBreakerPct: round3(0.15 + r.Float64()*0.30),
+		M1ConfigVersion:   1,
+	}
+}
+
+func round3(v float64) float64 { return float64(int64(v*1000+0.5)) / 1000 }
+
+func (c MVPConfig) Validate() error {
+	if c.SearchVector < 0 || c.SearchBM25 < 0 || c.SearchActivation < 0 {
+		return fmt.Errorf("search weights must be non-negative")
+	}
+	if sum := c.SearchVector + c.SearchBM25 + c.SearchActivation; sum < 0.99 || sum > 1.01 {
+		return fmt.Errorf("search weights must sum to 1 (got %.3f)", sum)
+	}
+	if c.ConfidencePublish <= 0 || c.ConfidencePublish > 1 {
+		return fmt.Errorf("confidence_publish_threshold must be in (0,1]")
+	}
+	if c.ObservationHours < 0 || c.MergeWindowSec < 0 || c.DailyTokenBudget < 0 {
+		return fmt.Errorf("windows and budgets must be non-negative")
+	}
+	if c.CircuitBreakerPct <= 0 || c.CircuitBreakerPct > 1 {
+		return fmt.Errorf("circuit_breaker_failure_rate must be in (0,1]")
+	}
+	return nil
+}
+
+func (c MVPConfig) JSON() string { b, _ := json.Marshal(c); return string(b) }
+
+func ParseMVPConfig(raw string) (MVPConfig, error) {
+	var c MVPConfig
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		return c, fmt.Errorf("parse mvp config: %w", err)
+	}
+	if err := c.Validate(); err != nil {
+		return c, err
+	}
+	return c, nil
+}

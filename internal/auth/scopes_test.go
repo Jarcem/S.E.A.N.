@@ -1,0 +1,245 @@
+package auth
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestParseScopes(t *testing.T) {
+	good := []struct {
+		name         string
+		raw          string
+		want         ScopeSet
+		unrestricted bool
+	}{
+		{"null", "null", nil, true},
+		{"empty bytes", "", nil, true},
+		{"whitespace bytes", "  \n\t ", nil, true},
+		{"empty array", "[]", nil, true},
+		{"wildcard", `["*"]`, ScopeSet{"*"}, true},
+		{"tools trimmed and deduped", `["search_knowledge", " get_knowledge ", "search_knowledge", ""]`, ScopeSet{"search_knowledge", "get_knowledge"}, false},
+		{"colon entries", `["knowledge:read", "iam:*"]`, ScopeSet{"knowledge:read", "iam:*"}, false},
+		{"wildcard among entries", `["search_knowledge", "*"]`, ScopeSet{"search_knowledge", "*"}, true},
+	}
+	for _, tc := range good {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseScopes([]byte(tc.raw))
+			if err != nil {
+				t.Fatalf("ParseScopes(%q): %v", tc.raw, err)
+			}
+			if !reflect.DeepEqual([]string(got), []string(tc.want)) {
+				t.Fatalf("ParseScopes(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+			if got.Unrestricted() != tc.unrestricted {
+				t.Fatalf("Unrestricted() = %v, want %v", got.Unrestricted(), tc.unrestricted)
+			}
+		})
+	}
+	bad := []string{
+		`{}`,
+		`"search_knowledge"`,
+		`[1]`,
+		`["search_knowledge",]`,
+		`not json`,
+		`[null]`,
+		`["a", 2]`,
+	}
+	for _, raw := range bad {
+		if got, err := ParseScopes([]byte(raw)); err == nil {
+			t.Errorf("ParseScopes(%q) = %v, want error", raw, got)
+		}
+	}
+}
+
+func TestScopeSetUnrestricted(t *testing.T) {
+	cases := []struct {
+		name   string
+		scopes ScopeSet
+		want   bool
+	}{
+		{"nil", nil, true},
+		{"empty", ScopeSet{}, true},
+		{"wildcard", ScopeSet{"*"}, true},
+		{"wildcard with entries", ScopeSet{"search_knowledge", " * "}, true},
+		{"one tool", ScopeSet{"search_knowledge"}, false},
+		{"empty string entry", ScopeSet{""}, false},
+		{"normalized empty", NewScopeSet([]string{" ", ""}), true},
+	}
+	for _, tc := range cases {
+		if got := tc.scopes.Unrestricted(); got != tc.want {
+			t.Errorf("%s: Unrestricted() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestScopeSetAllows(t *testing.T) {
+	cases := []struct {
+		name   string
+		scopes ScopeSet
+		req    ScopeRequest
+		want   bool
+	}{
+		{"nil unrestricted", nil, ScopeRequest{Tool: "search_knowledge", Action: "search"}, true},
+		{"empty unrestricted", ScopeSet{}, ScopeRequest{Action: "manage"}, true},
+		{"wildcard unrestricted", ScopeSet{"*"}, ScopeRequest{Tool: "anything"}, true},
+		{"wildcard among entries", ScopeSet{"search_knowledge", "*"}, ScopeRequest{Tool: "get_knowledge"}, true},
+		{"tool match with action", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "search_knowledge", Action: "search"}, true},
+		{"tool match tool-only", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "search_knowledge"}, true},
+		{"different tool denied", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "search_code", Action: "search"}, false},
+		{"action inferred from tool entry", ScopeSet{"search_knowledge"}, ScopeRequest{Action: "search"}, true},
+		{"different action denied", ScopeSet{"search_knowledge"}, ScopeRequest{Action: "read"}, false},
+		{"tool mismatch despite action", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "get_knowledge", Action: "search"}, false},
+		{"bare action", ScopeSet{"read"}, ScopeRequest{Tool: "get_knowledge", Action: "read"}, true},
+		{"bare action inferred from tool", ScopeSet{"read"}, ScopeRequest{Tool: "get_knowledge"}, true},
+		{"bare action other tool denied", ScopeSet{"read"}, ScopeRequest{Tool: "search_knowledge"}, false},
+		{"tool entry specific", ScopeSet{"get_knowledge"}, ScopeRequest{Tool: "get_knowledge", Action: "read"}, true},
+		{"tool entry not evidence", ScopeSet{"get_knowledge"}, ScopeRequest{Tool: "get_evidence", Action: "read"}, false},
+		{"tool entry allows read action", ScopeSet{"get_knowledge"}, ScopeRequest{Action: "read"}, true},
+		{"resource action via tool", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "get_knowledge"}, true},
+		{"resource action via evidence", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "get_evidence"}, true},
+		{"resource action wrong resource", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "get_code_context"}, false},
+		{"resource action explicit resource", ScopeSet{"knowledge:read"}, ScopeRequest{Resource: "knowledge", Action: "read"}, true},
+		{"resource action wrong explicit resource", ScopeSet{"knowledge:read"}, ScopeRequest{Resource: "code_repo", Action: "read"}, false},
+		{"resource action action-only", ScopeSet{"knowledge:read"}, ScopeRequest{Action: "read"}, true},
+		{"resource action wrong action", ScopeSet{"knowledge:read"}, ScopeRequest{Action: "search"}, false},
+		{"resource action tool wrong action", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "search_knowledge"}, false},
+		{"resource wildcard publish", ScopeSet{"knowledge:*"}, ScopeRequest{Resource: "knowledge", Action: "publish"}, true},
+		{"resource wildcard search", ScopeSet{"knowledge:*"}, ScopeRequest{Resource: "knowledge", Action: "search"}, true},
+		{"resource wildcard wrong resource", ScopeSet{"knowledge:*"}, ScopeRequest{Resource: "code_repo", Action: "search"}, false},
+		{"resource wildcard tool", ScopeSet{"knowledge:*"}, ScopeRequest{Tool: "get_knowledge"}, true},
+		{"resource wildcard code tool denied", ScopeSet{"knowledge:*"}, ScopeRequest{Tool: "search_code"}, false},
+		{"resource wildcard action-only", ScopeSet{"knowledge:*"}, ScopeRequest{Action: "read"}, true},
+		{"tool action pair", ScopeSet{"get_knowledge:read"}, ScopeRequest{Tool: "get_knowledge", Action: "read"}, true},
+		{"tool action pair other tool", ScopeSet{"get_knowledge:read"}, ScopeRequest{Tool: "get_evidence", Action: "read"}, false},
+		{"tool action pair tool-only", ScopeSet{"get_knowledge:read"}, ScopeRequest{Tool: "get_knowledge"}, true},
+		{"tool action pair action-only", ScopeSet{"get_knowledge:read"}, ScopeRequest{Action: "read"}, true},
+		{"tool action pair wrong action", ScopeSet{"get_knowledge:read"}, ScopeRequest{Action: "search"}, false},
+		{"iam manage resource", ScopeSet{"iam:manage"}, ScopeRequest{Resource: "iam", Action: "manage"}, true},
+		{"iam manage action-only", ScopeSet{"iam:manage"}, ScopeRequest{Action: "manage"}, true},
+		{"iam manage wrong resource", ScopeSet{"iam:manage"}, ScopeRequest{Resource: "config", Action: "manage"}, false},
+		{"iam manage explicit resource tool", ScopeSet{"iam:manage"}, ScopeRequest{Tool: "manage_api_key", Action: "manage", Resource: "iam"}, true},
+		{"iam manage unknown tool no resource", ScopeSet{"iam:manage"}, ScopeRequest{Tool: "manage_api_key", Action: "manage"}, false},
+		{"bare manage", ScopeSet{"manage"}, ScopeRequest{Action: "manage"}, true},
+		{"manage tool with action", ScopeSet{"manage"}, ScopeRequest{Tool: "manage_api_key", Action: "manage"}, true},
+		{"manage tool without action", ScopeSet{"manage"}, ScopeRequest{Tool: "manage_api_key"}, false},
+		{"unmatched entry", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "get_evidence", Action: "read", Resource: "knowledge"}, false},
+		{"tool entries do not leak across tools", ScopeSet{"get_evidence"}, ScopeRequest{Tool: "get_knowledge", Action: "read"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.scopes.Allows(tc.req); got != tc.want {
+				t.Errorf("Allows(%+v) = %v, want %v", tc.req, got, tc.want)
+			}
+			if got := ScopeAllows([]string(tc.scopes), tc.req); got != tc.want {
+				t.Errorf("ScopeAllows(%v, %+v) = %v, want %v", []string(tc.scopes), tc.req, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScopeSetAllowsAction(t *testing.T) {
+	cases := []struct {
+		name   string
+		scopes ScopeSet
+		action string
+		want   bool
+	}{
+		{"unrestricted", nil, "manage", true},
+		{"tool entry search", ScopeSet{"search_knowledge"}, ActionSearch, true},
+		{"tool entry not read", ScopeSet{"search_knowledge"}, ActionRead, false},
+		{"tool entry not propose", ScopeSet{"search_knowledge"}, ActionPropose, false},
+		{"resource read", ScopeSet{"knowledge:read"}, ActionRead, true},
+		{"resource not search", ScopeSet{"knowledge:read"}, ActionSearch, false},
+		{"resource wildcard", ScopeSet{"knowledge:*"}, ActionPublish, true},
+		{"resource wildcard read", ScopeSet{"knowledge:*"}, ActionRead, true},
+		{"bare action", ScopeSet{"read"}, ActionRead, true},
+		{"bare action not search", ScopeSet{"read"}, ActionSearch, false},
+		{"tool entry read", ScopeSet{"get_knowledge"}, ActionRead, true},
+		{"tool entry read not search", ScopeSet{"get_knowledge"}, ActionSearch, false},
+		{"wildcard", ScopeSet{"*"}, ActionManage, true},
+	}
+	for _, tc := range cases {
+		if got := tc.scopes.AllowsAction(tc.action); got != tc.want {
+			t.Errorf("%s: AllowsAction(%q) = %v, want %v", tc.name, tc.action, got, tc.want)
+		}
+	}
+}
+
+func TestScopeSetAllowsTool(t *testing.T) {
+	cases := []struct {
+		name   string
+		scopes ScopeSet
+		tool   string
+		want   bool
+	}{
+		{"unrestricted", nil, "anything", true},
+		{"tool match", ScopeSet{"search_knowledge"}, "search_knowledge", true},
+		{"other search tool denied", ScopeSet{"search_knowledge"}, "search_code", false},
+		{"other action tool denied", ScopeSet{"search_knowledge"}, "get_knowledge", false},
+		{"resource read covers get_knowledge", ScopeSet{"knowledge:read"}, "get_knowledge", true},
+		{"resource read covers get_evidence", ScopeSet{"knowledge:read"}, "get_evidence", true},
+		{"resource read does not cover code context", ScopeSet{"knowledge:read"}, "get_code_context", false},
+		{"resource read does not cover search", ScopeSet{"knowledge:read"}, "search_knowledge", false},
+		{"resource wildcard covers knowledge tools", ScopeSet{"knowledge:*"}, "search_knowledge", true},
+		{"resource wildcard covers evidence", ScopeSet{"knowledge:*"}, "get_evidence", true},
+		{"resource wildcard does not cover code tools", ScopeSet{"knowledge:*"}, "search_code", false},
+		{"bare action covers read tools", ScopeSet{"read"}, "get_knowledge", true},
+		{"bare action does not cover search tools", ScopeSet{"read"}, "search_knowledge", false},
+		{"tool entry", ScopeSet{"get_knowledge"}, "get_knowledge", true},
+		{"tool entry does not cover evidence", ScopeSet{"get_knowledge"}, "get_evidence", false},
+		{"tool action pair", ScopeSet{"get_knowledge:read"}, "get_knowledge", true},
+		{"tool action pair does not cover evidence", ScopeSet{"get_knowledge:read"}, "get_evidence", false},
+	}
+	for _, tc := range cases {
+		if got := tc.scopes.AllowsTool(tc.tool); got != tc.want {
+			t.Errorf("%s: AllowsTool(%q) = %v, want %v", tc.name, tc.tool, got, tc.want)
+		}
+	}
+}
+
+func TestLookupTool(t *testing.T) {
+	want := map[string]ToolSpec{
+		"search_knowledge":         {Action: ActionSearch, Resource: ResourceKnowledge},
+		"search_code":              {Action: ActionSearch, Resource: ResourceCodeRepo},
+		"get_knowledge":            {Action: ActionRead, Resource: ResourceKnowledge},
+		"get_evidence":             {Action: ActionRead, Resource: ResourceKnowledge},
+		"get_knowledge_lineage":    {Action: ActionRead, Resource: ResourceKnowledge},
+		"get_code_context":         {Action: ActionRead, Resource: ResourceCodeRepo},
+		"propose_knowledge":        {Action: ActionPropose, Resource: ResourceKnowledge},
+		"correct_knowledge":        {Action: ActionPropose, Resource: ResourceKnowledge},
+		"submit_distillation_task": {Action: ActionPropose, Resource: ResourceKnowledge},
+		"submit_turn_conclusion":   {Action: ActionPropose, Resource: ResourceKnowledge},
+		"commit_knowledge":         {Action: ActionPublish, Resource: ResourceKnowledge},
+		"expire_knowledge":         {Action: ActionPublish, Resource: ResourceKnowledge},
+		"request_decision":         {Action: ActionApprove, Resource: ResourceKnowledge},
+		"resolve_decision":         {Action: ActionApprove, Resource: ResourceKnowledge},
+	}
+	for name, spec := range want {
+		got, ok := LookupTool(name)
+		if !ok || got != spec {
+			t.Errorf("LookupTool(%q) = %+v, %v; want %+v, true", name, got, ok, spec)
+		}
+		act, ok := ToolAction(name)
+		if !ok || act != spec.Action {
+			t.Errorf("ToolAction(%q) = %q, %v; want %q, true", name, act, ok, spec.Action)
+		}
+	}
+	if spec, ok := LookupTool("analyze_change_impact"); ok {
+		t.Errorf("undocumented workflow tool must not be mapped: %+v", spec)
+	}
+	if _, ok := ToolAction("nope"); ok {
+		t.Error("unknown tool must not have an action")
+	}
+}
+
+func TestNewScopeSetCopiesAndNormalizes(t *testing.T) {
+	input := []string{" a ", "", "b", "a", "  "}
+	set := NewScopeSet(input)
+	if want := (ScopeSet{"a", "b"}); !reflect.DeepEqual(set, want) {
+		t.Fatalf("NewScopeSet = %v, want %v", set, want)
+	}
+	input[0] = "mutated"
+	if set[0] != "a" {
+		t.Fatalf("NewScopeSet must copy its input, got %v", set)
+	}
+}

@@ -1,0 +1,203 @@
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS acl_policy (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_key (
+  id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'rd-agent',
+  acl_policy_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  scopes TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  expires_at TEXT,
+  last_used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS role_binding (
+  id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  role TEXT NOT NULL,
+  acl_policy_id TEXT NOT NULL,
+  UNIQUE(subject, role, acl_policy_id)
+);
+
+CREATE TABLE IF NOT EXISTS source_document (
+  id TEXT PRIMARY KEY,
+  original_filename TEXT NOT NULL,
+  source_url TEXT NOT NULL DEFAULT '',
+  source_type TEXT NOT NULL DEFAULT 'upload',
+  content_hash TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  raw_file_ref TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  acl_policy_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS source_import_job (
+  id TEXT PRIMARY KEY,
+  source_document_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  attempt INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT NOT NULL DEFAULT '',
+  triggered_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS knowledge (
+  id TEXT PRIMARY KEY,
+  node_id TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  post_id TEXT NOT NULL DEFAULT '',
+  acl_policy_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'provisional',
+  confidence REAL NOT NULL DEFAULT 0.5,
+  source_type TEXT NOT NULL DEFAULT 'rag',
+  source_document_id TEXT NOT NULL DEFAULT '',
+  valid_from TEXT,
+  valid_to TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_version (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'published',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(knowledge_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunk (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  embedding BLOB,
+  acl_policy_id TEXT NOT NULL,
+  page_no INTEGER NOT NULL DEFAULT 0,
+  source_doc_id TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS evidence (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  chunk_id TEXT NOT NULL DEFAULT '',
+  evidence_type TEXT NOT NULL DEFAULT 'doc',
+  ref_path TEXT NOT NULL DEFAULT '',
+  page_no INTEGER NOT NULL DEFAULT 0,
+  quote TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS turn_conclusion (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  turn_seq INTEGER NOT NULL,
+  conclusion_digest TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  content_ref TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  post_id TEXT NOT NULL DEFAULT '',
+  tool_call_summary TEXT NOT NULL DEFAULT '',
+  artifact_refs TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'submitted',
+  created_at TEXT NOT NULL,
+  UNIQUE(session_id, turn_seq)
+);
+
+CREATE TABLE IF NOT EXISTS distillation_task (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  turn_seq INTEGER NOT NULL,
+  api_key_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS activation_node (
+  node_id TEXT PRIMARY KEY,
+  node_type TEXT NOT NULL DEFAULT 'knowledge',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS activation_edge (
+  id TEXT PRIMARY KEY,
+  src_id TEXT NOT NULL,
+  dst_id TEXT NOT NULL,
+  edge_type TEXT NOT NULL DEFAULT 'explicit_link',
+  weight REAL NOT NULL DEFAULT 0.8,
+  source TEXT NOT NULL DEFAULT 'explicit',
+  updated_at TEXT NOT NULL,
+  UNIQUE(src_id, dst_id, edge_type)
+);
+
+CREATE TABLE IF NOT EXISTS activation_config (
+  scope_type TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  alpha REAL NOT NULL DEFAULT 0.6,
+  max_hops INTEGER NOT NULL DEFAULT 4,
+  activation_threshold REAL NOT NULL DEFAULT 0.6,
+  edge_weight_scale REAL NOT NULL DEFAULT 0.4,
+  self_reinforcement_guard INTEGER NOT NULL DEFAULT 1,
+  params TEXT NOT NULL DEFAULT '{}',
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT NOT NULL DEFAULT 'system',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(scope_type, scope_id)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  ts TEXT NOT NULL,
+  actor TEXT NOT NULL DEFAULT '',
+  actor_type TEXT NOT NULL DEFAULT 'system',
+  action TEXT NOT NULL,
+  resource_type TEXT NOT NULL DEFAULT '',
+  resource_id TEXT NOT NULL DEFAULT '',
+  acl_policy_id TEXT NOT NULL DEFAULT '',
+  decision TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_document_hash ON source_document(content_hash);
+CREATE INDEX IF NOT EXISTS idx_import_job_source ON source_import_job(source_document_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_knowledge_acl_status ON knowledge(acl_policy_id, status);
+CREATE INDEX IF NOT EXISTS idx_knowledge_project_domain ON knowledge(project_id, knowledge_domain);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_knowledge ON knowledge_chunk(knowledge_id);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
+CREATE INDEX IF NOT EXISTS idx_activation_edge_src ON activation_edge(src_id);

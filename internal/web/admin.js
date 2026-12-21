@@ -1,0 +1,2239 @@
+/* SEAN M1 管理面板逻辑 — 原生 JavaScript，无外部依赖、无构建步骤。
+ *
+ * 约定：
+ *  - 所有服务端文本都通过 textContent / DOM 文本节点写入，绝不拼接 HTML 字符串。
+ *  - 所有请求同源并携带会话 Cookie（credentials: "include"）；不向浏览器存储写入任何密钥。
+ *  - 所有 ID（含 acl_policy_id）都是不透明字符串，原样透传，不做 Number 转换。
+ *  - 登录态由 GET /api/admin/me 判断；401 时回到登录视图。
+ */
+(function () {
+  'use strict';
+
+  // ===========================================================================
+  // 常量与状态
+  // ===========================================================================
+  var TABS = ['sources', 'api-keys', 'acls', 'knowledge', 'config', 'audit'];
+  var JOB_STATUSES = { queued: 1, parsing: 1, chunking: 1, indexing: 1, ready: 1, failed: 1 };
+  var TERMINAL_JOB = { ready: 1, failed: 1 };
+  var POLL_INTERVAL_MS = 1500;
+  var MAX_POLL_ATTEMPTS = 400; // 约 10 分钟
+
+  var STATUS_LABEL = {
+    queued: '排队中', parsing: '解析中', chunking: '分块中', indexing: '索引中', ready: '就绪', failed: '失败',
+    active: '有效', disabled: '已停用', deleted: '已删除', revoked: '已吊销', expired: '已过期',
+    draft: '草稿', proposed: '候选', provisional: '暂定', published: '已发布', approved: '已通过', rejected: '已拒绝',
+    deprecated: '已废弃', pending: '等待中'
+  };
+  var STATUS_TONE = {
+    queued: 'warn', parsing: 'info', chunking: 'info', indexing: 'info', ready: 'ok', failed: 'danger',
+    active: 'ok', disabled: 'neutral', deleted: 'danger', revoked: 'danger', expired: 'warn',
+    draft: 'neutral', proposed: 'info', provisional: 'info', published: 'ok', approved: 'ok', rejected: 'danger',
+    deprecated: 'warn', pending: 'warn'
+  };
+
+  var MVP_FIELDS = [
+    { key: 'seed', id: 'mvp-seed', int: true },
+    { key: 'version', id: 'mvp-version', int: true },
+    { key: 'search_vector_weight', id: 'mvp-search-vector' },
+    { key: 'search_bm25_weight', id: 'mvp-search-bm25' },
+    { key: 'search_activation_weight', id: 'mvp-search-activation' },
+    { key: 'confidence_publish_threshold', id: 'mvp-confidence' },
+    { key: 'observation_window_hours', id: 'mvp-observation', int: true },
+    { key: 'merge_window_seconds', id: 'mvp-merge-window', int: true },
+    { key: 'daily_token_budget', id: 'mvp-budget', int: true },
+    { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' }
+  ];
+
+  var state = {
+    me: null,
+    tab: null,
+    loaded: Object.create(null),
+    tabLoading: Object.create(null),
+    loading: Object.create(null),
+    sources: [],
+    keys: [],
+    aclPolicies: null,
+    aclLoaded: false,
+    aclError: '',
+    aclPromise: null,
+    knowledge: [],
+    selectedKnowledgeId: null,
+    knowledgeDetailRequest: 0,
+    jobs: new Map(),
+    reindexing: new Set(),
+    audit: [],
+    auditLimit: 100,
+    mvp: null,
+    mvpRaw: null,
+    activation: null
+  };
+
+  var authEpoch = 0;
+
+  // ===========================================================================
+  // 基础工具（所有动态文本统一走 DOM 文本节点）
+  // ===========================================================================
+  function $(id) { return document.getElementById(id); }
+
+  function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+
+  function pick(obj) {
+    if (!isObj(obj)) return undefined;
+    for (var i = 1; i < arguments.length; i++) {
+      var v = obj[arguments[i]];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return undefined;
+  }
+
+  function s(v) {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'string') return v;
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    try { return JSON.stringify(v); } catch (e) { return String(v); }
+  }
+
+  function asArray(v) {
+    if (Array.isArray(v)) return v;
+    if (v === undefined || v === null || v === '') return [];
+    if (typeof v === 'string') {
+      var t = v.trim();
+      if (!t) return [];
+      if (t.charAt(0) === '[') {
+        try { var parsed = JSON.parse(t); if (Array.isArray(parsed)) return parsed; } catch (e) { /* 非 JSON，按逗号分隔 */ }
+      }
+      return t.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    }
+    return [v];
+  }
+
+  function appendChild(node, child) {
+    if (child === undefined || child === null || child === false || child === '') return;
+    if (Array.isArray(child)) {
+      child.forEach(function (c) { appendChild(node, c); });
+      return;
+    }
+    if (child instanceof Node) node.appendChild(child);
+    else node.appendChild(document.createTextNode(String(child)));
+  }
+
+  // el('tag', attrs, child1, child2, ...) —— 属性经 setAttribute 设置，子节点一律为文本节点或 DOM 节点。
+  // 不接受 innerHTML / style / href / src 属性；外链仅由 safeLink 构造。
+  function el(tag, attrs) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        var value = attrs[key];
+        if (value === undefined || value === null || value === false) return;
+        if (key === 'class') { node.className = String(value); return; }
+        if (key === 'text') { node.textContent = String(value); return; }
+        if (key === 'dataset') {
+          Object.keys(value).forEach(function (k) { node.dataset[k] = String(value[k]); });
+          return;
+        }
+        if (key === 'style' || key === 'href' || key === 'src') return;
+        node.setAttribute(key, value === true ? '' : String(value));
+      });
+    }
+    for (var i = 2; i < arguments.length; i++) appendChild(node, arguments[i]);
+    return node;
+  }
+
+  function safeLink(url, label) {
+    var raw = s(url).trim();
+    if (!raw) return el('span', null, label || '—');
+    var parsed = null;
+    try { parsed = new URL(raw, window.location.href); } catch (e) { parsed = null; }
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      return el('span', { class: 'url-text' }, label || raw);
+    }
+    var a = el('a', { class: 'text-link', target: '_blank', rel: 'noopener noreferrer' }, label || parsed.href);
+    a.href = parsed.href;
+    return a;
+  }
+
+  function badge(text, tone, title) {
+    var b = el('span', { class: 'badge badge-' + (tone || 'neutral') }, text);
+    if (title) b.setAttribute('title', title);
+    return b;
+  }
+
+  function statusBadge(raw) {
+    var rawText = s(raw).trim();
+    if (!rawText) return el('span', { class: 'muted' }, '—');
+    var key = rawText.toLowerCase();
+    return badge(STATUS_LABEL[key] || rawText, STATUS_TONE[key] || 'neutral', rawText);
+  }
+
+  function formatTime(value) {
+    if (value === undefined || value === null || value === '') return '—';
+    var date;
+    if (typeof value === 'number') date = new Date(value < 100000000000 ? value * 1000 : value);
+    else date = new Date(String(value));
+    if (isNaN(date.getTime())) return s(value);
+    try {
+      return date.toLocaleString('zh-CN', {
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      });
+    } catch (e) { return date.toISOString(); }
+  }
+
+  function formatBytes(n) {
+    var v = Number(n);
+    if (!isFinite(v) || v < 0) return '';
+    if (v < 1024) return v + ' B';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+    if (v < 1024 * 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + ' MB';
+    return (v / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function formatConfidence(v) {
+    if (v === undefined || v === null || v === '') return '—';
+    var n = Number(v);
+    if (!isFinite(n)) return s(v);
+    var pct = n <= 1 ? n * 100 : n;
+    return (Math.round(pct * 10) / 10) + '%';
+  }
+
+  function shortId(id) {
+    var t = s(id);
+    return t.length > 14 ? t.slice(0, 10) + '…' : t;
+  }
+
+  function prettyJson(value) {
+    if (value === undefined) return '—';
+    if (typeof value === 'string') {
+      var t = value.trim();
+      if (t && (t.charAt(0) === '{' || t.charAt(0) === '[')) {
+        try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return value; }
+      }
+      return value;
+    }
+    try { return JSON.stringify(value, null, 2); } catch (e) { return String(value); }
+  }
+
+  function hasOwn(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+
+  // ---------- 表单辅助 ----------
+  function showFormError(id, message) {
+    var node = $(id);
+    if (!node) return;
+    if (message) { node.textContent = message; node.hidden = false; }
+    else { node.textContent = ''; node.hidden = true; }
+  }
+
+  function focusInvalid(node) {
+    if (node && typeof node.focus === 'function') { try { node.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  function clearInvalid(root) {
+    if (!root || !root.querySelectorAll) return;
+    Array.prototype.forEach.call(root.querySelectorAll('[aria-invalid="true"]'), function (n) { n.removeAttribute('aria-invalid'); });
+  }
+
+  function failForm(errorId, message, field) {
+    showFormError(errorId, message);
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+      focusInvalid(field);
+    }
+  }
+
+  function setButtonBusy(btn, busy, busyText, idleText) {
+    if (!btn) return;
+    if (busy) {
+      if (!btn.dataset.idleText) btn.dataset.idleText = btn.textContent;
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      var sp = el('span', { class: 'spinner spinner-sm', 'aria-hidden': 'true' });
+      btn.replaceChildren(sp, document.createTextNode(busyText || '处理中…'));
+    } else {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      btn.textContent = idleText || btn.dataset.idleText || btn.textContent;
+    }
+  }
+
+  // ---------- 状态占位 ----------
+  function loadingBox(message) {
+    return el('div', { class: 'state-box state-loading', role: 'status' },
+      el('span', { class: 'spinner', 'aria-hidden': 'true' }),
+      el('span', null, message));
+  }
+
+  function emptyBox(message, hint) {
+    return el('div', { class: 'state-box state-empty' },
+      el('p', null, message),
+      hint ? el('p', { class: 'small' }, hint) : null);
+  }
+
+  function errorBox(message, retry) {
+    var box = el('div', { class: 'state-box state-error', role: 'alert' },
+      el('p', null, message || '加载失败'));
+    if (retry) {
+      var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '重试');
+      btn.addEventListener('click', retry);
+      box.appendChild(btn);
+    }
+    return box;
+  }
+
+  function renderLoading(container, message) {
+    if (!container) return;
+    container.setAttribute('aria-busy', 'true');
+    container.replaceChildren(loadingBox(message));
+  }
+
+  function renderLoadError(container, message, retry) {
+    if (!container) return;
+    container.setAttribute('aria-busy', 'false');
+    container.replaceChildren(errorBox(message, retry));
+  }
+
+  // ---------- 表格 ----------
+  function cell(label) {
+    var body = el('div', { class: 'cell-body' });
+    for (var i = 1; i < arguments.length; i++) appendChild(body, arguments[i]);
+    if (!body.firstChild) appendChild(body, '—');
+    return el('td', { 'data-label': label }, body);
+  }
+
+  function buildTable(columns, rows) {
+    var headCells = columns.map(function (label) { return el('th', { scope: 'col' }, label); });
+    var tbody = el('tbody');
+    rows.forEach(function (row) {
+      var plain = Array.isArray(row);
+      var cells = plain ? row : row.cells;
+      var trAttrs = {};
+      if (!plain && row.className) trAttrs.class = row.className;
+      var tr = el('tr', trAttrs);
+      (cells || []).forEach(function (c) { if (c) tr.appendChild(c); });
+      tbody.appendChild(tr);
+    });
+    var table = el('table', { class: 'table responsive-table' },
+      el('thead', null, el('tr', null, headCells)),
+      tbody);
+    return el('div', { class: 'table-wrap table-wrap-cards' }, table);
+  }
+
+  // ---------- Toast ----------
+  function toast(message, kind, timeout) {
+    var container = $('toasts');
+    if (!container) return;
+    var tone = kind || 'info';
+    var text = s(message) || '操作完成';
+    var close = el('button', { class: 'toast-close', type: 'button', 'aria-label': '关闭通知' }, '×');
+    var node = el('div', { class: 'toast toast-' + tone, role: tone === 'error' ? 'alert' : 'status' },
+      el('span', { class: 'toast-text' }, text),
+      close);
+    var timer = null;
+    function remove() {
+      if (timer) clearTimeout(timer);
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+    close.addEventListener('click', remove);
+    while (container.children.length >= 4) container.removeChild(container.firstElementChild);
+    container.appendChild(node);
+    timer = setTimeout(remove, typeof timeout === 'number' ? timeout : (tone === 'error' ? 7000 : 4500));
+  }
+
+  // ===========================================================================
+  // API 封装
+  // ===========================================================================
+  function ApiError(message, status, code, details) {
+    this.name = 'ApiError';
+    this.message = message || '请求失败';
+    this.status = status || 0;
+    this.code = code || '';
+    this.details = details === undefined ? null : details;
+  }
+  ApiError.prototype = Object.create(Error.prototype);
+  ApiError.prototype.constructor = ApiError;
+
+  function extractError(data, status) {
+    var message = '';
+    var code = '';
+    var details = null;
+    if (isObj(data)) {
+      var err = data.error;
+      if (isObj(err)) {
+        message = s(err.message);
+        code = s(err.code);
+        if (err.details !== undefined && err.details !== null) details = err.details;
+      } else if (typeof err === 'string') {
+        message = err;
+      }
+      if (!message) message = s(data.message) || s(data.detail) || '';
+      if (!code) code = s(data.code);
+      if (details === null && data.details !== undefined && data.details !== null) details = data.details;
+    } else if (typeof data === 'string') {
+      message = data.trim();
+    }
+    if (message.length > 600) message = message.slice(0, 600) + '…';
+    if (!message) message = '请求失败（HTTP ' + status + '）';
+    return { message: message, code: code, details: details };
+  }
+
+  async function api(path, options) {
+    var opts = options || {};
+    var init = { method: opts.method || 'GET', credentials: 'include', headers: { Accept: 'application/json' } };
+    if (opts.json !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.json);
+    } else if (opts.formData !== undefined) {
+      init.body = opts.formData;
+    }
+    var resp;
+    try {
+      resp = await fetch(path, init);
+    } catch (e) {
+      throw new ApiError('无法连接服务端，请确认 SEAN 服务正在运行后重试。', 0, 'NETWORK', null);
+    }
+    var raw = '';
+    try { raw = await resp.text(); } catch (e) { raw = ''; }
+    var data = null;
+    if (raw) {
+      try { data = JSON.parse(raw); } catch (e) { data = raw; }
+    }
+    if (!resp.ok) {
+      var info = extractError(data, resp.status);
+      var error = new ApiError(info.message, resp.status, info.code, info.details);
+      if (resp.status === 401 && !opts.allow401) handleUnauthorized();
+      throw error;
+    }
+    return data;
+  }
+
+  // 每个标签页的加载器（在启动时由 LOADERS 引用；函数声明已提升）
+  function tabFromHash() {
+    var h = String(window.location.hash || '').replace(/^#/, '');
+    return TABS.indexOf(h) === -1 ? 'sources' : h;
+  }
+
+  function activateTab(tab, opts) {
+    var options = opts || {};
+    if (TABS.indexOf(tab) === -1) tab = 'sources';
+    var previous = state.tab;
+    state.tab = tab;
+    Array.prototype.forEach.call(document.querySelectorAll('.nav-link'), function (link) {
+      var active = link.getAttribute('data-tab') === tab;
+      link.classList.toggle('is-active', active);
+      if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-panel]'), function (panel) {
+      panel.hidden = panel.getAttribute('data-panel') !== tab;
+    });
+    if (options.updateHash !== false && window.location.hash !== '#' + tab) {
+      history.replaceState(null, '', '#' + tab);
+    }
+    if (options.scroll !== false && previous !== tab) window.scrollTo(0, 0);
+    ensureTabLoaded(tab);
+  }
+
+  function ensureTabLoaded(tab) {
+    if (state.loaded[tab] || state.tabLoading[tab]) return;
+    var loader = LOADERS[tab];
+    if (!loader) return;
+    state.tabLoading[tab] = true;
+    Promise.resolve().then(loader).catch(function (err) {
+      if (err && err.status === 401) return;
+      if (window.console && console.error) console.error('[SEAN] load tab failed:', tab, err);
+    }).then(function () { state.tabLoading[tab] = false; });
+  }
+
+  // ===========================================================================
+  // 会话：登录 / 登出 / 过期处理
+  // ===========================================================================
+  function hideOneTimeKey() {
+    var box = $('key-created');
+    var input = $('key-created-value');
+    if (input) input.value = '';
+    if ($('key-created-meta')) $('key-created-meta').textContent = '';
+    if (box) box.hidden = true;
+  }
+
+  function stopAllPollers() {
+    state.jobs.forEach(function (job) {
+      if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+    });
+    state.jobs.clear();
+  }
+
+  function resetAuthenticatedState() {
+    authEpoch += 1;
+    stopAllPollers();
+    state.loaded = Object.create(null);
+    state.tabLoading = Object.create(null);
+    state.loading = Object.create(null);
+    state.sources = [];
+    state.keys = [];
+    state.knowledge = [];
+    state.audit = [];
+    state.selectedKnowledgeId = null;
+    state.knowledgeDetailRequest += 1;
+    state.aclPolicies = null;
+    state.aclLoaded = false;
+    state.aclError = '';
+    state.aclPromise = null;
+    state.reindexing.clear();
+    state.mvp = null;
+    state.mvpRaw = null;
+    state.activation = null;
+
+    hideOneTimeKey();
+
+    ['sources-list', 'keys-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'audit-list', 'toasts'].forEach(function (id) {
+      var node = $(id);
+      if (node) node.replaceChildren();
+    });
+    var jobsBox = $('import-jobs');
+    if (jobsBox) jobsBox.replaceChildren(el('p', { class: 'empty' }, '本次会话尚无导入任务。提交导入后，此处显示任务进度。'));
+    if ($('jobs-clear')) $('jobs-clear').hidden = true;
+    if ($('knowledge-detail-close')) $('knowledge-detail-close').hidden = true;
+    if ($('knowledge-detail')) $('knowledge-detail').appendChild(el('p', { class: 'empty' }, '从左侧列表选择知识条目，查看摘要、分块与原始证据。'));
+
+    ['import-form', 'key-form', 'acl-form', 'knowledge-form'].forEach(function (id) {
+      var form = $(id);
+      if (form) form.reset();
+    });
+    clearInvalid(document);
+    ['import-error', 'key-error', 'acl-error', 'knowledge-error', 'mvp-error', 'activation-error', 'login-error'].forEach(function (id) {
+      showFormError(id, '');
+    });
+    ['mvp-note', 'activation-note', 'import-note'].forEach(function (id) {
+      var n = $(id);
+      if (n) n.textContent = '';
+    });
+
+    fillAclSelect($('import-acl'));
+    fillAclSelect($('key-acl'));
+
+    ['mvp-seed', 'mvp-version', 'mvp-search-vector', 'mvp-search-bm25', 'mvp-search-activation', 'mvp-confidence', 'mvp-circuit', 'mvp-observation', 'mvp-merge-window', 'mvp-budget'].forEach(function (id) {
+      var n = $(id);
+      if (n) n.value = '';
+    });
+    if ($('mvp-raw')) $('mvp-raw').textContent = '—';
+
+    if ($('act-scope-type')) $('act-scope-type').value = 'global';
+    if ($('act-scope-id')) $('act-scope-id').value = '';
+    if ($('act-enabled')) $('act-enabled').checked = true;
+    if ($('act-guard')) $('act-guard').checked = true;
+    if ($('act-alpha')) $('act-alpha').value = '0.6';
+    if ($('act-max-hops')) $('act-max-hops').value = '4';
+    if ($('act-threshold')) $('act-threshold').value = '0.6';
+    if ($('act-edge-scale')) $('act-edge-scale').value = '0.4';
+    syncScopeIdState();
+
+    ['sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'audit-refresh',
+      'import-submit', 'key-submit', 'acl-submit', 'knowledge-submit',
+      'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
+      var b = $(id);
+      if (b) setButtonBusy(b, false);
+    });
+  }
+
+  function showLoginView(message) {
+    $('boot').hidden = true;
+    $('app-view').hidden = true;
+    $('login-view').hidden = false;
+    $('login-key').value = '';
+    showFormError('login-error', message || '');
+    window.setTimeout(function () {
+      var input = $('login-key');
+      if (input && !$('login-view').hidden) { try { input.focus(); } catch (e) { /* ignore */ } }
+    }, 40);
+  }
+
+  function handleUnauthorized() {
+    if (state.me === null) return;
+    state.me = null;
+    resetAuthenticatedState();
+    showLoginView('会话已过期或尚未登录，请重新登录。');
+  }
+
+  function enterApp() {
+    $('boot').hidden = true;
+    $('login-view').hidden = true;
+    $('app-view').hidden = false;
+    var role = s(state.me && state.me.role) || 'admin';
+    var name = s(state.me && state.me.name);
+    $('session-role').textContent = role;
+    $('session-label').textContent = name ? '管理员会话 · ' + name : '管理员会话';
+    var initial = tabFromHash();
+    if (window.location.hash !== '#' + initial) history.replaceState(null, '', '#' + initial);
+    state.tab = null;
+    activateTab(initial, { updateHash: false, scroll: false });
+    window.scrollTo(0, 0);
+  }
+
+  async function checkSession() {
+    try {
+      var me = await api('/api/admin/me', { allow401: true });
+      if (me && me.authenticated !== false) {
+        state.me = me;
+        enterApp();
+      } else {
+        showLoginView('');
+      }
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) showLoginView('');
+      else showLoginView('无法连接到服务端或登录状态检查失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      $('boot').hidden = true;
+    }
+  }
+
+  async function onLoginSubmit(ev) {
+    ev.preventDefault();
+    var btn = $('login-submit');
+    if (btn.disabled) return;
+    clearInvalid($('login-form'));
+    showFormError('login-error', '');
+    var key = $('login-key').value.trim();
+    if (!key) {
+      failForm('login-error', '请输入管理员 API Key。', $('login-key'));
+      return;
+    }
+    setButtonBusy(btn, true, '登录中…', '登录');
+    try {
+      await api('/api/admin/session', { method: 'POST', json: { api_key: key }, allow401: true });
+      $('login-key').value = '';
+      var me = null;
+      try {
+        me = await api('/api/admin/me', { allow401: true });
+      } catch (err2) {
+        if (err2 && err2.status === 401) me = null;
+        else throw err2;
+      }
+      if (!me || me.authenticated === false) {
+        showFormError('login-error', '登录响应成功，但会话未生效：无法通过 /api/admin/me 校验登录状态。');
+        return;
+      }
+      state.me = me;
+      resetAuthenticatedState();
+      enterApp();
+      toast('登录成功。', 'success');
+    } catch (err) {
+      $('login-key').value = '';
+      var message = (err && err.message) || '登录失败，请稍后重试。';
+      if (err && err.status === 401) message = 'API Key 无效、已吊销或已过期，请检查后重试。';
+      else if (err && err.status === 403) message = '该 API Key 不是管理员角色，无法登录管理面板。';
+      else if (err && err.status === 0) message = (err && err.message) || '无法连接服务端，请确认 SEAN 服务正在运行。';
+      showFormError('login-error', message);
+      $('login-key').setAttribute('aria-invalid', 'true');
+      focusInvalid($('login-key'));
+    } finally {
+      setButtonBusy(btn, false, '', '登录');
+    }
+  }
+
+  async function onLogout() {
+    if (!window.confirm('确定退出登录吗？')) return;
+    var btn = $('logout-btn');
+    setButtonBusy(btn, true, '退出中…', '退出登录');
+    try {
+      await api('/api/admin/session', { method: 'DELETE', allow401: true });
+    } catch (err) {
+      if (err && err.status !== 401) toast('退出请求未得到确认：' + ((err && err.message) || '网络错误'), 'warn');
+    }
+    state.me = null;
+    resetAuthenticatedState();
+    showLoginView('');
+    setButtonBusy(btn, false, '', '退出登录');
+    toast('已退出登录。', 'info');
+  }
+
+  // ===========================================================================
+  // ACL 策略（资料导入与 API Key 表单共享）
+  // ===========================================================================
+  function policyIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'id', 'acl_policy_id', 'policy_id');
+    return v === undefined ? '' : String(v);
+  }
+
+  function policyNameOf(item) {
+    if (!isObj(item)) return '';
+    return s(pick(item, 'name', 'policy_name', 'title'));
+  }
+
+  function policyLabel(id) {
+    var key = s(id);
+    if (!key) return '—';
+    var list = state.aclPolicies || [];
+    for (var i = 0; i < list.length; i++) {
+      if (policyIdOf(list[i]) === key) {
+        var name = policyNameOf(list[i]);
+        return name ? name + '（#' + key + '）' : '#' + key;
+      }
+    }
+    return '#' + key;
+  }
+
+  function fillAclSelect(select) {
+    if (!select) return;
+    var previous = select.value;
+    select.replaceChildren();
+    var list = state.aclPolicies || [];
+    var placeholder;
+    if (state.aclError) placeholder = '— ACL 策略加载失败，请到「权限策略」页重试 —';
+    else if (state.aclLoaded) placeholder = list.length ? '请选择 ACL 策略…' : '— 暂无 ACL 策略，请先在「权限策略」页创建 —';
+    else placeholder = '正在加载 ACL 策略…';
+    select.appendChild(el('option', { value: '' }, placeholder));
+    list.forEach(function (item) {
+      var id = policyIdOf(item);
+      if (!id) return;
+      var name = policyNameOf(item) || '（未命名策略）';
+      select.appendChild(el('option', { value: id }, '#' + id + ' · ' + name));
+    });
+    var hasPrevious = false;
+    Array.prototype.forEach.call(select.options, function (o) { if (o.value === previous) hasPrevious = true; });
+    select.value = hasPrevious && previous !== '' ? previous : '';
+    select.disabled = !list.length;
+  }
+
+  async function fetchAclPolicies() {
+    var data = await api('/api/admin/acl-policies');
+    var items = [];
+    if (Array.isArray(data)) items = data;
+    else if (isObj(data)) items = asArray(pick(data, 'items', 'policies', 'acl_policies', 'data', 'results'));
+    state.aclPolicies = items;
+    state.aclLoaded = true;
+    state.aclError = '';
+    fillAclSelect($('import-acl'));
+    fillAclSelect($('key-acl'));
+    renderAcls();
+    return items;
+  }
+
+  async function ensureAclOptions() {
+    if (state.aclLoaded) return state.aclPolicies || [];
+    if (state.aclPromise) return state.aclPromise;
+    var p = (async function () {
+      try {
+        return await fetchAclPolicies();
+      } catch (err) {
+        state.aclError = (err && err.message) || 'ACL 策略加载失败';
+        state.aclPolicies = null;
+        fillAclSelect($('import-acl'));
+        fillAclSelect($('key-acl'));
+        throw err;
+      } finally {
+        state.aclPromise = null;
+      }
+    })();
+    state.aclPromise = p;
+    return p;
+  }
+
+  function renderAcls() {
+    var container = $('acls-list');
+    if (!container) return;
+    var items = (state.aclPolicies || []).slice();
+    var count = $('acls-count');
+    if (count) count.textContent = items.length ? '共 ' + items.length + ' 个策略' : '';
+    container.setAttribute('aria-busy', 'false');
+    if (!items.length) {
+      container.replaceChildren(emptyBox('还没有 ACL 策略。', '使用上方表单创建第一个策略，随后即可在资料导入与 API Key 中引用。'));
+      return;
+    }
+    var rows = items.map(function (item) {
+      var id = policyIdOf(item);
+      return [
+        cell('策略 ID', el('span', { class: 'mono' }, '#' + (id || '—'))),
+        cell('策略名称', el('div', { class: 'cell-main' }, policyNameOf(item) || '（未命名策略）')),
+        cell('描述', el('div', { class: 'cell-pre' }, s(pick(item, 'description', 'desc')) || '—')),
+        cell('创建时间', formatTime(pick(item, 'created_at', 'createdAt')))
+      ];
+    });
+    container.replaceChildren(buildTable(['策略 ID', '策略名称', '描述', '创建时间'], rows));
+  }
+
+  async function loadAcls() {
+    if (state.loading.acls) return;
+    state.loading.acls = true;
+    var epoch = authEpoch;
+    var btn = $('acls-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    if (!state.aclLoaded) renderLoading($('acls-list'), '正在加载 ACL 策略…');
+    try {
+      await fetchAclPolicies();
+      if (epoch !== authEpoch) return;
+      state.loaded.acls = true;
+      renderAcls();
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('acls-list'), (err && err.message) || 'ACL 策略加载失败', loadAcls);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.acls = false;
+    }
+  }
+
+  async function onAclCreate(ev) {
+    ev.preventDefault();
+    var form = $('acl-form');
+    clearInvalid(form);
+    showFormError('acl-error', '');
+    var name = $('acl-name').value.trim();
+    var description = $('acl-description').value.trim();
+    if (!name) { failForm('acl-error', '请填写 ACL 策略名称。', $('acl-name')); return; }
+    var epoch = authEpoch;
+    setButtonBusy($('acl-submit'), true, '创建中…', '创建 ACL 策略');
+    try {
+      await api('/api/admin/acl-policies', { method: 'POST', json: { name: name, description: description } });
+      if (epoch !== authEpoch) return;
+      toast('ACL 策略「' + name + '」已创建。', 'success');
+      $('acl-name').value = '';
+      $('acl-description').value = '';
+      state.aclLoaded = false;
+      state.aclError = '';
+      state.aclPolicies = null;
+      await loadAcls();
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('acl-error', '创建失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('acl-submit'), false, '', '创建 ACL 策略');
+    }
+  }
+
+  // ===========================================================================
+  // 资料导入与导入任务
+  // ===========================================================================
+  function sourceIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'id', 'source_document_id', 'source_id', 'document_id', 'doc_id', 'source_doc_id');
+    return v === undefined ? '' : String(v);
+  }
+
+  function sourceUrlOf(item) {
+    if (!isObj(item)) return '';
+    return s(pick(item, 'source_url', 'url', 'origin_url', 'uri'));
+  }
+
+  function sourceNameOf(item) {
+    if (!isObj(item)) return '（未命名资料）';
+    return s(pick(item, 'original_filename', 'filename', 'file_name', 'title', 'name', 'source_url', 'url')) || '（未命名资料）';
+  }
+
+  function sourceJobInfo(item) {
+    if (!isObj(item)) return { jobStatus: '', docStatus: '', error: '', jobId: '' };
+    var nested = pick(item, 'latest_job', 'import_job', 'latest_import_job', 'job');
+    var nestedObj = isObj(nested) ? nested : null;
+    var own = s(item.status).trim();
+    var ownKey = own.toLowerCase();
+    var flatJob = s(pick(item, 'job_status', 'import_status', 'latest_job_status', 'latest_import_status', 'import_state')).trim();
+    var nestedStatus = nestedObj ? s(pick(nestedObj, 'status', 'job_status', 'state')).trim() : '';
+    var jobStatus = nestedStatus || flatJob;
+    if (!jobStatus && JOB_STATUSES[ownKey]) jobStatus = own;
+    var nestedDoc = nestedObj ? s(pick(nestedObj, 'document_status', 'doc_status')).trim() : '';
+    var docStatus = s(pick(item, 'document_status', 'doc_status')).trim() || nestedDoc;
+    if (!docStatus && own && !JOB_STATUSES[ownKey]) docStatus = own;
+    var error = s(pick(item, 'error_message', 'errorMessage', 'last_error', 'error')).trim();
+    if (!error && nestedObj) error = s(pick(nestedObj, 'error_message', 'errorMessage', 'error')).trim();
+    var jobId = '';
+    if (nestedObj) jobId = s(pick(nestedObj, 'id', 'job_id')).trim();
+    if (!jobId && typeof nested === 'string') jobId = nested.trim();
+    if (!jobId) jobId = s(pick(item, 'latest_job_id', 'job_id', 'import_job_id')).trim();
+    return { jobStatus: jobStatus, docStatus: docStatus, error: error, jobId: jobId };
+  }
+
+  function renderSources() {
+    var container = $('sources-list');
+    if (!container) return;
+    var items = state.sources || [];
+    var count = $('sources-count');
+    if (count) count.textContent = items.length ? '共 ' + items.length + ' 条资料' : '';
+    container.setAttribute('aria-busy', 'false');
+    if (!items.length) {
+      container.replaceChildren(emptyBox('还没有资料。', '在上方选择文件或填写来源 URL，创建第一个导入任务。'));
+      return;
+    }
+    var rows = items.map(function (item) {
+      var id = sourceIdOf(item);
+      var name = sourceNameOf(item);
+      var url = sourceUrlOf(item);
+      var info = sourceJobInfo(item);
+
+      // 资料名 / 链接 / 元信息
+      var nameWrap = el('div', { class: 'cell-body' });
+      if (url && url === name) {
+        nameWrap.appendChild(safeLink(url, url));
+      } else {
+        nameWrap.appendChild(el('div', { class: 'cell-main' }, name));
+        if (url) nameWrap.appendChild(safeLink(url, url));
+      }
+      var metaBits = [];
+      if (id) metaBits.push('#' + id);
+      var stype = s(pick(item, 'source_type', 'type'));
+      if (stype) metaBits.push(stype);
+      var size = formatBytes(pick(item, 'size_bytes', 'size', 'bytes'));
+      if (size) metaBits.push(size);
+      if (metaBits.length) nameWrap.appendChild(el('div', { class: 'cell-sub' }, metaBits.join(' · ')));
+
+      // 项目 / 知识域
+      var project = s(pick(item, 'project_id', 'project'));
+      var domain = s(pick(item, 'knowledge_domain', 'domain'));
+      var scopeWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, project || '—'),
+        el('div', { class: 'cell-sub' }, domain ? '知识域：' + domain : '知识域：—'));
+
+      // 状态（资料状态；若服务端附带任务状态也会显示）
+      var statusWrap = el('div', { class: 'cell-body' });
+      var badges = el('div', { class: 'badge-row' });
+      if (info.jobStatus) badges.appendChild(statusBadge(info.jobStatus));
+      if (info.docStatus) badges.appendChild(statusBadge(info.docStatus));
+      if (!badges.firstChild) badges.appendChild(el('span', { class: 'muted' }, '—'));
+      statusWrap.appendChild(badges);
+      if (info.error) statusWrap.appendChild(el('div', { class: 'cell-sub cell-error' }, info.error));
+      if (info.jobId && !TERMINAL_JOB[s(info.jobStatus).toLowerCase()]) {
+        statusWrap.appendChild(el('div', { class: 'cell-sub' }, '任务 ' + shortId(info.jobId)));
+      }
+
+      // 操作：重新索引
+      var actionWrap = el('div', { class: 'cell-body' });
+      var actions = el('div', { class: 'actions' });
+      var reindexed = state.reindexing.has(id);
+      var reindexBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, reindexed ? '提交中…' : '重新索引');
+      if (!id || reindexed) reindexBtn.disabled = true;
+      if (id) reindexBtn.addEventListener('click', function () { reindexSource(item); });
+      actions.appendChild(reindexBtn);
+      actionWrap.appendChild(actions);
+      if (!id) actionWrap.appendChild(el('div', { class: 'cell-sub' }, '缺少资料 ID，无法操作'));
+
+      return [
+        el('td', { 'data-label': '资料' }, nameWrap),
+        el('td', { 'data-label': '项目 / 知识域' }, scopeWrap),
+        cell('ACL 策略', policyLabel(pick(item, 'acl_policy_id', 'acl'))),
+        el('td', { 'data-label': '状态' }, statusWrap),
+        cell('更新时间', formatTime(pick(item, 'updated_at', 'updatedAt', 'created_at', 'createdAt'))),
+        el('td', { 'data-label': '操作' }, actionWrap)
+      ];
+    });
+    container.replaceChildren(buildTable(['资料', '项目 / 知识域', 'ACL 策略', '状态', '更新时间', '操作'], rows));
+  }
+
+  async function loadSources() {
+    if (state.loading.sources) return;
+    state.loading.sources = true;
+    var epoch = authEpoch;
+    var btn = $('sources-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    if (!state.loaded.sources) renderLoading($('sources-list'), '正在加载资料列表…');
+    var aclReady = ensureAclOptions().catch(function () { return null; });
+    try {
+      var data = await api('/api/sources');
+      if (epoch !== authEpoch) return;
+      var items = [];
+      if (Array.isArray(data)) items = data;
+      else if (isObj(data)) items = asArray(pick(data, 'items', 'sources', 'data', 'results'));
+      state.sources = items;
+      state.loaded.sources = true;
+      renderSources();
+      await aclReady;
+      if (epoch === authEpoch) { fillAclSelect($('import-acl')); renderSources(); }
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('sources-list'), (err && err.message) || '资料列表加载失败', loadSources);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.sources = false;
+    }
+  }
+
+  // ---------- 导入任务：响应解析 / 轮询 ----------
+  function sourceLabelFrom(v) {
+    if (!isObj(v)) return '';
+    return s(pick(v, 'original_filename', 'filename', 'file_name', 'title', 'name', 'source_url'));
+  }
+
+  // 兼容 {job_id, items:[{source,job}]}、{job_id, job}、{jobs:[...]}、[{job}] 等形态。
+  function extractJobsFromResponse(res, fallbackLabel) {
+    var out = [];
+    var seen = Object.create(null);
+    function addId(id, label) {
+      var key = s(id).trim();
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      out.push({ id: key, label: label || fallbackLabel || '' });
+    }
+    function addJob(j, label) {
+      if (!isObj(j)) {
+        if (typeof j === 'string' || typeof j === 'number') addId(j, label);
+        return;
+      }
+      addId(pick(j, 'job_id', 'jobId', 'import_job_id', 'id'), label || sourceLabelFrom(j));
+    }
+    function addEntry(entry) {
+      if (!isObj(entry)) { addJob(entry, ''); return; }
+      if (isObj(entry.job)) { addJob(entry.job, sourceLabelFrom(entry.source) || sourceLabelFrom(entry)); return; }
+      addJob(entry, sourceLabelFrom(entry));
+    }
+    if (Array.isArray(res)) { res.forEach(addEntry); return out; }
+    if (isObj(res)) {
+      if (Array.isArray(res.jobs)) res.jobs.forEach(addEntry);
+      if (Array.isArray(res.items)) res.items.forEach(addEntry);
+      if (Array.isArray(res.import_jobs)) res.import_jobs.forEach(addEntry);
+      if (isObj(res.job)) addJob(res.job, sourceLabelFrom(res.source));
+      if (isObj(res.import_job)) addJob(res.import_job, '');
+      if (res.job_id !== undefined && res.job_id !== null && res.job_id !== '') addId(res.job_id, fallbackLabel);
+      else if (res.jobId !== undefined && res.jobId !== null && res.jobId !== '') addId(res.jobId, fallbackLabel);
+      else if (res.id !== undefined && res.status !== undefined) addJob(res, '');
+    }
+    return out;
+  }
+
+  function unwrapJob(data) {
+    if (isObj(data)) {
+      if (isObj(data.job)) return data.job;
+      if (isObj(data.import_job)) return data.import_job;
+      if (isObj(data.item)) return data.item;
+      if (isObj(data.data)) return data.data;
+      return data;
+    }
+    return data;
+  }
+
+  function renderJobs() {
+    var box = $('import-jobs');
+    if (!box) return;
+    var jobs = Array.from(state.jobs.values()).sort(function (a, b) { return a.createdAt - b.createdAt; });
+    var clearBtn = $('jobs-clear');
+    if (clearBtn) clearBtn.hidden = !jobs.some(function (j) { return j.done; });
+    if (!jobs.length) {
+      box.replaceChildren(el('p', { class: 'empty' }, '本次会话尚无导入任务。提交导入后，此处显示任务进度。'));
+      return;
+    }
+    var cards = jobs.map(function (job) {
+      var done = job.done;
+      var tone = 'info';
+      if (done) tone = job.status === 'ready' ? 'ok' : 'danger';
+      else if (job.fetchFailed) tone = 'warn';
+      var head = el('div', { class: 'job-head' },
+        el('span', { class: 'job-id', title: job.id }, '任务 ' + job.id),
+        job.label ? el('span', { class: 'job-label', title: job.label }, job.label) : null,
+        badge(job.status ? (STATUS_LABEL[job.status] || job.status) : '查询中', tone, job.status || ''));
+      var card = el('article', { class: 'job-card' + (done ? ' is-done' : '') }, head);
+      if (job.error) card.appendChild(el('p', { class: 'job-error' }, job.error));
+      var foot = el('div', { class: 'job-foot' },
+        el('span', { class: 'muted small' }, done ? '更新于 ' + formatTime(job.updatedAt) : '第 ' + job.attempts + ' 次查询 · ' + formatTime(job.updatedAt)));
+      if (!done) {
+        foot.appendChild(el('span', { class: 'job-progress' },
+          el('span', { class: 'spinner spinner-sm', 'aria-hidden': 'true' }), '轮询中'));
+      }
+      card.appendChild(foot);
+      return card;
+    });
+    box.replaceChildren.apply(box, cards);
+  }
+
+  async function pollJob(key, epoch) {
+    var job = state.jobs.get(key);
+    if (!job || job.done || epoch !== authEpoch) return;
+    job.attempts += 1;
+    try {
+      var data = await api('/api/sources/imports/' + encodeURIComponent(key));
+      if (epoch !== authEpoch || state.jobs.get(key) !== job || job.done) return;
+      var j = unwrapJob(data);
+      if (isObj(j)) {
+        var st = s(pick(j, 'status', 'job_status', 'state')).trim().toLowerCase();
+        if (st) job.status = st;
+        job.error = s(pick(j, 'error_message', 'errorMessage', 'error')).trim();
+        var attempt = pick(j, 'attempt', 'attempts');
+        if (attempt !== undefined) job.attempt = attempt;
+        job.updatedAt = Date.now();
+        job.fetchFailed = false;
+      } else if (typeof data === 'string' && JOB_STATUSES[data.trim().toLowerCase()]) {
+        job.status = data.trim().toLowerCase();
+        job.updatedAt = Date.now();
+        job.fetchFailed = false;
+      }
+      if (TERMINAL_JOB[job.status]) job.done = true;
+    } catch (err) {
+      if (epoch !== authEpoch) return;
+      if (err && err.status === 401) return;
+      job.fetchFailed = true;
+      job.error = '查询任务状态失败：' + ((err && err.message) || '未知错误');
+      job.updatedAt = Date.now();
+    }
+    if (epoch !== authEpoch) return;
+    if (job.done) {
+      renderJobs();
+      if (job.status === 'ready') {
+        toast('导入任务已完成：' + (job.label || shortId(job.id)), 'success');
+        loadSources();
+      } else {
+        var reason = job.error && !job.fetchFailed ? '（' + job.error + '）' : '';
+        toast('导入任务失败：' + (job.label || shortId(job.id)) + reason, 'error');
+      }
+      return;
+    }
+    if (job.attempts >= MAX_POLL_ATTEMPTS) {
+      job.done = true;
+      job.error = '轮询次数已达上限，已停止自动刷新；请稍后手动刷新资料列表。';
+      renderJobs();
+      return;
+    }
+    renderJobs();
+    job.timer = setTimeout(function () {
+      job.timer = null;
+      pollJob(key, epoch);
+    }, POLL_INTERVAL_MS);
+  }
+
+  function startJobPolling(jobId, label) {
+    var key = s(jobId).trim();
+    if (!key) return;
+    var job = state.jobs.get(key);
+    if (job) {
+      if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+      job.done = false;
+      if (!job.status || TERMINAL_JOB[job.status]) job.status = 'queued';
+      job.error = '';
+      job.fetchFailed = false;
+      job.attempts = 0;
+      job.updatedAt = Date.now();
+      if (label) job.label = label;
+    } else {
+      job = {
+        id: key, label: label || '', status: 'queued', error: '', attempts: 0,
+        done: false, fetchFailed: false, createdAt: Date.now(), updatedAt: Date.now(), timer: null
+      };
+      state.jobs.set(key, job);
+    }
+    renderJobs();
+    pollJob(key, authEpoch);
+  }
+
+  function clearFinishedJobs() {
+    state.jobs.forEach(function (job, key) {
+      if (job.done) {
+        if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+        state.jobs.delete(key);
+      }
+    });
+    renderJobs();
+  }
+
+  async function onImportSubmit(ev) {
+    ev.preventDefault();
+    var form = $('import-form');
+    clearInvalid(form);
+    showFormError('import-error', '');
+    var files = Array.prototype.slice.call($('import-files').files || []);
+    var url = $('import-url').value.trim();
+    var project = $('import-project').value.trim();
+    var domain = $('import-domain').value.trim();
+    var aclRaw = $('import-acl').value;
+
+    if (!files.length && !url) {
+      failForm('import-error', '请至少选择一个文件，或填写来源 URL。', $('import-files'));
+      return;
+    }
+    if (url) {
+      var okUrl = false;
+      try {
+        var parsedUrl = new URL(url);
+        okUrl = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+      } catch (e) { okUrl = false; }
+      if (!okUrl) { failForm('import-error', '来源 URL 需为有效的 http(s) 地址。', $('import-url')); return; }
+    }
+    if (files.length > 20) { failForm('import-error', '单次最多上传 20 个文件。', $('import-files')); return; }
+    for (var i = 0; i < files.length; i++) {
+      if (files[i].size > 100 * 1024 * 1024) {
+        failForm('import-error', '文件「' + files[i].name + '」超过 100 MiB 上限。', $('import-files'));
+        return;
+      }
+    }
+    if (!project) { failForm('import-error', '请填写项目 ID。', $('import-project')); return; }
+    if (!domain) { failForm('import-error', '请填写知识域。', $('import-domain')); return; }
+    if (!aclRaw) {
+      var aclMsg = state.aclLoaded && state.aclPolicies && state.aclPolicies.length
+        ? '请选择 ACL 策略。'
+        : '暂无可用 ACL 策略，请先到「权限策略」页创建并刷新。';
+      failForm('import-error', aclMsg, $('import-acl'));
+      return;
+    }
+
+    var fd = new FormData();
+    if (files.length) {
+      files.forEach(function (f) { fd.append('files', f, f.name); });
+    }
+    if (url) fd.append('source_url', url);
+    fd.append('project_id', project);
+    fd.append('knowledge_domain', domain);
+    fd.append('acl_policy_id', aclRaw);
+
+    var epoch = authEpoch;
+    var btn = $('import-submit');
+    var note = $('import-note');
+    setButtonBusy(btn, true, '上传中…', '上传并开始导入');
+    if (note) note.textContent = files.length ? '正在上传 ' + files.length + ' 个文件…' : '正在提交导入任务…';
+    try {
+      var res = await api('/api/sources/import', { method: 'POST', formData: fd });
+      if (epoch !== authEpoch) return;
+      var fallback = files.length ? files.map(function (f) { return f.name; }).join('、') : url;
+      var jobs = extractJobsFromResponse(res, fallback);
+      if (jobs.length) {
+        jobs.forEach(function (j) { startJobPolling(j.id, j.label); });
+        toast('导入任务已提交，正在轮询任务状态。', 'success');
+      } else {
+        toast('导入请求已提交，但响应未包含 job_id；请刷新资料列表查看处理状态。', 'warn');
+      }
+      $('import-files').value = '';
+      $('import-url').value = '';
+      await loadSources();
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('import-error', '导入失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) {
+        setButtonBusy(btn, false, '', '上传并开始导入');
+        if (note) note.textContent = '';
+      }
+    }
+  }
+
+  async function reindexSource(item) {
+    var id = sourceIdOf(item);
+    if (!id || state.reindexing.has(id)) return;
+    var epoch = authEpoch;
+    state.reindexing.add(id);
+    renderSources();
+    try {
+      var res = await api('/api/sources/' + encodeURIComponent(id) + '/reindex', { method: 'POST', json: {} });
+      if (epoch !== authEpoch) return;
+      var jobs = extractJobsFromResponse(res, sourceNameOf(item));
+      if (jobs.length) {
+        jobs.forEach(function (j) { startJobPolling(j.id, j.label || sourceNameOf(item)); });
+        toast('已提交重新索引，正在跟踪任务进度。', 'success');
+      } else {
+        toast('已提交重新索引请求。', 'success');
+      }
+      await loadSources();
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) toast('重新索引失败：' + ((err && err.message) || '未知错误'), 'error');
+    } finally {
+      state.reindexing.delete(id);
+      if (epoch === authEpoch) renderSources();
+    }
+  }
+
+  // ===========================================================================
+  // API Key
+  // ===========================================================================
+  function keyIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'id', 'api_key_id', 'key_id');
+    return v === undefined ? '' : String(v);
+  }
+
+  function keySecretFrom(res) {
+    function fromObject(obj) {
+      if (!isObj(obj)) return '';
+      var direct = pick(obj, 'api_key', 'apiKey', 'plaintext', 'plain_text', 'raw_key', 'rawKey', 'secret', 'key');
+      if (typeof direct === 'string' && direct.trim()) return direct.trim();
+      if (isObj(direct)) {
+        var inner = pick(direct, 'plaintext', 'api_key', 'key', 'value', 'secret');
+        if (typeof inner === 'string' && inner.trim()) return inner.trim();
+      }
+      return '';
+    }
+    if (isObj(res)) {
+      var containers = [res, res.item, res.key_info, res.api_key_info, res.key, res.result, res.data];
+      for (var i = 0; i < containers.length; i++) {
+        var got = fromObject(containers[i]);
+        if (got) return got;
+      }
+    }
+    if (typeof res === 'string') {
+      var t = res.trim();
+      if (t && t.length <= 512 && !/\s/.test(t)) return t;
+    }
+    return '';
+  }
+
+  function showOneTimeKey(secret, name) {
+    var box = $('key-created');
+    var input = $('key-created-value');
+    var meta = $('key-created-meta');
+    if (!box || !input) return;
+    if (secret) {
+      input.value = secret;
+      input.hidden = false;
+      if ($('key-copy-btn')) $('key-copy-btn').hidden = false;
+      if (meta) meta.textContent = name ? '已创建：' + name : '';
+    } else {
+      input.value = '';
+      input.hidden = true;
+      if ($('key-copy-btn')) $('key-copy-btn').hidden = true;
+      if (meta) meta.textContent = '服务端响应中没有找到 API Key 明文（api_key）字段。请确认创建请求是否成功，或检查服务端实现。';
+    }
+    box.hidden = false;
+  }
+
+  async function copyText(text) {
+    if (!text) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* 使用下方回退 */ }
+    try {
+      var input = $('key-created-value');
+      if (!input) return false;
+      input.focus();
+      input.select();
+      return !!document.execCommand('copy');
+    } catch (e) { return false; }
+  }
+
+  async function onCopyKey() {
+    var input = $('key-created-value');
+    var value = input ? input.value : '';
+    if (!value) { toast('没有可复制的明文。', 'warn'); return; }
+    var ok = await copyText(value);
+    if (ok) toast('已复制到剪贴板。', 'success');
+    else {
+      if (input) { input.focus(); input.select(); }
+      toast('复制失败，请手动选中并复制。', 'warn');
+    }
+  }
+
+  function renderKeys() {
+    var container = $('keys-list');
+    if (!container) return;
+    var items = state.keys || [];
+    var count = $('keys-count');
+    if (count) count.textContent = items.length ? '共 ' + items.length + ' 个 Key' : '';
+    container.setAttribute('aria-busy', 'false');
+    if (!items.length) {
+      container.replaceChildren(emptyBox('还没有 API Key。', '使用上方表单创建一个，明文只会显示一次。'));
+      return;
+    }
+    var rows = items.map(function (item) {
+      var id = keyIdOf(item);
+      var name = s(pick(item, 'name', 'title', 'display_name')) || '（未命名 Key）';
+      var owner = s(pick(item, 'owner', 'owner_name', 'team'));
+      var role = s(pick(item, 'role', 'role_name'));
+      var scopes = asArray(pick(item, 'scopes', 'scope'));
+      var status = s(pick(item, 'status', 'state')) || 'active';
+      var statusKey = status.toLowerCase();
+      var expiresAt = pick(item, 'expires_at', 'expiresAt');
+      var lastUsed = pick(item, 'last_used_at', 'lastUsedAt');
+
+      var nameWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, name),
+        el('div', { class: 'cell-sub mono' }, '#' + (id || '—')));
+
+      var roleWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, role || '—'),
+        el('div', { class: 'cell-sub' }, owner ? '归属：' + owner : '归属：—'));
+
+      var scopeWrap = el('div', { class: 'cell-body' });
+      if (scopes.length) {
+        var chips = el('div', { class: 'chip-row' });
+        scopes.forEach(function (sc) { chips.appendChild(el('span', { class: 'chip' }, s(sc))); });
+        scopeWrap.appendChild(chips);
+      } else {
+        scopeWrap.appendChild(el('span', { class: 'muted small' }, '角色默认'));
+      }
+
+      var stateWrap = el('div', { class: 'cell-body' });
+      stateWrap.appendChild(el('div', { class: 'badge-row' }, statusBadge(status)));
+      if (expiresAt) stateWrap.appendChild(el('div', { class: 'cell-sub' }, '过期：' + formatTime(expiresAt)));
+
+      var actionWrap = el('div', { class: 'cell-body' });
+      var actions = el('div', { class: 'actions' });
+      var inactive = statusKey === 'revoked' || statusKey === 'expired';
+      var revokeBtn = el('button', { class: 'btn btn-danger-ghost btn-sm', type: 'button' }, inactive ? '已失效' : '吊销');
+      if (!id || inactive) revokeBtn.disabled = true;
+      if (!id) revokeBtn.setAttribute('title', '缺少 Key ID，无法吊销');
+      revokeBtn.addEventListener('click', function () { revokeKey(item); });
+      actions.appendChild(revokeBtn);
+      actionWrap.appendChild(actions);
+
+      return [
+        el('td', { 'data-label': '名称' }, nameWrap),
+        el('td', { 'data-label': '角色 / 归属' }, roleWrap),
+        cell('ACL 策略', policyLabel(pick(item, 'acl_policy_id', 'acl'))),
+        el('td', { 'data-label': 'Scopes' }, scopeWrap),
+        el('td', { 'data-label': '状态' }, stateWrap),
+        cell('最近使用', lastUsed ? formatTime(lastUsed) : '从未使用'),
+        cell('创建时间', formatTime(pick(item, 'created_at', 'createdAt'))),
+        el('td', { 'data-label': '操作' }, actionWrap)
+      ];
+    });
+    container.replaceChildren(buildTable(['名称', '角色 / 归属', 'ACL 策略', 'Scopes', '状态', '最近使用', '创建时间', '操作'], rows));
+  }
+
+  async function loadKeys() {
+    if (state.loading.keys) return;
+    state.loading.keys = true;
+    var epoch = authEpoch;
+    var btn = $('keys-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    if (!state.loaded.keys) renderLoading($('keys-list'), '正在加载 API Key 列表…');
+    var aclReady = ensureAclOptions().catch(function () { return null; });
+    try {
+      var data = await api('/api/admin/api-keys');
+      if (epoch !== authEpoch) return;
+      var items = [];
+      if (Array.isArray(data)) items = data;
+      else if (isObj(data)) items = asArray(pick(data, 'items', 'api_keys', 'keys', 'data', 'results'));
+      state.keys = items;
+      state.loaded.keys = true;
+      renderKeys();
+      await aclReady;
+      if (epoch === authEpoch) renderKeys();
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('keys-list'), (err && err.message) || 'API Key 列表加载失败', loadKeys);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.keys = false;
+    }
+  }
+
+  async function onKeyCreate(ev) {
+    ev.preventDefault();
+    var form = $('key-form');
+    clearInvalid(form);
+    showFormError('key-error', '');
+    var name = $('key-name').value.trim();
+    var owner = $('key-owner').value.trim();
+    var role = $('key-role').value;
+    var aclRaw = $('key-acl').value;
+    if (!name) { failForm('key-error', '请填写 API Key 名称。', $('key-name')); return; }
+    if (!role) { failForm('key-error', '请选择角色。', $('key-role')); return; }
+    if (!aclRaw) {
+      var aclMsg = state.aclLoaded && state.aclPolicies && state.aclPolicies.length
+        ? '请选择 ACL 策略。'
+        : '暂无可用 ACL 策略。请先到「权限策略」页创建策略，再回来刷新。';
+      failForm('key-error', aclMsg, $('key-acl'));
+      return;
+    }
+    var scopes = Array.prototype.slice.call(document.querySelectorAll('#key-scopes input[type="checkbox"]:checked')).map(function (c) { return c.value; });
+    // ID 都是不透明字符串：acl_policy_id 原样发送，不做 Number 转换。
+    var payload = { name: name, owner: owner, role: role, acl_policy_id: aclRaw, scopes: scopes };
+    var epoch = authEpoch;
+    setButtonBusy($('key-submit'), true, '创建中…', '创建 API Key');
+    try {
+      var res = await api('/api/admin/api-keys', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      var secret = keySecretFrom(res);
+      showOneTimeKey(secret, name);
+      if (secret) toast('API Key 已创建。明文只显示一次，请立即保存。', 'success');
+      else toast('API Key 已创建，但响应未包含明文；请检查服务端返回。', 'warn');
+      $('key-name').value = '';
+      $('key-owner').value = '';
+      Array.prototype.forEach.call(document.querySelectorAll('#key-scopes input[type="checkbox"]'), function (c) { c.checked = false; });
+      await loadKeys();
+      var box = $('key-created');
+      if (box && !box.hidden) {
+        try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { box.scrollIntoView(); }
+      }
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('key-error', '创建失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('key-submit'), false, '', '创建 API Key');
+    }
+  }
+
+  async function revokeKey(item) {
+    var id = keyIdOf(item);
+    if (!id) return;
+    var name = s(pick(item, 'name', 'title')) || '#' + id;
+    if (!window.confirm('确定吊销 API Key「' + name + '」吗？\n\n吊销后使用该 Key 的客户端及已建立的 Web 会话将立即失效，且不可恢复。')) return;
+    var epoch = authEpoch;
+    try {
+      await api('/api/admin/api-keys/' + encodeURIComponent(id) + '/revoke', { method: 'POST', json: {} });
+      if (epoch !== authEpoch) return;
+      toast('API Key「' + name + '」已吊销。', 'success');
+      await loadKeys();
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) toast('吊销失败：' + ((err && err.message) || '未知错误'), 'error');
+    }
+  }
+
+  // ===========================================================================
+  // 知识
+  // ===========================================================================
+  function knowledgeIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'id', 'knowledge_id');
+    return v === undefined ? '' : String(v);
+  }
+
+  function knowledgeTitleOf(item) {
+    return s(pick(item, 'title', 'name')) || '（无标题知识）';
+  }
+
+  function renderKnowledge() {
+    var container = $('knowledge-list');
+    if (!container) return;
+    var items = state.knowledge || [];
+    var count = $('knowledge-count');
+    if (count) count.textContent = items.length ? '显示 ' + items.length + ' 条（上限 50）' : '';
+    container.setAttribute('aria-busy', 'false');
+    if (!items.length) {
+      container.replaceChildren(emptyBox('还没有知识条目。', '可使用上方表单提交人工候选，或通过资料导入生成知识。'));
+      return;
+    }
+    var rows = items.map(function (item) {
+      var id = knowledgeIdOf(item);
+      var title = knowledgeTitleOf(item);
+      var selected = state.selectedKnowledgeId !== null && String(state.selectedKnowledgeId) === id;
+      var titleBtn = el('button', { class: 'link-btn title-btn', type: 'button' }, title);
+      if (id) titleBtn.addEventListener('click', function () { openKnowledge(id); });
+      else titleBtn.disabled = true;
+      var nodeId = s(pick(item, 'node_id'));
+      var titleWrap = el('div', { class: 'cell-body' },
+        titleBtn,
+        el('div', { class: 'cell-sub mono' }, '#' + (id || '—') + (nodeId && nodeId !== id ? ' · ' + nodeId : '')));
+
+      var project = s(pick(item, 'project_id', 'project'));
+      var domain = s(pick(item, 'knowledge_domain', 'domain'));
+      var scopeWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, project || '—'),
+        el('div', { class: 'cell-sub' }, domain ? '知识域：' + domain : '知识域：—'));
+
+      var src = s(pick(item, 'source_type', 'source'));
+      var sourceWrap = el('div', { class: 'cell-body' });
+      sourceWrap.appendChild(el('div', { class: 'badge-row' }, src ? badge(src, 'neutral') : el('span', { class: 'muted' }, '—')));
+      var confRaw = pick(item, 'confidence', 'confidence_score');
+      if (confRaw !== undefined) sourceWrap.appendChild(el('div', { class: 'cell-sub' }, '置信度 ' + formatConfidence(confRaw)));
+
+      var statusWrap = el('div', { class: 'cell-body' }, el('div', { class: 'badge-row' }, statusBadge(pick(item, 'status', 'state'))));
+
+      var viewBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '查看详情');
+      if (!id) viewBtn.disabled = true;
+      viewBtn.addEventListener('click', function () { openKnowledge(id); });
+      var actionWrap = el('div', { class: 'cell-body' }, el('div', { class: 'actions' }, viewBtn));
+
+      return {
+        className: selected ? 'is-selected' : '',
+        cells: [
+          el('td', { 'data-label': '标题' }, titleWrap),
+          el('td', { 'data-label': '项目 / 知识域' }, scopeWrap),
+          el('td', { 'data-label': '来源 / 置信度' }, sourceWrap),
+          el('td', { 'data-label': '状态' }, statusWrap),
+          cell('更新时间', formatTime(pick(item, 'updated_at', 'updatedAt', 'created_at', 'createdAt'))),
+          el('td', { 'data-label': '操作' }, actionWrap)
+        ]
+      };
+    });
+    container.replaceChildren(buildTable(['标题', '项目 / 知识域', '来源 / 置信度', '状态', '更新时间', '操作'], rows));
+  }
+
+  async function loadKnowledge() {
+    if (state.loading.knowledge) return;
+    state.loading.knowledge = true;
+    var epoch = authEpoch;
+    var btn = $('knowledge-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    if (!state.loaded.knowledge) renderLoading($('knowledge-list'), '正在加载知识列表…');
+    try {
+      var data = await api('/api/knowledge?limit=50');
+      if (epoch !== authEpoch) return;
+      var items = [];
+      if (Array.isArray(data)) items = data;
+      else if (isObj(data)) items = asArray(pick(data, 'items', 'knowledge', 'data', 'results'));
+      state.knowledge = items;
+      state.loaded.knowledge = true;
+      renderKnowledge();
+      if (state.selectedKnowledgeId !== null && !items.some(function (it) { return knowledgeIdOf(it) === state.selectedKnowledgeId; })) {
+        closeKnowledgeDetail();
+      }
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('knowledge-list'), (err && err.message) || '知识列表加载失败', loadKnowledge);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.knowledge = false;
+    }
+  }
+
+  function unwrapKnowledgeDetail(data, fallbackId) {
+    var knowledge = null;
+    var chunks = [];
+    var evidence = [];
+    if (isObj(data)) {
+      if (isObj(data.knowledge)) knowledge = data.knowledge;
+      else if (isObj(data.item)) knowledge = data.item;
+      else if (isObj(data.data) && isObj(data.data.knowledge)) knowledge = data.data.knowledge;
+      else knowledge = data;
+      var cRaw = pick(data, 'chunks', 'knowledge_chunks');
+      chunks = Array.isArray(cRaw) ? cRaw : asArray(cRaw);
+      var eRaw = pick(data, 'evidence', 'evidences', 'evidence_refs');
+      evidence = Array.isArray(eRaw) ? eRaw : asArray(eRaw);
+      if (isObj(data.data)) {
+        if (!chunks.length) { var c2 = pick(data.data, 'chunks', 'knowledge_chunks'); chunks = Array.isArray(c2) ? c2 : asArray(c2); }
+        if (!evidence.length) { var e2 = pick(data.data, 'evidence', 'evidences', 'evidence_refs'); evidence = Array.isArray(e2) ? e2 : asArray(e2); }
+      }
+      if (isObj(knowledge)) {
+        if (!chunks.length) { var c3 = pick(knowledge, 'chunks', 'knowledge_chunks'); if (Array.isArray(c3)) chunks = c3; }
+        if (!evidence.length) { var e3 = pick(knowledge, 'evidence', 'evidences', 'evidence_refs'); if (Array.isArray(e3)) evidence = e3; }
+      }
+    }
+    if (!isObj(knowledge)) knowledge = { id: fallbackId };
+    return { knowledge: knowledge, chunks: chunks, evidence: evidence };
+  }
+
+  function renderKnowledgeDetail(id, data) {
+    var container = $('knowledge-detail');
+    if (!container) return;
+    var parsed = unwrapKnowledgeDetail(data, id);
+    var k = parsed.knowledge;
+    var chunks = parsed.chunks;
+    var evidence = parsed.evidence;
+    var wrap = el('div', { class: 'detail-body' });
+
+    wrap.appendChild(el('div', { class: 'detail-head' }, el('h3', { class: 'detail-title' }, knowledgeTitleOf(k))));
+
+    var badges = el('div', { class: 'badge-row' });
+    var kStatus = pick(k, 'status', 'state');
+    if (kStatus) badges.appendChild(statusBadge(kStatus));
+    var kSource = pick(k, 'source_type');
+    if (kSource) badges.appendChild(badge(s(kSource), 'neutral'));
+    var kId = pick(k, 'id', 'knowledge_id');
+    if (kId !== undefined) badges.appendChild(el('span', { class: 'chip' }, '#' + s(kId)));
+    wrap.appendChild(badges);
+
+    var meta = el('div', { class: 'meta-grid' });
+    function metaItem(label, value) {
+      var textVal = value === undefined || value === null || value === '' ? '—' : value;
+      meta.appendChild(el('div', { class: 'meta-item' },
+        el('span', { class: 'meta-label' }, label),
+        el('div', { class: 'meta-value' }, textVal)));
+    }
+    metaItem('项目', s(pick(k, 'project_id', 'project')) || '—');
+    metaItem('知识域', s(pick(k, 'knowledge_domain', 'domain')) || '—');
+    metaItem('置信度', formatConfidence(pick(k, 'confidence', 'confidence_score')));
+    metaItem('ACL 策略', policyLabel(pick(k, 'acl_policy_id', 'acl')));
+    metaItem('节点 ID', s(pick(k, 'node_id')) || '—');
+    metaItem('版本', pick(k, 'version') !== undefined ? 'v' + s(pick(k, 'version')) : '—');
+    metaItem('创建时间', formatTime(pick(k, 'created_at', 'createdAt')));
+    metaItem('更新时间', formatTime(pick(k, 'updated_at', 'updatedAt')));
+    wrap.appendChild(meta);
+
+    var summary = s(pick(k, 'summary', 'description'));
+    wrap.appendChild(el('div', { class: 'summary-block' + (summary ? '' : ' is-empty') }, summary || '（无摘要）'));
+
+    var chunkSection = el('section', { class: 'subsection' });
+    chunkSection.appendChild(el('h3', null, '分块', el('span', { class: 'count-pill' }, String(chunks.length))));
+    if (!chunks.length) {
+      chunkSection.appendChild(el('p', { class: 'empty' }, '暂无分块。'));
+    } else {
+      chunks.forEach(function (c, i) {
+        if (!isObj(c)) {
+          chunkSection.appendChild(el('div', { class: 'chunk' }, el('div', { class: 'chunk-text' }, s(c))));
+          return;
+        }
+        var cmeta = el('div', { class: 'chunk-meta' });
+        var cidx = pick(c, 'chunk_index', 'index');
+        cmeta.appendChild(el('span', null, '#' + (cidx !== undefined ? s(cidx) : String(i))));
+        if (pick(c, 'id') !== undefined) cmeta.appendChild(el('span', null, 'id ' + s(pick(c, 'id'))));
+        if (pick(c, 'page_no', 'page') !== undefined) cmeta.appendChild(el('span', null, '第 ' + s(pick(c, 'page_no', 'page')) + ' 页'));
+        if (pick(c, 'source_doc_id') !== undefined) cmeta.appendChild(el('span', null, '来源资料 #' + s(pick(c, 'source_doc_id'))));
+        chunkSection.appendChild(el('div', { class: 'chunk' }, cmeta,
+          el('div', { class: 'chunk-text' }, s(pick(c, 'content', 'text', 'chunk_text')) || '（空分块）')));
+      });
+    }
+    wrap.appendChild(chunkSection);
+
+    var evSection = el('section', { class: 'subsection' });
+    evSection.appendChild(el('h3', null, '证据', el('span', { class: 'count-pill' }, String(evidence.length))));
+    if (!evidence.length) {
+      evSection.appendChild(el('p', { class: 'empty' }, '暂无证据引用。'));
+    } else {
+      evidence.forEach(function (e) {
+        if (!isObj(e)) {
+          evSection.appendChild(el('div', { class: 'evidence' }, el('p', { class: 'evidence-quote' }, s(e))));
+          return;
+        }
+        var emeta = el('div', { class: 'evidence-meta' });
+        if (pick(e, 'evidence_type', 'type')) emeta.appendChild(el('span', null, '类型：' + s(pick(e, 'evidence_type', 'type'))));
+        if (pick(e, 'ref_path', 'ref')) emeta.appendChild(el('span', null, '引用：' + s(pick(e, 'ref_path', 'ref'))));
+        if (pick(e, 'page_no', 'page') !== undefined) emeta.appendChild(el('span', null, '第 ' + s(pick(e, 'page_no', 'page')) + ' 页'));
+        if (pick(e, 'id') !== undefined) emeta.appendChild(el('span', null, 'id ' + s(pick(e, 'id'))));
+        var quote = s(pick(e, 'quote', 'excerpt', 'text'));
+        var ev = el('div', { class: 'evidence' }, emeta);
+        if (quote) ev.appendChild(el('p', { class: 'evidence-quote' }, quote));
+        evSection.appendChild(ev);
+      });
+    }
+    wrap.appendChild(evSection);
+
+    var raw = el('details', { class: 'raw-details' });
+    raw.appendChild(el('summary', null, '查看原始 JSON 响应'));
+    raw.appendChild(el('pre', { class: 'code-block' }, prettyJson(data)));
+    wrap.appendChild(raw);
+
+    container.replaceChildren(wrap);
+  }
+
+  async function openKnowledge(id) {
+    if (!id) return;
+    var key = String(id);
+    var epoch = authEpoch;
+    state.selectedKnowledgeId = key;
+    state.knowledgeDetailRequest += 1;
+    var requestNo = state.knowledgeDetailRequest;
+    renderKnowledge();
+    var wrap = $('knowledge-detail');
+    if ($('knowledge-detail-close')) $('knowledge-detail-close').hidden = false;
+    if (wrap) wrap.replaceChildren(loadingBox('正在加载知识详情…'));
+    var card = $('knowledge-detail-card');
+    if (card && typeof card.scrollIntoView === 'function') {
+      var stacked = window.matchMedia && window.matchMedia('(max-width: 1220px)').matches;
+      try { card.scrollIntoView({ behavior: 'smooth', block: stacked ? 'start' : 'nearest' }); }
+      catch (e) { card.scrollIntoView(); }
+    }
+    try {
+      var data = await api('/api/knowledge/' + encodeURIComponent(key));
+      if (epoch !== authEpoch || requestNo !== state.knowledgeDetailRequest) return;
+      renderKnowledgeDetail(key, data);
+    } catch (err) {
+      if (epoch !== authEpoch || requestNo !== state.knowledgeDetailRequest) return;
+      if (err && err.status === 401) return;
+      if (wrap) wrap.replaceChildren(errorBox('加载知识详情失败：' + ((err && err.message) || '未知错误'), function () { openKnowledge(key); }));
+    }
+  }
+
+  function closeKnowledgeDetail() {
+    state.selectedKnowledgeId = null;
+    state.knowledgeDetailRequest += 1;
+    var kd = $('knowledge-detail');
+    if (kd) kd.replaceChildren(el('p', { class: 'empty' }, '从左侧列表选择知识条目，查看摘要、分块与原始证据。'));
+    if ($('knowledge-detail-close')) $('knowledge-detail-close').hidden = true;
+    renderKnowledge();
+  }
+
+  async function onKnowledgeCreate(ev) {
+    ev.preventDefault();
+    var form = $('knowledge-form');
+    clearInvalid(form);
+    showFormError('knowledge-error', '');
+    var title = $('knowledge-title-input').value.trim();
+    var summary = $('knowledge-summary').value.trim();
+    var project = $('knowledge-project').value.trim();
+    var domain = $('knowledge-domain').value.trim();
+    var sourceType = $('knowledge-source-type').value || 'manual';
+    if (!title) { failForm('knowledge-error', '请填写知识标题。', $('knowledge-title-input')); return; }
+    if (!summary) { failForm('knowledge-error', '请填写摘要，用于说明该知识的结论与依据。', $('knowledge-summary')); return; }
+    var payload = { title: title, summary: summary, project_id: project, knowledge_domain: domain, source_type: sourceType };
+    var epoch = authEpoch;
+    setButtonBusy($('knowledge-submit'), true, '提交中…', '提交候选');
+    try {
+      var res = await api('/api/knowledge', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      toast('知识候选已提交，将进入复核与质量门流程。', 'success');
+      $('knowledge-title-input').value = '';
+      $('knowledge-summary').value = '';
+      var newId = '';
+      if (isObj(res)) {
+        newId = s(pick(res, 'id', 'knowledge_id'));
+        if (!newId && isObj(res.knowledge)) newId = s(pick(res.knowledge, 'id', 'knowledge_id'));
+        if (!newId && isObj(res.item)) newId = s(pick(res.item, 'id', 'knowledge_id'));
+      }
+      await loadKnowledge();
+      if (newId && epoch === authEpoch) openKnowledge(newId);
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('knowledge-error', '提交失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('knowledge-submit'), false, '', '提交候选');
+    }
+  }
+
+  // ===========================================================================
+  // 配置：MVP 参数
+  // ===========================================================================
+  function hasMvpKeys(obj) {
+    if (!isObj(obj)) return false;
+    for (var i = 0; i < MVP_FIELDS.length; i++) {
+      if (hasOwn(obj, MVP_FIELDS[i].key)) return true;
+    }
+    return false;
+  }
+
+  function unwrapMvp(data) {
+    if (Array.isArray(data)) data = data[0];
+    if (!isObj(data)) return null;
+    if (hasMvpKeys(data)) return data;
+    var candidates = [data.config, data.mvp, data.mvp_config, data.mvpConfig, data.item, data.data, data.result];
+    for (var i = 0; i < candidates.length; i++) {
+      if (hasMvpKeys(candidates[i])) return candidates[i];
+      if (isObj(candidates[i])) {
+        var nested = [candidates[i].config, candidates[i].mvp, candidates[i].item];
+        for (var j = 0; j < nested.length; j++) if (hasMvpKeys(nested[j])) return nested[j];
+      }
+    }
+    return data;
+  }
+
+  function populateMvp(cfg) {
+    MVP_FIELDS.forEach(function (f) {
+      var input = $(f.id);
+      if (!input) return;
+      var v = isObj(cfg) ? cfg[f.key] : undefined;
+      input.value = (v === undefined || v === null) ? '' : String(v);
+    });
+    var pre = $('mvp-raw');
+    if (pre) pre.textContent = state.mvpRaw === null || state.mvpRaw === undefined ? prettyJson(cfg) : prettyJson(state.mvpRaw);
+  }
+
+  async function loadMvpConfig() {
+    if (state.loading.mvp) return false;
+    state.loading.mvp = true;
+    var epoch = authEpoch;
+    var btn = $('mvp-reload');
+    setButtonBusy(btn, true, '读取中…', '重新读取');
+    showFormError('mvp-error', '');
+    try {
+      var data = await api('/api/config/mvp');
+      if (epoch !== authEpoch) return false;
+      var cfg = unwrapMvp(data);
+      state.mvpRaw = data;
+      state.mvp = cfg;
+      populateMvp(cfg);
+      var known = hasMvpKeys(cfg);
+      if ($('mvp-note')) $('mvp-note').textContent = known ? '' : '响应中未识别到 MVP 配置字段，请检查服务端 /api/config/mvp 返回。';
+      state.loaded.mvp = known;
+      return known;
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return false;
+      showFormError('mvp-error', '读取 MVP 配置失败：' + ((err && err.message) || '未知错误'));
+      return false;
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '重新读取');
+      state.loading.mvp = false;
+    }
+  }
+
+  async function onMvpSubmit(ev) {
+    ev.preventDefault();
+    var form = $('mvp-form');
+    clearInvalid(form);
+    showFormError('mvp-error', '');
+    var values = {};
+    var unknown = {};
+    if (isObj(state.mvp)) {
+      Object.keys(state.mvp).forEach(function (k) {
+        var isKnown = MVP_FIELDS.some(function (f) { return f.key === k; });
+        if (!isKnown) unknown[k] = state.mvp[k];
+      });
+    }
+    for (var i = 0; i < MVP_FIELDS.length; i++) {
+      var f = MVP_FIELDS[i];
+      var input = $(f.id);
+      if (!input) continue;
+      var raw = input.value.trim();
+      if (raw === '') continue;
+      var num = Number(raw);
+      if (!isFinite(num)) { failForm('mvp-error', '参数 ' + f.key + ' 不是有效数字。', input); return; }
+      if (f.int && !Number.isInteger(num)) { failForm('mvp-error', '参数 ' + f.key + ' 必须是整数。', input); return; }
+      values[f.key] = num;
+    }
+    var problems = [];
+    [['search_vector_weight', 'mvp-search-vector'], ['search_bm25_weight', 'mvp-search-bm25'], ['search_activation_weight', 'mvp-search-activation']].forEach(function (pair) {
+      if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '检索权重不能为负数。' });
+    });
+    if (values.search_vector_weight !== undefined && values.search_bm25_weight !== undefined && values.search_activation_weight !== undefined) {
+      var sum = values.search_vector_weight + values.search_bm25_weight + values.search_activation_weight;
+      if (sum < 0.99 || sum > 1.01) problems.push({ id: 'mvp-search-vector', msg: '三项检索权重之和应为 1（当前 ' + (Math.round(sum * 1000) / 1000) + '）。' });
+    }
+    if (values.confidence_publish_threshold !== undefined && !(values.confidence_publish_threshold > 0 && values.confidence_publish_threshold <= 1)) {
+      problems.push({ id: 'mvp-confidence', msg: '发布置信度阈值需在 (0, 1] 范围内。' });
+    }
+    if (values.circuit_breaker_failure_rate !== undefined && !(values.circuit_breaker_failure_rate > 0 && values.circuit_breaker_failure_rate <= 1)) {
+      problems.push({ id: 'mvp-circuit', msg: '熔断失败率需在 (0, 1] 范围内。' });
+    }
+    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_token_budget', 'mvp-budget']].forEach(function (pair) {
+      if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '时间窗口与每日预算不能为负数。' });
+    });
+    if (values.seed !== undefined && values.seed < 0) problems.push({ id: 'mvp-seed', msg: 'Seed 必须为非负整数。' });
+    if (problems.length) {
+      var p = problems[0];
+      failForm('mvp-error', p.msg, p.id ? $(p.id) : null);
+      return;
+    }
+    var payload = {};
+    Object.keys(unknown).forEach(function (k) { payload[k] = unknown[k]; });
+    Object.keys(values).forEach(function (k) { payload[k] = values[k]; });
+    var epoch = authEpoch;
+    setButtonBusy($('mvp-submit'), true, '保存中…', '保存 MVP 参数');
+    try {
+      var res = await api('/api/config/mvp', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      toast('MVP 参数已保存。', 'success');
+      var cfg = unwrapMvp(res);
+      if (hasMvpKeys(cfg)) {
+        state.mvp = cfg;
+        state.mvpRaw = res;
+        populateMvp(cfg);
+        if ($('mvp-note')) $('mvp-note').textContent = (cfg.version !== undefined ? '已保存 · 版本 v' + s(cfg.version) : '已保存');
+      }
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('mvp-error', '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('mvp-submit'), false, '', '保存 MVP 参数');
+    }
+  }
+
+  // ===========================================================================
+  // 配置：激活层参数
+  // ===========================================================================
+  function syncScopeIdState() {
+    var typeSel = $('act-scope-type');
+    var idInput = $('act-scope-id');
+    if (!typeSel || !idInput) return;
+    var isGlobal = typeSel.value === 'global';
+    idInput.disabled = isGlobal;
+    idInput.placeholder = isGlobal ? 'global 无需填写' : '例如 project-alpha';
+    if (isGlobal) idInput.value = '';
+  }
+
+  function activationScopeQuery() {
+    var typeSel = $('act-scope-type');
+    var idInput = $('act-scope-id');
+    var type = typeSel ? typeSel.value : 'global';
+    var id = idInput ? idInput.value.trim() : '';
+    if (type === 'global' || !id) return '';
+    return '?scope_type=' + encodeURIComponent(type) + '&scope_id=' + encodeURIComponent(id);
+  }
+
+  function unwrapActivation(data) {
+    if (Array.isArray(data)) return null;
+    if (!isObj(data)) return null;
+    if (isObj(data.config)) return data.config;
+    if (isObj(data.activation)) return data.activation;
+    if (isObj(data.activation_config)) return data.activation_config;
+    if (isObj(data.item)) return data.item;
+    return data;
+  }
+
+  function activationValuesFrom(cfg) {
+    if (!isObj(cfg)) return null;
+    var src = isObj(cfg.params) ? Object.assign({}, cfg.params, cfg) : cfg;
+    var out = {};
+    var scopeType = pick(src, 'scope_type', 'scope');
+    if (scopeType !== undefined) out.scope_type = s(scopeType);
+    var scopeId = pick(src, 'scope_id', 'scope_key');
+    if (scopeId !== undefined) out.scope_id = s(scopeId);
+    if (src.enabled !== undefined) out.enabled = !!src.enabled;
+    var aliases = {
+      alpha: ['alpha'],
+      max_hops: ['max_hops', 'n'],
+      activation_threshold: ['activation_threshold', 'threshold', 'tau_a'],
+      edge_weight_scale: ['edge_weight_scale', 'edge_scale', 'c'],
+      self_reinforcement_guard: ['self_reinforcement_guard', 'guard']
+    };
+    Object.keys(aliases).forEach(function (key) {
+      for (var i = 0; i < aliases[key].length; i++) {
+        var v = src[aliases[key][i]];
+        if (v !== undefined && v !== null && v !== '') { out[key] = v; break; }
+      }
+    });
+    return out;
+  }
+
+  function populateActivation(vals) {
+    var v = vals || {};
+    var typeSel = $('act-scope-type');
+    if (typeSel && v.scope_type !== undefined && ['global', 'project', 'knowledge_domain', 'api_key'].indexOf(String(v.scope_type)) !== -1) {
+      typeSel.value = String(v.scope_type);
+    }
+    var type = typeSel ? typeSel.value : 'global';
+    if ($('act-scope-id')) $('act-scope-id').value = (type !== 'global' && v.scope_id !== undefined) ? String(v.scope_id) : '';
+    if ($('act-enabled')) $('act-enabled').checked = v.enabled !== undefined ? !!v.enabled : true;
+    if ($('act-guard')) $('act-guard').checked = v.self_reinforcement_guard !== undefined ? !!v.self_reinforcement_guard : true;
+    if ($('act-alpha')) $('act-alpha').value = v.alpha !== undefined ? String(v.alpha) : '0.6';
+    if ($('act-max-hops')) $('act-max-hops').value = v.max_hops !== undefined ? String(v.max_hops) : '4';
+    if ($('act-threshold')) $('act-threshold').value = v.activation_threshold !== undefined ? String(v.activation_threshold) : '0.6';
+    if ($('act-edge-scale')) $('act-edge-scale').value = v.edge_weight_scale !== undefined ? String(v.edge_weight_scale) : '0.4';
+    syncScopeIdState();
+  }
+
+  function activationMetaText(cfg) {
+    if (!isObj(cfg)) return '';
+    var bits = [];
+    if (cfg.version !== undefined && cfg.version !== null) bits.push('版本 v' + s(cfg.version));
+    if (cfg.updated_at) bits.push('更新于 ' + formatTime(cfg.updated_at));
+    if (cfg.updated_by) bits.push('操作者 ' + s(cfg.updated_by));
+    return bits.join(' · ');
+  }
+
+  async function loadActivationConfig() {
+    if (state.loading.activation) return false;
+    state.loading.activation = true;
+    var epoch = authEpoch;
+    var btn = $('activation-reload');
+    setButtonBusy(btn, true, '读取中…', '重新读取');
+    showFormError('activation-error', '');
+    try {
+      var data = await api('/api/config/activation' + activationScopeQuery());
+      if (epoch !== authEpoch) return false;
+      var cfg = unwrapActivation(data);
+      var vals = activationValuesFrom(cfg);
+      if (!vals || Object.keys(vals).length === 0) {
+        if ($('activation-note')) $('activation-note').textContent = '响应中未识别到激活层配置字段，请检查服务端 /api/config/activation 返回。';
+        return false;
+      }
+      populateActivation(vals);
+      state.activation = cfg;
+      if ($('activation-note')) $('activation-note').textContent = activationMetaText(cfg);
+      state.loaded.activation = true;
+      return true;
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return false;
+      showFormError('activation-error', '读取激活层配置失败：' + ((err && err.message) || '未知错误'));
+      return false;
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '重新读取');
+      state.loading.activation = false;
+    }
+  }
+
+  async function onActivationReload() {
+    var type = $('act-scope-type').value;
+    var id = $('act-scope-id').value.trim();
+    if (type !== 'global' && !id) {
+      failForm('activation-error', '请先填写 scope_id，再读取该 scope 的激活层配置。', $('act-scope-id'));
+      return;
+    }
+    await loadActivationConfig();
+  }
+
+  async function onActivationSubmit(ev) {
+    ev.preventDefault();
+    var form = $('activation-form');
+    clearInvalid(form);
+    showFormError('activation-error', '');
+    var scopeType = $('act-scope-type').value;
+    var scopeId = scopeType === 'global' ? '' : $('act-scope-id').value.trim();
+    if (scopeType !== 'global' && !scopeId) {
+      failForm('activation-error', '请填写 scope_id（' + scopeType + ' 需要具体的 scope 标识）。', $('act-scope-id'));
+      return;
+    }
+    var specs = [
+      { key: 'alpha', id: 'act-alpha', min: 0, max: 1, minEx: true, maxEx: false, label: 'alpha（逐跳衰减）' },
+      { key: 'max_hops', id: 'act-max-hops', min: 1, max: 6, minEx: false, maxEx: false, label: 'max_hops（最大跳数）', isInt: true },
+      { key: 'activation_threshold', id: 'act-threshold', min: 0, max: 1, minEx: true, maxEx: false, label: 'activation_threshold（激活阈值）' },
+      { key: 'edge_weight_scale', id: 'act-edge-scale', min: 0, max: 1, minEx: false, maxEx: true, label: 'edge_weight_scale（边权归一化）' }
+    ];
+    var values = {};
+    for (var i = 0; i < specs.length; i++) {
+      var spec = specs[i];
+      var input = $(spec.id);
+      var raw = input.value.trim();
+      var num = Number(raw);
+      if (raw === '' || !isFinite(num)) { failForm('activation-error', spec.label + ' 必须是有效数字。', input); return; }
+      if (spec.isInt && !Number.isInteger(num)) { failForm('activation-error', spec.label + ' 必须是整数。', input); return; }
+      if (num < spec.min || (spec.minEx && num === spec.min) || num > spec.max || (spec.maxEx && num === spec.max)) {
+        failForm('activation-error', spec.label + ' 需在 ' + (spec.minEx ? '(' : '[') + spec.min + ', ' + spec.max + (spec.maxEx ? ')' : ']') + ' 范围内（当前 ' + num + '）。', input);
+        return;
+      }
+      values[spec.key] = num;
+    }
+    var payload = {
+      scope_type: scopeType,
+      scope_id: scopeId,
+      enabled: !!$('act-enabled').checked,
+      alpha: values.alpha,
+      max_hops: values.max_hops,
+      activation_threshold: values.activation_threshold,
+      edge_weight_scale: values.edge_weight_scale,
+      self_reinforcement_guard: !!$('act-guard').checked
+    };
+    var epoch = authEpoch;
+    setButtonBusy($('activation-submit'), true, '保存中…', '保存激活层参数');
+    try {
+      var res = await api('/api/config/activation', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      toast('激活层参数已保存。', 'success');
+      var cfg = unwrapActivation(res);
+      var vals = activationValuesFrom(cfg);
+      if (vals && Object.keys(vals).length) {
+        populateActivation(vals);
+        state.activation = cfg;
+        if ($('activation-note')) $('activation-note').textContent = activationMetaText(cfg);
+      }
+      if ($('activation-note') && activationMetaText(cfg) === '') $('activation-note').textContent = '已保存 · scope ' + scopeType + (scopeId ? ':' + scopeId : '');
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('activation-error', '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('activation-submit'), false, '', '保存激活层参数');
+    }
+  }
+
+  async function loadConfigTab() {
+    var results = await Promise.all([loadMvpConfig(), loadActivationConfig()]);
+    state.loaded.config = !!(results[0] && results[1]);
+  }
+
+  // ===========================================================================
+  // 审计
+  // ===========================================================================
+  function renderAudit() {
+    var container = $('audit-list');
+    if (!container) return;
+    var items = state.audit || [];
+    var count = $('audit-count');
+    if (count) count.textContent = items.length ? '显示 ' + items.length + ' 条' + (state.auditLimit ? '（请求上限 ' + state.auditLimit + '）' : '') : '';
+    container.setAttribute('aria-busy', 'false');
+    if (!items.length) {
+      container.replaceChildren(emptyBox('暂无审计记录。', '登录、创建 Key、修改配置、导入资料等操作都会留下审计流水。'));
+      return;
+    }
+    var rows = items.map(function (item) {
+      var when = formatTime(pick(item, 'ts', 'time', 'timestamp', 'created_at'));
+      var actor = s(pick(item, 'actor', 'actor_name', 'actor_id')) || '—';
+      var actorType = s(pick(item, 'actor_type'));
+      var actorWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, actor),
+        actorType ? el('div', { class: 'cell-sub' }, actorType) : null);
+
+      var actionWrap = el('div', { class: 'cell-body' }, el('span', { class: 'code-text' }, s(pick(item, 'action', 'event')) || '—'));
+
+      var resourceType = s(pick(item, 'resource_type', 'resource'));
+      var resourceId = s(pick(item, 'resource_id', 'resourceId', 'target_id'));
+      var resourceWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, resourceType || '—'),
+        resourceId ? el('div', { class: 'cell-sub mono' }, resourceId) : null);
+
+      var decision = s(pick(item, 'decision', 'effect'));
+      var decisionWrap = el('div', { class: 'cell-body' });
+      if (decision) {
+        var dk = decision.toLowerCase();
+        var dt = (dk === 'allow' || dk === 'allowed' || dk === 'permit') ? 'ok' : ((dk === 'deny' || dk === 'denied') ? 'danger' : 'neutral');
+        decisionWrap.appendChild(badge(decision, dt));
+      } else {
+        decisionWrap.appendChild(el('span', { class: 'muted' }, '—'));
+      }
+
+      var ip = s(pick(item, 'ip', 'remote_ip', 'client_ip'));
+      var detail = pick(item, 'detail', 'details', 'meta', 'payload');
+      var detailWrap = el('div', { class: 'cell-body' });
+      if (detail === undefined || detail === null || detail === '') {
+        detailWrap.appendChild(el('span', { class: 'muted' }, '—'));
+      } else {
+        var detailStr = s(detail).trim();
+        var looksJson = isObj(detail) || Array.isArray(detail) || (detailStr && (detailStr.charAt(0) === '{' || detailStr.charAt(0) === '['));
+        if (looksJson) {
+          var det = el('details', { class: 'audit-details' });
+          det.appendChild(el('summary', null, '查看'));
+          det.appendChild(el('pre', { class: 'code-block' }, prettyJson(detail)));
+          detailWrap.appendChild(det);
+        } else {
+          detailWrap.appendChild(el('div', { class: 'cell-pre' }, s(detail)));
+        }
+      }
+
+      return [
+        cell('时间', when),
+        el('td', { 'data-label': '操作者' }, actorWrap),
+        el('td', { 'data-label': '动作' }, actionWrap),
+        el('td', { 'data-label': '资源' }, resourceWrap),
+        el('td', { 'data-label': '决策' }, decisionWrap),
+        cell('IP', ip || '—'),
+        el('td', { 'data-label': '详情' }, detailWrap)
+      ];
+    });
+    container.replaceChildren(buildTable(['时间', '操作者', '动作', '资源', '决策', 'IP', '详情'], rows));
+  }
+
+  async function loadAudit() {
+    if (state.loading.audit) return;
+    state.loading.audit = true;
+    var epoch = authEpoch;
+    var btn = $('audit-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    var limit = parseInt($('audit-limit').value, 10) || 100;
+    state.auditLimit = limit;
+    if (!state.loaded.audit) renderLoading($('audit-list'), '正在加载审计日志…');
+    try {
+      var data = await api('/api/audit?limit=' + encodeURIComponent(String(limit)));
+      if (epoch !== authEpoch) return;
+      var items = [];
+      if (Array.isArray(data)) items = data;
+      else if (isObj(data)) items = asArray(pick(data, 'items', 'logs', 'audit', 'audit_logs', 'data', 'results'));
+      state.audit = items;
+      state.loaded.audit = true;
+      renderAudit();
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('audit-list'), (err && err.message) || '审计日志加载失败', loadAudit);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.audit = false;
+    }
+  }
+
+  // ===========================================================================
+  // 事件绑定与启动
+  // ===========================================================================
+  var LOADERS = {
+    sources: loadSources,
+    'api-keys': loadKeys,
+    acls: loadAcls,
+    knowledge: loadKnowledge,
+    config: loadConfigTab,
+    audit: loadAudit
+  };
+
+  function bindEvents() {
+    $('login-form').addEventListener('submit', onLoginSubmit);
+    $('logout-btn').addEventListener('click', onLogout);
+
+    $('sources-refresh').addEventListener('click', function () { loadSources(); });
+    $('import-form').addEventListener('submit', onImportSubmit);
+    $('jobs-clear').addEventListener('click', clearFinishedJobs);
+
+    $('keys-refresh').addEventListener('click', function () { loadKeys(); });
+    $('key-form').addEventListener('submit', onKeyCreate);
+    $('key-copy-btn').addEventListener('click', onCopyKey);
+    $('key-created-dismiss').addEventListener('click', hideOneTimeKey);
+
+    $('acls-refresh').addEventListener('click', function () { loadAcls(); });
+    $('acl-form').addEventListener('submit', onAclCreate);
+
+    $('knowledge-refresh').addEventListener('click', function () { loadKnowledge(); });
+    $('knowledge-form').addEventListener('submit', onKnowledgeCreate);
+    $('knowledge-detail-close').addEventListener('click', closeKnowledgeDetail);
+
+    $('mvp-form').addEventListener('submit', onMvpSubmit);
+    $('mvp-reload').addEventListener('click', function () { loadMvpConfig(); });
+    $('activation-form').addEventListener('submit', onActivationSubmit);
+    $('activation-reload').addEventListener('click', onActivationReload);
+    $('act-scope-type').addEventListener('change', syncScopeIdState);
+
+    $('audit-refresh').addEventListener('click', function () { loadAudit(); });
+    $('audit-limit').addEventListener('change', function () {
+      state.loaded.audit = false;
+      loadAudit();
+    });
+
+    window.addEventListener('hashchange', function () {
+      if (state.me === null) return;
+      var raw = String(window.location.hash || '').replace(/^#/, '');
+      if (TABS.indexOf(raw) === -1) return; // 例如跳转链接 #main 不切换标签
+      activateTab(raw, { updateHash: false });
+    });
+  }
+
+  function init() {
+    bindEvents();
+    fillAclSelect($('import-acl'));
+    fillAclSelect($('key-acl'));
+    syncScopeIdState();
+    checkSession();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

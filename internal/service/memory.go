@@ -1,0 +1,283 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/store"
+)
+
+type TurnEventInput struct {
+	SessionID        string   `json:"session_id"`
+	TurnSeq          int      `json:"turn_seq"`
+	ConclusionDigest string   `json:"conclusion_digest"`
+	Content          string   `json:"content,omitempty"`
+	ContentRef       string   `json:"content_ref,omitempty"`
+	ProjectID        string   `json:"project_id,omitempty"`
+	KnowledgeDomain  string   `json:"knowledge_domain,omitempty"`
+	PostID           string   `json:"post_id,omitempty"`
+	ToolCallSummary  string   `json:"tool_call_summary,omitempty"`
+	ArtifactRefs     []string `json:"artifact_refs,omitempty"`
+	IdempotencyKey   string   `json:"idempotency_key,omitempty"`
+}
+
+type TurnEventResult struct {
+	EventID   string `json:"event_id"`
+	Status    string `json:"status"`
+	Duplicate bool   `json:"duplicate"`
+}
+
+func (s *Service) SubmitTurnConclusion(ctx context.Context, in TurnEventInput, apiKeyID, aclPolicyID string) (TurnEventResult, error) {
+	in.SessionID = strings.TrimSpace(in.SessionID)
+	in.ConclusionDigest = strings.TrimSpace(in.ConclusionDigest)
+	if in.SessionID == "" {
+		return TurnEventResult{}, errors.New("session_id is required")
+	}
+	if in.TurnSeq <= 0 {
+		return TurnEventResult{}, errors.New("turn_seq must be > 0")
+	}
+	if in.ConclusionDigest == "" {
+		return TurnEventResult{}, errors.New("conclusion_digest is required")
+	}
+	if strings.TrimSpace(in.Content) == "" && strings.TrimSpace(in.ContentRef) == "" {
+		return TurnEventResult{}, errors.New("content or content_ref is required")
+	}
+	if in.ProjectID == "" {
+		in.ProjectID = "general"
+	}
+	if in.KnowledgeDomain == "" {
+		in.KnowledgeDomain = "general"
+	}
+	now := domain.Now()
+	tc := domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: in.SessionID, TurnSeq: in.TurnSeq, ConclusionDigest: in.ConclusionDigest, Content: in.Content, ContentRef: in.ContentRef, ContentHash: sha256Hex([]byte(strings.Join([]string{in.ConclusionDigest, in.Content, in.ContentRef}, "\x00"))), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ToolCallSummary: in.ToolCallSummary, ArtifactRefs: in.ArtifactRefs, Status: "submitted", CreatedAt: now}
+	existing, created, err := s.St.InsertTurnConclusionIfAbsent(ctx, tc)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return TurnEventResult{}, fmt.Errorf("session_id + turn_seq already exists with different content: %w", err)
+		}
+		return TurnEventResult{}, err
+	}
+	if !created {
+		return TurnEventResult{EventID: existing.ID, Status: "queued", Duplicate: true}, nil
+	}
+	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: in.SessionID, TurnSeq: in.TurnSeq, APIKeyID: apiKeyID, Status: "pending", CreatedAt: now, UpdatedAt: now}
+	if err := s.St.InsertDistillationTask(ctx, task); err != nil {
+		return TurnEventResult{}, err
+	}
+	_ = s.audit(ctx, "key:"+apiKeyID, "turn_concluded", "turn_conclusion", existing.ID, aclPolicyID, "allow", fmt.Sprintf("session=%s turn=%d", in.SessionID, in.TurnSeq))
+	go func(tid string) { _ = s.ProcessDistillationTask(context.Background(), tid) }(task.ID)
+	return TurnEventResult{EventID: existing.ID, Status: "queued"}, nil
+}
+
+type QualityDecision struct {
+	Passed  bool
+	Reasons []string
+}
+
+var secretLike = regexp.MustCompile(`(?i)(api[_-]?key|access[_-]?token|secret|password|passwd|authorization)\s*[:=]\s*[^\s]{8,}`)
+
+// EvaluateQualityGate is the M1 automatic quality gate. It is intentionally
+// conservative: anything uncertain stays provisional and is not auto-published.
+func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold float64) QualityDecision {
+	d := QualityDecision{Passed: true}
+	add := func(format string, args ...any) {
+		d.Passed = false
+		d.Reasons = append(d.Reasons, fmt.Sprintf(format, args...))
+	}
+	if strings.TrimSpace(k.Title) == "" {
+		add("title is required")
+	}
+	if strings.TrimSpace(k.Summary) == "" {
+		add("summary is required")
+	}
+	if k.ProjectID == "" {
+		add("project_id is required")
+	}
+	if k.KnowledgeDomain == "" {
+		add("knowledge_domain is required")
+	}
+	if k.ACLPolicyID == "" {
+		add("acl_policy_id is required")
+	}
+	if len(ev) == 0 {
+		add("evidence is required")
+	}
+	for _, e := range ev {
+		if strings.TrimSpace(e.RefPath) == "" && strings.TrimSpace(e.Quote) == "" {
+			add("evidence must have a reference or quote")
+			break
+		}
+	}
+	if k.Confidence < threshold {
+		add("confidence %.3f is below threshold %.3f", k.Confidence, threshold)
+	}
+	if secretLike.MatchString(k.Title + "\n" + k.Summary) {
+		add("possible secret/credential content must be human-reviewed")
+	}
+	if k.ValidTo != nil {
+		if t, err := time.Parse(time.RFC3339Nano, *k.ValidTo); err == nil && t.Before(time.Now().UTC()) {
+			add("knowledge is expired")
+		}
+	}
+	return d
+}
+
+func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) error {
+	task, err := s.St.GetDistillationTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if task.Status == "done" || task.Status == "running" {
+		return nil
+	}
+	task.Status = "running"
+	task.ErrorMessage = ""
+	task.UpdatedAt = domain.Now()
+	if err := s.St.UpdateDistillationTask(ctx, task); err != nil {
+		return err
+	}
+	tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq)
+	if err != nil {
+		return s.failDistill(ctx, task, err)
+	}
+	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
+	if err != nil {
+		return s.failDistill(ctx, task, err)
+	}
+	content := strings.TrimSpace(tc.Content)
+	if content == "" {
+		content = strings.TrimSpace(tc.ConclusionDigest)
+	}
+	if content == "" {
+		return s.failDistill(ctx, task, errors.New("turn conclusion has no content to distill"))
+	}
+	now := domain.Now()
+	kID := domain.NewID("k")
+	title := truncateRunes(strings.ReplaceAll(strings.TrimSpace(tc.ConclusionDigest), "\n", " "), 200)
+	if title == "" {
+		title = "会话结论"
+	}
+	projectID := tc.ProjectID
+	if projectID == "" {
+		projectID = "general"
+	}
+	knDomain := tc.KnowledgeDomain
+	if knDomain == "" {
+		knDomain = "general"
+	}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: truncateRunes(content, 4000), ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: max(s.MVP.ConfidencePublish, 0.7), SourceType: "hybrid", Version: 1, CreatedAt: now, UpdatedAt: now}
+	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq), Quote: truncateRunes(tc.ConclusionDigest, 500)}
+	vec64 := s.Embedder.Embed(k.Summary)
+	vec := make([]float32, len(vec64))
+	for i := range vec64 {
+		vec[i] = float32(vec64[i])
+	}
+	ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: 0, Content: k.Summary, ContentHash: sha256Hex([]byte(k.Summary)), Embedding: vec, ACLPolicyID: k.ACLPolicyID}
+	decision := EvaluateQualityGate(k, []domain.Evidence{ev}, s.MVP.ConfidencePublish)
+	if decision.Passed {
+		k.Status = "active"
+	}
+	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, []domain.Evidence{ev}, "key:"+task.APIKeyID); err != nil {
+		return s.failDistill(ctx, task, err)
+	}
+	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
+	_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "distilled")
+	task.Status = "done"
+	task.UpdatedAt = domain.Now()
+	if err := s.St.UpdateDistillationTask(ctx, task); err != nil {
+		return err
+	}
+	_ = s.audit(ctx, "system", "knowledge_distilled", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s status=%s", task.ID, k.Status))
+	return nil
+}
+
+func (s *Service) failDistill(ctx context.Context, task domain.DistillationTask, cause error) error {
+	task.Status = "failed"
+	task.ErrorMessage = truncateRunes(cause.Error(), 2000)
+	task.UpdatedAt = domain.Now()
+	_ = s.St.UpdateDistillationTask(ctx, task)
+	if tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq); err == nil {
+		_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "failed")
+	}
+	return cause
+}
+
+type ProposeInput struct {
+	Title           string            `json:"title"`
+	Summary         string            `json:"summary"`
+	ProjectID       string            `json:"project_id"`
+	KnowledgeDomain string            `json:"knowledge_domain"`
+	PostID          string            `json:"post_id,omitempty"`
+	Confidence      float64           `json:"confidence,omitempty"`
+	SourceType      string            `json:"source_type"`
+	Evidence        []ProposeEvidence `json:"evidence,omitempty"`
+	IdempotencyKey  string            `json:"idempotency_key,omitempty"`
+}
+
+type ProposeEvidence struct {
+	EvidenceType string `json:"evidence_type"`
+	RefPath      string `json:"ref_path"`
+	Quote        string `json:"quote"`
+}
+
+type ProposeResult struct {
+	VersionID   string `json:"version_id"`
+	KnowledgeID string `json:"knowledge_id"`
+	Status      string `json:"status"`
+	Next        string `json:"next"`
+}
+
+func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyID, aclPolicyID string) (ProposeResult, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	in.Summary = strings.TrimSpace(in.Summary)
+	if in.Title == "" {
+		return ProposeResult{}, errors.New("title is required")
+	}
+	if in.Summary == "" {
+		return ProposeResult{}, errors.New("summary is required")
+	}
+	if in.ProjectID == "" {
+		return ProposeResult{}, errors.New("project_id is required")
+	}
+	if in.KnowledgeDomain == "" {
+		return ProposeResult{}, errors.New("knowledge_domain is required")
+	}
+	if in.SourceType == "" {
+		in.SourceType = "manual"
+	}
+	if in.Confidence <= 0 {
+		in.Confidence = 0.6
+	}
+	now := domain.Now()
+	id := domain.NewID("k")
+	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, Version: 1, CreatedAt: now, UpdatedAt: now}
+	evs := make([]domain.Evidence, 0, len(in.Evidence))
+	if len(in.Evidence) == 0 {
+		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: "manual", RefPath: "propose_knowledge", Quote: truncateRunes(in.Summary, 300)})
+	} else {
+		for _, e := range in.Evidence {
+			evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: e.EvidenceType, RefPath: e.RefPath, Quote: e.Quote})
+		}
+	}
+	decision := EvaluateQualityGate(k, evs, s.MVP.ConfidencePublish)
+	if decision.Passed {
+		k.Status = "active"
+	}
+	vec64 := s.Embedder.Embed(k.Summary)
+	vec := make([]float32, len(vec64))
+	for i := range vec64 {
+		vec[i] = float32(vec64[i])
+	}
+	ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: id, ChunkIndex: 0, Content: k.Summary, ContentHash: sha256Hex([]byte(k.Summary)), Embedding: vec, ACLPolicyID: aclPolicyID}
+	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, evs, "key:"+apiKeyID); err != nil {
+		return ProposeResult{}, err
+	}
+	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
+	_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_propose", "knowledge", id, aclPolicyID, "allow", fmt.Sprintf("status=%s", k.Status))
+	return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: k.Status, Next: "quality_gate"}, nil
+}

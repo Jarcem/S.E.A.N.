@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="description" content="SEAN M1 离线管理面板：资料导入、API Key、ACL 策略、知识查看、配置与审计。">
+  <title>SEAN 管理面板</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Arial' font-size='18' font-weight='700' fill='white'%3ES%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./admin.js" defer></script>
+</head>
+<body>
+  <div id="boot" class="boot" role="status" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    <span>正在检查登录状态…</span>
+  </div>
+
+  <!-- 登录视图（未建立管理员会话时显示） -->
+  <section id="login-view" class="login-view" aria-labelledby="login-title" hidden>
+    <div class="login-card">
+      <div class="brand-mark" aria-hidden="true">S</div>
+      <p class="eyebrow">SEAN · M1</p>
+      <h1 id="login-title">管理面板登录</h1>
+      <p class="muted">使用管理员 API Key 建立本机管理会话。API Key 仅在提交时发送到服务端，不会保存在浏览器存储中。</p>
+      <form id="login-form" class="form" novalidate>
+        <div class="field">
+          <label class="field-label" for="login-key">管理员 API Key</label>
+          <input id="login-key" name="api_key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="sean_..." required aria-describedby="login-hint">
+          <span class="field-hint" id="login-hint">会话 Cookie 由服务端以 HttpOnly / SameSite 方式设置，页面脚本无法读取。</span>
+        </div>
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" id="login-submit" type="submit">登录</button>
+      </form>
+      <details class="login-help">
+        <summary>如何获得管理员 API Key？</summary>
+        <p>首个管理员 API Key 由部署初始化命令生成，仅展示一次。请查看部署终端输出或初始化命令给出的密钥，不要在浏览器中保存它。</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- 管理面板主视图 -->
+  <div id="app-view" class="app" hidden>
+    <a class="skip-link" href="#main">跳到主要内容</a>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <div class="brand-text">
+          <div class="brand-title">SEAN 管理面板</div>
+          <div class="brand-sub">Spiking Emergence Associative Network · M1</div>
+        </div>
+      </div>
+      <div class="session-box">
+        <span class="session-dot" aria-hidden="true"></span>
+        <span class="session-label" id="session-label">管理员会话</span>
+        <span class="badge badge-primary" id="session-role">admin</span>
+        <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">退出登录</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="sidenav" aria-label="管理面板导航">
+        <a class="nav-link is-active" href="#sources" data-tab="sources" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"></path><path d="m8 8 4-4 4 4"></path><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path></svg>
+          <span>资料导入</span>
+        </a>
+        <a class="nav-link" href="#api-keys" data-tab="api-keys">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"></circle><path d="m10.85 12.15 7.65-7.65"></path><path d="m18 4 2 2"></path><path d="m15 7 2 2"></path></svg>
+          <span>API Key</span>
+        </a>
+        <a class="nav-link" href="#acls" data-tab="acls">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 7.6 8 9 4.5-1.4 8-4 8-9V6l-8-3z"></path><path d="m9 12 2 2 4-4"></path></svg>
+          <span>权限策略</span>
+        </a>
+        <a class="nav-link" href="#knowledge" data-tab="knowledge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-1.6-1.4-3.7-2-6-2H4v14h2c2.3 0 4.4.6 6 2 1.6-1.4 3.7-2 6-2h2V4h-2c-2.3 0-4.4.6-6 2z"></path><path d="M12 6v14"></path></svg>
+          <span>知识</span>
+        </a>
+        <a class="nav-link" href="#config" data-tab="config">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10"></path><path d="M18 6h2"></path><circle cx="16" cy="6" r="2"></circle><path d="M4 12h2"></path><path d="M10 12h10"></path><circle cx="8" cy="12" r="2"></circle><path d="M4 18h10"></path><path d="M18 18h2"></path><circle cx="16" cy="18" r="2"></circle></svg>
+          <span>配置</span>
+        </a>
+        <a class="nav-link" href="#audit" data-tab="audit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5h11"></path><path d="M9 12h11"></path><path d="M9 19h11"></path><circle cx="4.5" cy="5" r="1"></circle><circle cx="4.5" cy="12" r="1"></circle><circle cx="4.5" cy="19" r="1"></circle></svg>
+          <span>审计日志</span>
+        </a>
+      </nav>
+
+      <main class="main" id="main" tabindex="-1">
+
+        <!-- 1. 资料导入 -->
+        <section class="tab-panel" data-panel="sources" id="panel-sources" aria-labelledby="sources-title">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">资料库</p>
+              <h1 id="sources-title">资料导入</h1>
+              <p class="muted">上传文档或登记来源 URL，跟踪解析、分块与索引任务；失败任务不会发布部分索引。</p>
+            </div>
+            <button class="btn btn-secondary" id="sources-refresh" type="button">刷新列表</button>
+          </div>
+
+          <div class="grid-2">
+            <section class="card" aria-labelledby="import-title">
+              <h2 id="import-title">新建导入</h2>
+              <form id="import-form" class="form" novalidate>
+                <div class="field">
+                  <label class="field-label" for="import-files">上传文件（可多选）</label>
+                  <input id="import-files" name="files" type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.html,.htm,.docx,.xlsx,.pdf">
+                  <span class="field-hint">支持 txt / md / csv / json / html / docx / xlsx / pdf；与来源 URL 至少提供一项，同时提供时以文件为准。单文件不超过 100 MiB，单次最多 20 个文件。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="import-url">来源 URL（可选）</label>
+                  <input id="import-url" name="source_url" type="url" inputmode="url" placeholder="https://example.com/document" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="import-project">项目 ID <em aria-hidden="true">*</em></label>
+                    <input id="import-project" name="project_id" type="text" placeholder="project-alpha" autocomplete="off" spellcheck="false" required>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="import-domain">知识域 <em aria-hidden="true">*</em></label>
+                    <input id="import-domain" name="knowledge_domain" type="text" placeholder="rd-notes" autocomplete="off" spellcheck="false" required>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="import-acl">ACL 策略 <em aria-hidden="true">*</em></label>
+                  <select id="import-acl" name="acl_policy_id" required></select>
+                  <span class="field-hint">决定资料及生成知识的可见范围。没有可用策略？<a class="text-link" href="#acls">前往「权限策略」创建</a>。</span>
+                </div>
+                <p class="form-error" id="import-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" id="import-submit" type="submit">上传并开始导入</button>
+                  <span class="field-hint" id="import-note" role="status"></span>
+                </div>
+              </form>
+            </section>
+
+            <section class="card" aria-labelledby="jobs-title" id="jobs-card">
+              <div class="card-head">
+                <h2 id="jobs-title">导入任务</h2>
+                <button class="btn btn-ghost btn-sm" id="jobs-clear" type="button" hidden>清除已完成</button>
+              </div>
+              <div id="import-jobs" class="job-list">
+                <p class="empty">本次会话尚无导入任务。提交导入后，此处显示任务进度。</p>
+              </div>
+              <p class="field-hint">定时轮询任务状态（约每 1.5 秒），直到到达 ready 或 failed。</p>
+            </section>
+          </div>
+
+          <section class="card" aria-labelledby="sources-list-title">
+            <div class="card-head">
+              <h2 id="sources-list-title">资料列表</h2>
+              <span class="muted small" id="sources-count"></span>
+            </div>
+            <div id="sources-list">
+              <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载资料列表…</span></div>
+            </div>
+          </section>
+        </section>
+
+        <!-- 2. API Key -->
+        <section class="tab-panel" data-panel="api-keys" id="panel-api-keys" aria-labelledby="keys-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">访问控制</p>
+              <h1 id="keys-title">API Key</h1>
+              <p class="muted">为 Agent 与自动化客户端创建、查看和吊销 API Key；明文仅在创建成功时返回一次。</p>
+            </div>
+            <button class="btn btn-secondary" id="keys-refresh" type="button">刷新列表</button>
+          </div>
+
+          <section class="secret-box" id="key-created" aria-labelledby="key-created-title" hidden>
+            <h2 class="secret-title" id="key-created-title">请立即保存此 API Key 明文</h2>
+            <p class="secret-warn">该明文仅显示这一次，关闭后将无法再次查看；服务端只保存加盐哈希。</p>
+            <div class="secret-value-row">
+              <input class="secret-value" id="key-created-value" type="text" readonly aria-label="新创建的 API Key 明文" spellcheck="false" autocomplete="off" autocapitalize="off">
+              <button class="btn btn-primary" id="key-copy-btn" type="button">复制</button>
+              <button class="btn btn-secondary" id="key-created-dismiss" type="button">我已保存，关闭</button>
+            </div>
+            <p class="secret-warn" id="key-created-meta"></p>
+          </section>
+
+          <div class="grid-2">
+            <section class="card" aria-labelledby="key-form-title">
+              <h2 id="key-form-title">创建 API Key</h2>
+              <form id="key-form" class="form" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="key-name">名称 <em aria-hidden="true">*</em></label>
+                    <input id="key-name" name="name" type="text" placeholder="例如 rd-agent-01" autocomplete="off" spellcheck="false" required>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="key-owner">归属人 / 团队</label>
+                    <input id="key-owner" name="owner" type="text" placeholder="例如 研发一组" autocomplete="off">
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="key-role">角色 <em aria-hidden="true">*</em></label>
+                    <select id="key-role" name="role">
+                      <option value="rd-agent">rd-agent · 研发 Agent</option>
+                      <option value="reviewer">reviewer · 复核者</option>
+                      <option value="web-user">web-user · Web 用户</option>
+                      <option value="maintenance-bot">maintenance-bot · 维护机器人</option>
+                      <option value="admin">admin · 管理员</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="key-acl">ACL 策略 <em aria-hidden="true">*</em></label>
+                    <select id="key-acl" name="acl_policy_id" required></select>
+                  </div>
+                </div>
+                <fieldset class="field">
+                  <legend class="field-label">Scopes（动作范围，可多选）</legend>
+                  <div class="check-grid" id="key-scopes">
+                    <label class="check-item"><input type="checkbox" name="scopes" value="search"><span>search · 检索</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="read"><span>read · 读取</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="propose"><span>propose · 提交候选</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="publish"><span>publish · 发布</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="approve"><span>approve · 审批</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="config"><span>config · 配置</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="maintain"><span>maintain · 维护</span></label>
+                    <label class="check-item"><input type="checkbox" name="scopes" value="manage"><span>manage · 管理</span></label>
+                  </div>
+                  <span class="field-hint">留空表示仅使用角色默认权限；勾选后可用动作将限制在这些 scope 内。</span>
+                </fieldset>
+                <p class="form-error" id="key-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" id="key-submit" type="submit">创建 API Key</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card" aria-labelledby="key-tips-title">
+              <h2 id="key-tips-title">使用与安全</h2>
+              <ul class="tips">
+                <li>Agent / MCP 客户端使用 <code>Authorization: Bearer &lt;API Key&gt;</code> 调用接口；Web 管理面板使用服务端本地会话 Cookie。</li>
+                <li>创建响应中的明文<strong>只展示一次</strong>；页面不会把 Key 写入 localStorage、sessionStorage 或 URL。</li>
+                <li>吊销后，使用该 Key 的客户端及其已建立的 Web 会话将立即失效，操作不可撤销。</li>
+                <li>建议按 Agent 实例或团队分别创建 Key，只授予所需的最小角色与 scopes。</li>
+                <li><code>admin</code> 角色与 <code>manage</code> scope 可管理 IAM 与审计，请谨慎授予。</li>
+              </ul>
+            </section>
+          </div>
+
+          <section class="card" aria-labelledby="keys-list-title">
+            <div class="card-head">
+              <h2 id="keys-list-title">已有 API Key</h2>
+              <span class="muted small" id="keys-count"></span>
+            </div>
+            <div id="keys-list">
+              <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载 API Key 列表…</span></div>
+            </div>
+          </section>
+        </section>
+
+        <!-- 3. 权限策略 -->
+        <section class="tab-panel" data-panel="acls" id="panel-acls" aria-labelledby="acls-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">访问控制</p>
+              <h1 id="acls-title">权限策略</h1>
+              <p class="muted">ACL 策略把资料、知识与 API Key 绑定到同一权限边界；资料导入与 API Key 表单可直接引用这里的策略。</p>
+            </div>
+            <button class="btn btn-secondary" id="acls-refresh" type="button">刷新列表</button>
+          </div>
+
+          <div class="grid-2">
+            <section class="card" aria-labelledby="acl-form-title">
+              <h2 id="acl-form-title">新建 ACL 策略</h2>
+              <form id="acl-form" class="form" novalidate>
+                <div class="field">
+                  <label class="field-label" for="acl-name">策略名称 <em aria-hidden="true">*</em></label>
+                  <input id="acl-name" name="name" type="text" placeholder="例如 project-alpha-rd" autocomplete="off" spellcheck="false" required>
+                  <span class="field-hint">建议使用可读的业务标识，例如 项目-团队。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="acl-description">描述</label>
+                  <textarea id="acl-description" name="description" rows="3" placeholder="说明该策略覆盖哪些资料、知识与角色。"></textarea>
+                </div>
+                <p class="form-error" id="acl-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" id="acl-submit" type="submit">创建 ACL 策略</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card" aria-labelledby="acl-tips-title">
+              <h2 id="acl-tips-title">策略说明</h2>
+              <ul class="tips">
+                <li>ACL 策略与角色共同决定访问边界：角色给出可执行动作，ACL 范围限制资源可见性。</li>
+                <li>创建后，可在「资料导入」的 ACL 下拉和「API Key」创建表单中引用。</li>
+                <li>为同一项目或团队复用同一个 ACL 策略，避免资料与 Key 的权限范围错配。</li>
+                <li>所有策略变更都会由服务端写入审计日志。</li>
+              </ul>
+            </section>
+          </div>
+
+          <section class="card" aria-labelledby="acls-list-title">
+            <div class="card-head">
+              <h2 id="acls-list-title">策略列表</h2>
+              <span class="muted small" id="acls-count"></span>
+            </div>
+            <div id="acls-list">
+              <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载 ACL 策略…</span></div>
+            </div>
+          </section>
+        </section>
+
+        <!-- 4. 知识 -->
+        <section class="tab-panel" data-panel="knowledge" id="panel-knowledge" aria-labelledby="knowledge-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">知识库</p>
+              <h1 id="knowledge-title">知识</h1>
+              <p class="muted">浏览管理视图中的知识条目，查看分块与原始证据；人工提交的候选知识将进入复核与质量门流程。</p>
+            </div>
+            <button class="btn btn-secondary" id="knowledge-refresh" type="button">刷新列表</button>
+          </div>
+
+          <section class="card" aria-labelledby="knowledge-form-title">
+            <h2 id="knowledge-form-title">提交知识候选</h2>
+            <form id="knowledge-form" class="form" novalidate>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="knowledge-title-input">标题 <em aria-hidden="true">*</em></label>
+                  <input id="knowledge-title-input" name="title" type="text" placeholder="一句话概括这条知识" autocomplete="off" required>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="knowledge-source-type">来源类型</label>
+                  <select id="knowledge-source-type" name="source_type">
+                    <option value="manual">manual · 人工录入</option>
+                    <option value="wiki">wiki · Wiki</option>
+                    <option value="rag">rag · RAG</option>
+                    <option value="hybrid">hybrid · 混合</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="knowledge-summary">摘要 <em aria-hidden="true">*</em></label>
+                <textarea id="knowledge-summary" name="summary" rows="3" placeholder="用几句话说明知识的结论、适用范围与依据。" required></textarea>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="knowledge-project">项目 ID</label>
+                  <input id="knowledge-project" name="project_id" type="text" placeholder="project-alpha" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="knowledge-domain">知识域</label>
+                  <input id="knowledge-domain" name="knowledge_domain" type="text" placeholder="rd-notes" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <p class="form-error" id="knowledge-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="knowledge-submit" type="submit">提交候选</button>
+                <span class="field-hint">提交后由服务端按 propose 流程校验、生成版本并进入复核。</span>
+              </div>
+            </form>
+          </section>
+
+          <div class="knowledge-layout">
+            <section class="card" aria-labelledby="knowledge-list-title">
+              <div class="card-head">
+                <h2 id="knowledge-list-title">知识列表</h2>
+                <span class="muted small" id="knowledge-count"></span>
+              </div>
+              <div id="knowledge-list">
+                <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载知识列表…</span></div>
+              </div>
+            </section>
+
+            <section class="card" id="knowledge-detail-card" aria-labelledby="knowledge-detail-title">
+              <div class="card-head">
+                <h2 id="knowledge-detail-title">知识详情</h2>
+                <button class="btn btn-ghost btn-sm" id="knowledge-detail-close" type="button" hidden>关闭</button>
+              </div>
+              <div id="knowledge-detail">
+                <p class="empty">从左侧列表选择知识条目，查看摘要、分块与原始证据。</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- 5. 配置 -->
+        <section class="tab-panel" data-panel="config" id="panel-config" aria-labelledby="config-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">运行参数</p>
+              <h1 id="config-title">配置</h1>
+              <p class="muted">调整 MVP 检索与质量门参数，以及激活层的传播参数与开关；所有变更由服务端写入审计。</p>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <section class="card" aria-labelledby="mvp-title">
+              <div class="card-head">
+                <h2 id="mvp-title">MVP 参数</h2>
+                <button class="btn btn-secondary btn-sm" id="mvp-reload" type="button">重新读取</button>
+              </div>
+              <form id="mvp-form" class="form" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="mvp-seed">Seed <code>seed</code></label>
+                    <input id="mvp-seed" type="number" step="1" readonly>
+                    <span class="field-hint">固定种子，用于复现初始值，只读。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="mvp-version">配置版本 <code>version</code></label>
+                    <input id="mvp-version" type="number" step="1" readonly>
+                  </div>
+                </div>
+                <fieldset class="field">
+                  <legend class="field-label">检索权重（三项之和应为 1）</legend>
+                  <div class="field-grid-3">
+                    <div class="field">
+                      <label class="field-label" for="mvp-search-vector">向量 <code>search_vector_weight</code></label>
+                      <input id="mvp-search-vector" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mvp-search-bm25">BM25 <code>search_bm25_weight</code></label>
+                      <input id="mvp-search-bm25" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mvp-search-activation">激活 <code>search_activation_weight</code></label>
+                      <input id="mvp-search-activation" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    </div>
+                  </div>
+                </fieldset>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="mvp-confidence">发布置信度阈值 <code>confidence_publish_threshold</code></label>
+                    <input id="mvp-confidence" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">范围 (0, 1]。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="mvp-circuit">熔断失败率 <code>circuit_breaker_failure_rate</code></label>
+                    <input id="mvp-circuit" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">范围 (0, 1]。</span>
+                  </div>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="mvp-observation">观察期（小时） <code>observation_window_hours</code></label>
+                    <input id="mvp-observation" type="number" step="1" min="0" inputmode="numeric">
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="mvp-merge-window">合并窗口（秒） <code>merge_window_seconds</code></label>
+                    <input id="mvp-merge-window" type="number" step="1" min="0" inputmode="numeric">
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="mvp-budget">每日 Token 预算 <code>daily_token_budget</code></label>
+                    <input id="mvp-budget" type="number" step="1" min="0" inputmode="numeric">
+                  </div>
+                </div>
+                <p class="form-error" id="mvp-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" id="mvp-submit" type="submit">保存 MVP 参数</button>
+                  <span class="field-hint" id="mvp-note" role="status"></span>
+                </div>
+              </form>
+              <details class="raw-details">
+                <summary>查看服务端原始 JSON</summary>
+                <pre class="code-block" id="mvp-raw">—</pre>
+              </details>
+            </section>
+
+            <section class="card" aria-labelledby="activation-title">
+              <div class="card-head">
+                <h2 id="activation-title">激活层参数</h2>
+                <button class="btn btn-secondary btn-sm" id="activation-reload" type="button">重新读取</button>
+              </div>
+              <form id="activation-form" class="form" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="act-scope-type">Scope 类型 <code>scope_type</code></label>
+                    <select id="act-scope-type">
+                      <option value="global">global · 全局</option>
+                      <option value="project">project · 项目</option>
+                      <option value="knowledge_domain">knowledge_domain · 知识域</option>
+                      <option value="api_key">api_key · API Key</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="act-scope-id">Scope ID <code>scope_id</code></label>
+                    <input id="act-scope-id" type="text" placeholder="global 无需填写" autocomplete="off" spellcheck="false" disabled>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <label class="switch" for="act-enabled"><input id="act-enabled" type="checkbox" checked><span>启用激活层 <code>enabled</code></span></label>
+                  <label class="switch" for="act-guard"><input id="act-guard" type="checkbox" checked><span>自强化保护 <code>self_reinforcement_guard</code></span></label>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="act-alpha">逐跳衰减 α <code>alpha</code></label>
+                    <input id="act-alpha" type="number" step="0.01" min="0" max="1" value="0.6" inputmode="decimal">
+                    <span class="field-hint">范围 (0, 1]，默认 0.6。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="act-max-hops">最大跳数 <code>max_hops</code></label>
+                    <input id="act-max-hops" type="number" step="1" min="1" max="6" value="4" inputmode="numeric">
+                    <span class="field-hint">范围 [1, 6]，默认 4。</span>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label class="field-label" for="act-threshold">激活阈值 τ_a <code>activation_threshold</code></label>
+                    <input id="act-threshold" type="number" step="0.01" min="0" max="1" value="0.6" inputmode="decimal">
+                    <span class="field-hint">范围 (0, 1]，默认 0.6。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="act-edge-scale">边权归一化 c <code>edge_weight_scale</code></label>
+                    <input id="act-edge-scale" type="number" step="0.01" min="0" max="1" value="0.4" inputmode="decimal">
+                    <span class="field-hint">范围 [0, 1)，默认 0.4。</span>
+                  </div>
+                </div>
+                <p class="form-error" id="activation-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" id="activation-submit" type="submit">保存激活层参数</button>
+                  <span class="field-hint" id="activation-note" role="status"></span>
+                </div>
+              </form>
+              <p class="field-hint">非 global scope 需要填写 scope_id（如项目 ID 或知识域名）。保存仅提交当前表单中的 scope 配置。</p>
+            </section>
+          </div>
+        </section>
+
+        <!-- 6. 审计 -->
+        <section class="tab-panel" data-panel="audit" id="panel-audit" aria-labelledby="audit-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">合规</p>
+              <h1 id="audit-title">审计日志</h1>
+              <p class="muted">只追加的审计流水：谁在何时对什么资源做了什么，以及允许 / 拒绝决策。默认显示最近 100 条。</p>
+            </div>
+            <div class="toolbar">
+              <label class="inline-field" for="audit-limit">每次显示</label>
+              <select id="audit-limit">
+                <option value="50">50 条</option>
+                <option value="100" selected>100 条</option>
+                <option value="200">200 条</option>
+                <option value="500">500 条</option>
+              </select>
+              <button class="btn btn-secondary" id="audit-refresh" type="button">刷新列表</button>
+            </div>
+          </div>
+
+          <section class="card" aria-labelledby="audit-list-title">
+            <div class="card-head">
+              <h2 id="audit-list-title">审计流水</h2>
+              <span class="muted small" id="audit-count"></span>
+            </div>
+            <div id="audit-list">
+              <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载审计日志…</span></div>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <footer class="app-footer">SEAN · M1 管理面板 — 离线静态资源，无第三方依赖 · 会话仅保存在服务端进程内存中</footer>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>

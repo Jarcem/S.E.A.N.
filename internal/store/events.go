@@ -32,6 +32,33 @@ func (s *Store) GetTurnConclusionBySessionSeq(ctx context.Context, sessionID str
 	return t, err
 }
 
+// ListTurnConclusionsBySessionRange returns conclusions for one session with
+// turn_seq in [fromSeq, toSeq], ordered by turn_seq.
+func (s *Store) ListTurnConclusionsBySessionRange(ctx context.Context, sessionID string, fromSeq, toSeq int) ([]domain.TurnConclusion, error) {
+	rows, err := s.query(ctx, "SELECT "+turnCols+" FROM turn_conclusion WHERE session_id = ? AND turn_seq >= ? AND turn_seq <= ? ORDER BY turn_seq", sessionID, fromSeq, toSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.TurnConclusion{}
+	for rows.Next() {
+		t, err := scanTurn(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// MaxTurnConclusionSeq returns the highest turn_seq recorded for a session, or
+// 0 when the session has no conclusions.
+func (s *Store) MaxTurnConclusionSeq(ctx context.Context, sessionID string) (int, error) {
+	var n int
+	err := s.queryRow(ctx, "SELECT COALESCE(MAX(turn_seq), 0) FROM turn_conclusion WHERE session_id = ?", sessionID).Scan(&n)
+	return n, err
+}
+
 // InsertTurnConclusionIfAbsent is idempotent for identical content and returns
 // ErrConflict for the same (session_id, turn_seq) with different content.
 func (s *Store) InsertTurnConclusionIfAbsent(ctx context.Context, t domain.TurnConclusion) (domain.TurnConclusion, bool, error) {

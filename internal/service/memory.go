@@ -208,6 +208,22 @@ func (s *Service) publishWiki(ctx context.Context, k domain.Knowledge) error {
 	return s.audit(ctx, "system", "wiki_publish", "knowledge", k.ID, k.ACLPolicyID, "allow", "commit="+hash)
 }
 
+func withinMergeWindow(anchor, ts string, window time.Duration) bool {
+	if window <= 0 {
+		return true
+	}
+	a, err1 := time.Parse(time.RFC3339Nano, anchor)
+	t, err2 := time.Parse(time.RFC3339Nano, ts)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	d := t.Sub(a)
+	if d < 0 {
+		d = -d
+	}
+	return d <= window
+}
+
 func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) error {
 	task, err := s.St.GetDistillationTask(ctx, taskID)
 	if err != nil {
@@ -238,23 +254,60 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if err != nil {
 		return s.failDistill(ctx, task, err)
 	}
-	content := strings.TrimSpace(tc.Content)
-	if content == "" {
-		content = strings.TrimSpace(tc.ConclusionDigest)
+	window := time.Duration(s.MVP.MergeWindowSec) * time.Second
+	turns := []domain.TurnConclusion{tc}
+	if window > 0 {
+		from := 1
+		if state, ok, err := s.St.GetSessionState(ctx, task.SessionID); err == nil && ok {
+			from = state.LastDistilledTurn + 1
+		}
+		if maxSeq, err := s.St.MaxTurnConclusionSeq(ctx, task.SessionID); err != nil {
+			return s.failDistill(ctx, task, err)
+		} else if maxSeq >= from {
+			cands, err := s.St.ListTurnConclusionsBySessionRange(ctx, task.SessionID, from, maxSeq)
+			if err != nil {
+				return s.failDistill(ctx, task, err)
+			}
+			var merged []domain.TurnConclusion
+			for _, t := range cands {
+				if withinMergeWindow(tc.CreatedAt, t.CreatedAt, window) {
+					merged = append(merged, t)
+				}
+			}
+			if len(merged) > 0 {
+				turns = merged
+			}
+		}
 	}
+	var contents, digests []string
+	for _, t := range turns {
+		c := strings.TrimSpace(t.Content)
+		if c == "" {
+			c = strings.TrimSpace(t.ConclusionDigest)
+		}
+		if c != "" {
+			contents = append(contents, c)
+		}
+		if strings.TrimSpace(t.ConclusionDigest) != "" {
+			digests = append(digests, strings.TrimSpace(t.ConclusionDigest))
+		}
+	}
+	content := strings.Join(contents, "\n\n")
+	digest := strings.Join(digests, " / ")
 	if content == "" {
 		return s.failDistill(ctx, task, errors.New("turn conclusion has no content to distill"))
 	}
+	lastSeq := turns[len(turns)-1].TurnSeq
 	now := domain.Now()
 	kID := domain.NewID("k")
-	title := truncateRunes(strings.ReplaceAll(strings.TrimSpace(tc.ConclusionDigest), "\n", " "), 200)
+	title := truncateRunes(strings.ReplaceAll(strings.TrimSpace(digest), "\n", " "), 200)
 	if title == "" {
 		title = "会话结论"
 	}
 	summary := truncateRunes(content, 4000)
 	confidence := max(s.MVP.ConfidencePublish, 0.7)
 	if s.LLM != nil && s.canUseLLMBudget(ctx, content) {
-		if r, err := s.distillWithLLM(ctx, tc.ConclusionDigest, content); err == nil && r.Title != "" && r.Summary != "" {
+		if r, err := s.distillWithLLM(ctx, digest, content); err == nil && r.Title != "" && r.Summary != "" {
 			title = truncateRunes(r.Title, 200)
 			summary = truncateRunes(r.Summary, 4000)
 			confidence = r.Confidence
@@ -273,7 +326,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		owner = "key:" + task.APIKeyID
 	}
 	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, Owner: owner, SourceSessionID: tc.SessionID, CreatedAt: now, UpdatedAt: now}
-	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq), Quote: truncateRunes(tc.ConclusionDigest, 500)}
+	ref := fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq)
+	if len(turns) > 1 {
+		ref = fmt.Sprintf("session:%s#turn-%d..%d", tc.SessionID, turns[0].TurnSeq, turns[len(turns)-1].TurnSeq)
+	}
+	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: ref, Quote: truncateRunes(digest, 500)}
 	vec64 := s.Embedder.Embed(k.Summary)
 	vec := make([]float32, len(vec64))
 	for i := range vec64 {
@@ -307,13 +364,18 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		}
 		s.gate.record(true, s.MVP.CircuitBreakerPct)
 	}
-	_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "distilled")
+	for _, t := range turns {
+		_ = s.St.SetTurnConclusionStatus(ctx, t.ID, "distilled")
+	}
 	task.Status = "done"
 	task.UpdatedAt = domain.Now()
 	if err := s.St.UpdateDistillationTask(ctx, task); err != nil {
 		return err
 	}
-	_ = s.audit(ctx, "system", "knowledge_distilled", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s status=%s", task.ID, k.Status))
+	if err := s.St.SetSessionState(ctx, task.SessionID, lastSeq); err != nil {
+		return err
+	}
+	_ = s.audit(ctx, "system", "knowledge_distilled", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s status=%s turns=%d..%d", task.ID, k.Status, turns[0].TurnSeq, lastSeq))
 	return nil
 }
 

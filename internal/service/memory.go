@@ -146,6 +146,25 @@ type distillResult struct {
 	Confidence float64 `json:"confidence"`
 }
 
+// canUseLLMBudget enforces the daily distillation token budget from MVPConfig.
+func (s *Service) canUseLLMBudget(ctx context.Context, content string) bool {
+	budget := s.MVP.DailyTokenBudget
+	if budget <= 0 {
+		return true
+	}
+	key := "distill_budget_" + time.Now().UTC().Format("2006-01-02")
+	used := 0
+	if raw, ok, err := s.St.GetSetting(ctx, key); err == nil && ok {
+		_, _ = fmt.Sscanf(raw, "%d", &used)
+	}
+	est := (len(content) + 3) / 4
+	if used+est > budget {
+		return false
+	}
+	_ = s.St.SetSetting(ctx, key, fmt.Sprint(used+est))
+	return true
+}
+
 // distillWithLLM asks the configured LLM to turn one turn's conclusion into a
 // compact, publishable knowledge entry. Any failure is reported to the caller,
 // which then falls back to the deterministic extraction.
@@ -234,7 +253,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	summary := truncateRunes(content, 4000)
 	confidence := max(s.MVP.ConfidencePublish, 0.7)
-	if s.LLM != nil {
+	if s.LLM != nil && s.canUseLLMBudget(ctx, content) {
 		if r, err := s.distillWithLLM(ctx, tc.ConclusionDigest, content); err == nil && r.Title != "" && r.Summary != "" {
 			title = truncateRunes(r.Title, 200)
 			summary = truncateRunes(r.Summary, 4000)

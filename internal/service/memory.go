@@ -110,6 +110,9 @@ func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold flo
 	if k.ACLPolicyID == "" {
 		add("acl_policy_id is required")
 	}
+	if strings.TrimSpace(k.Owner) == "" {
+		add("owner is required")
+	}
 	if len(ev) == 0 {
 		add("evidence is required")
 	}
@@ -234,7 +237,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if knDomain == "" {
 		knDomain = "general"
 	}
-	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, CreatedAt: now, UpdatedAt: now}
+	owner := strings.TrimSpace(key.Owner)
+	if owner == "" {
+		owner = "key:" + task.APIKeyID
+	}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, Owner: owner, SourceSessionID: tc.SessionID, CreatedAt: now, UpdatedAt: now}
 	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq), Quote: truncateRunes(tc.ConclusionDigest, 500)}
 	vec64 := s.Embedder.Embed(k.Summary)
 	vec := make([]float32, len(vec64))
@@ -324,7 +331,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	}
 	now := domain.Now()
 	id := domain.NewID("k")
-	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, Version: 1, CreatedAt: now, UpdatedAt: now}
+	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, Version: 1, Owner: "key:" + apiKeyID, CreatedAt: now, UpdatedAt: now}
 	evs := make([]domain.Evidence, 0, len(in.Evidence))
 	if len(in.Evidence) == 0 {
 		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: "manual", RefPath: "propose_knowledge", Quote: truncateRunes(in.Summary, 300)})

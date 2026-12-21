@@ -80,7 +80,9 @@ CREATE TABLE IF NOT EXISTS knowledge (
   valid_to TEXT,
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT '',
+  source_session_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS knowledge_version (

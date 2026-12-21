@@ -313,6 +313,10 @@ func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chun
 	if len(chunks) == 0 {
 		return nil
 	}
+	guard := false
+	if acfg, err := s.effectiveActivation(ctx, k.ProjectID, k.KnowledgeDomain); err == nil {
+		guard = acfg.SelfReinforcementGuard
+	}
 	_ = s.St.UpsertActivationNode(ctx, k.ID, "knowledge")
 	// Embedding-based explicit links (a conservative bootstrap before Hebbian learning).
 	all, err := s.St.ListAllKnowledge(ctx)
@@ -327,6 +331,9 @@ func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chun
 	var top []candidate
 	for _, other := range all {
 		if other.ID == k.ID || other.ACLPolicyID != k.ACLPolicyID {
+			continue
+		}
+		if guard && k.SourceSessionID != "" && other.SourceSessionID == k.SourceSessionID {
 			continue
 		}
 		oc, err := s.St.GetKnowledgeChunks(ctx, other.ID)

@@ -14,13 +14,13 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
-const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at"
+const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at,owner,source_session_id"
 const chunkCols = "id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id"
 
 func scanKnowledge(sc rowScanner) (domain.Knowledge, error) {
 	var k domain.Knowledge
 	var vf, vt sql.NullString
-	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt)
+	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID)
 	k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
 	return k, err
 }
@@ -211,7 +211,7 @@ func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, proje
 		_ = scopes
 		var vf, vt sql.NullString
 		var emb []byte
-		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
+		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +253,7 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 		}
 	}()
 	q := s.q
-	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt)
+	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt, k.Owner, k.SourceSessionID)
 	if err != nil {
 		return fmt.Errorf("insert knowledge: %w", err)
 	}

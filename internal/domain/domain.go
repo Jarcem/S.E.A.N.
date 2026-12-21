@@ -73,6 +73,8 @@ type Knowledge struct {
 	ValidFrom        *string `json:"valid_from,omitempty"`
 	ValidTo          *string `json:"valid_to,omitempty"`
 	Version          int     `json:"version"`
+	Owner            string  `json:"owner,omitempty"`
+	SourceSessionID  string  `json:"source_session_id,omitempty"`
 	CreatedAt        string  `json:"created_at"`
 	UpdatedAt        string  `json:"updated_at"`
 }

@@ -301,6 +301,90 @@ func TestMonitorEndpoint(t *testing.T) {
 	}
 }
 
+func TestWikiContentEndpoints(t *testing.T) {
+	srv, _, _, adminKey := testAPIServer(t)
+	if srv.Svc.Wiki == nil {
+		t.Fatal("wiki store not initialised")
+	}
+	oldHash, err := srv.Svc.Wiki.Write("k_wiki_test", "# First title\n\nFirst body.\n", map[string]string{
+		"knowledge_id": "k_wiki_test", "project_id": "proj-alpha", "knowledge_domain": "rd-notes", "version": "1", "status": "active", "confidence": "0.800",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tipHash, err := srv.Svc.Wiki.Write("k_wiki_test", "# Second title\n\nSecond body.\n", map[string]string{
+		"knowledge_id": "k_wiki_test", "project_id": "proj-alpha", "knowledge_domain": "rd-notes", "version": "2", "status": "active", "confidence": "0.900",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	get := func(path string, auth bool) (*http.Response, []byte) {
+		req, _ := http.NewRequest("GET", ts.URL+path, nil)
+		if auth {
+			req.Header.Set("Authorization", "Bearer "+adminKey)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, body
+	}
+
+	resp, body := get("/api/admin/wiki", false)
+	if resp.StatusCode != 401 {
+		t.Fatalf("unauthenticated wiki list = %d: %s", resp.StatusCode, body)
+	}
+	resp, body = get("/api/admin/wiki", true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("wiki list = %d: %s", resp.StatusCode, body)
+	}
+	var list struct {
+		Items []map[string]any `json:"items"`
+		Total int              `json:"total"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil || list.Total != 1 || len(list.Items) != 1 {
+		t.Fatalf("bad wiki list: %s", body)
+	}
+	item := list.Items[0]
+	if item["node_id"] != "k_wiki_test" || item["title"] != "Second title" || item["commit_hash"] != tipHash || item["version"] != float64(2) || item["version_count"] != float64(2) {
+		t.Fatalf("bad wiki list item: %+v", item)
+	}
+
+	resp, body = get("/api/admin/wiki/k_wiki_test", true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("wiki detail = %d: %s", resp.StatusCode, body)
+	}
+	var detail map[string]any
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail["content"] != "# Second title\n\nSecond body.\n" || detail["is_current"] != true || detail["commit_hash"] != tipHash || detail["version"] != float64(2) {
+		t.Fatalf("bad current wiki detail: %+v", detail)
+	}
+	if versions, _ := detail["versions"].([]any); len(versions) != 2 {
+		t.Fatalf("expected 2 versions: %+v", detail["versions"])
+	}
+	resp, body = get("/api/admin/wiki/k_wiki_test?commit="+oldHash, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("wiki historical detail = %d: %s", resp.StatusCode, body)
+	}
+	detail = map[string]any{}
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail["content"] != "# First title\n\nFirst body.\n" || detail["is_current"] != false || detail["view_commit"] != oldHash || detail["version"] != float64(1) {
+		t.Fatalf("bad historical wiki detail: %+v", detail)
+	}
+	resp, _ = get("/api/admin/wiki/k_wiki_test?commit=deadbeef", true)
+	if resp.StatusCode != 400 {
+		t.Fatalf("bad commit should be 400, got %d", resp.StatusCode)
+	}
+}
+
 type bearerRoundTripper struct {
 	base  http.RoundTripper
 	token string

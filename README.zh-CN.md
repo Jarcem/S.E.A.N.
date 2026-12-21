@@ -114,7 +114,7 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：运行监控、资料导入、API Key、权限策略、知识、复核、配置、审计与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：运行监控、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核、配置、审计与 Agent 接入指南，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
@@ -507,6 +507,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/review/tickets/{id}/reject` | 拒绝复核工单 |
 | GET | `/api/activation/traces` | 最近 SNN 激活 trace |
 | GET | `/api/admin/monitor` | 聚合运行监控总览 |
+| GET | `/api/admin/wiki` | 列出当前 LLM-Wiki 节点（元数据与摘要） |
+| GET | `/api/admin/wiki/{id}` | LLM-Wiki 节点详情：当前或历史正文（`?commit=`）、版本历史、关联知识/证据 |
 | POST | `/api/events/turn-concluded` | 每轮结论事件入口 |
 | POST | `/mcp` | Streamable HTTP MCP 端点 |
 | GET | `/admin/` | 内嵌管理控制台 |

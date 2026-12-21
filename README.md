@@ -114,7 +114,7 @@ Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL p
 <tr>
 <td align="center">
 <h3>🖥️ Embedded admin console</h3>
-No build step, no CDN: live monitor, sources, API keys, ACLs, knowledge, review, configuration, audit, and an Agent integration guide — all served from the Go binary.
+No build step, no CDN: live monitor, sources, API keys, ACLs, knowledge, LLM-Wiki content browser with version history, review, configuration, audit, and an Agent integration guide — all served from the Go binary.
 </td>
 <td align="center">
 <h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
@@ -507,6 +507,8 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/review/tickets/{id}/reject` | Reject a review ticket |
 | GET | `/api/activation/traces` | Recent SNN activation traces |
 | GET | `/api/admin/monitor` | Aggregated runtime monitoring overview |
+| GET | `/api/admin/wiki` | List current LLM-Wiki nodes with metadata and an excerpt |
+| GET | `/api/admin/wiki/{id}` | LLM-Wiki node detail: current or historical content (`?commit=`), version history, linked knowledge/evidence |
 | POST | `/api/events/turn-concluded` | Per-turn conclusion event entry |
 | POST | `/mcp` | Streamable HTTP MCP endpoint |
 | GET | `/admin/` | Embedded admin console |

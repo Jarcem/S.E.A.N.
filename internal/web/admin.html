@@ -85,6 +85,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-1.6-1.4-3.7-2-6-2H4v14h2c2.3 0 4.4.6 6 2 1.6-1.4 3.7-2 6-2h2V4h-2c-2.3 0-4.4.6-6 2z"></path><path d="M12 6v14"></path></svg>
           <span>知识</span>
         </a>
+        <a class="nav-link" href="#content" data-tab="content">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+          <span>内容</span>
+        </a>
         <a class="nav-link" href="#review" data-tab="review">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
           <span>知识复核</span>
@@ -647,6 +651,43 @@ Header: Accept: application/json, text/event-stream</pre>
               </div>
               <div id="knowledge-detail">
                 <p class="empty">从左侧列表选择知识条目，查看摘要、分块与原始证据。</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- 4.5 LLM-Wiki 内容 -->
+        <section class="tab-panel" data-panel="content" id="panel-content" aria-labelledby="content-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">知识库</p>
+              <h1 id="content-title">内容</h1>
+              <p class="muted">查看 LLM-Wiki 当前保存的正式内容与历史版本，并追溯关联的知识条目、分块与证据。</p>
+            </div>
+            <button class="btn btn-secondary" id="content-refresh" type="button">刷新列表</button>
+          </div>
+
+          <div class="knowledge-layout">
+            <section class="card" aria-labelledby="content-list-title">
+              <div class="card-head">
+                <h2 id="content-list-title">LLM-Wiki 节点</h2>
+                <span class="muted small" id="content-count"></span>
+              </div>
+              <div class="content-search-row">
+                <svg class="content-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+                <input id="content-search" type="search" placeholder="按标题、项目、知识域或摘要筛选…" autocomplete="off" spellcheck="false" aria-label="按标题、项目、知识域或摘要筛选 LLM-Wiki 节点">
+              </div>
+              <div id="content-list">
+                <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载 LLM-Wiki 节点…</span></div>
+              </div>
+            </section>
+
+            <section class="card" id="content-detail-card" aria-labelledby="content-detail-title">
+              <div class="card-head">
+                <h2 id="content-detail-title">正文与版本</h2>
+              </div>
+              <div id="content-detail">
+                <p class="empty">从左侧选择 LLM-Wiki 节点，查看正文、版本历史与关联知识。</p>
               </div>
             </section>
           </div>

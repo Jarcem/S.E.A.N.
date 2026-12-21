@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -195,6 +196,85 @@ func (s *Store) Read(nodeID string) (string, string, error) {
 		return "", "", fmt.Errorf("%w: %s", ErrNotFound, nodeID)
 	}
 	return content, hash, nil
+}
+
+// Node describes one current entry in the bare wiki repository.
+type Node struct {
+	NodeID     string
+	CommitHash string
+	Timestamp  time.Time
+	Meta       map[string]string
+}
+
+// List returns every wiki node at its current commit, newest first. The node
+// metadata is decoded from the JSON commit message written by Write.
+func (s *Store) List() ([]Node, error) {
+	out, err := s.git("for-each-ref", "--format=%(refname)%09%(objectname)", "refs/wiki")
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]Node, 0)
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		commit := strings.TrimSpace(parts[1])
+		info, err := s.git("show", "-s", "--format=%ct%x09%B", commit)
+		if err != nil {
+			return nil, err
+		}
+		ip := strings.SplitN(info, "\t", 2)
+		if len(ip) != 2 {
+			return nil, fmt.Errorf("wiki: unexpected show output for %s", commit)
+		}
+		sec, err := strconv.ParseInt(strings.TrimSpace(ip[0]), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("wiki: parse timestamp for %s: %w", commit, err)
+		}
+		meta := map[string]string{}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(ip[1])), &meta); err != nil {
+			return nil, fmt.Errorf("wiki: parse metadata for %s: %w", commit, err)
+		}
+		nodeID := strings.TrimSpace(meta["node_id"])
+		if nodeID == "" {
+			return nil, fmt.Errorf("wiki: commit %s has no node_id metadata", commit)
+		}
+		nodes = append(nodes, Node{NodeID: nodeID, CommitHash: commit, Timestamp: time.Unix(sec, 0).UTC(), Meta: meta})
+	}
+	sort.Slice(nodes, func(i, j int) bool {
+		if nodes[i].Timestamp.Equal(nodes[j].Timestamp) {
+			return nodes[i].NodeID < nodes[j].NodeID
+		}
+		return nodes[i].Timestamp.After(nodes[j].Timestamp)
+	})
+	return nodes, nil
+}
+
+// ReadVersion returns the content at one ancestor commit of nodeID. The commit
+// must belong to the node's own history, so callers cannot read arbitrary refs.
+func (s *Store) ReadVersion(nodeID, commitHash string) (string, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	commitHash = strings.TrimSpace(commitHash)
+	if nodeID == "" || commitHash == "" {
+		return "", errors.New("wiki: nodeID and commitHash are required")
+	}
+	nodeRef := ref(nodeID)
+	if _, err := s.git("rev-parse", "--verify", "--quiet", nodeRef); err != nil {
+		return "", fmt.Errorf("%w: %s", ErrNotFound, nodeID)
+	}
+	if _, err := s.git("merge-base", "--is-ancestor", commitHash, nodeRef); err != nil {
+		return "", fmt.Errorf("wiki: commit %s is not an ancestor of %s", commitHash, nodeID)
+	}
+	content, err := s.gitRaw("cat-file", "blob", commitHash+":content")
+	if err != nil {
+		return "", err
+	}
+	return content, nil
 }
 
 // Log returns the version history of nodeID, newest first.

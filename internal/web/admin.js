@@ -12,7 +12,7 @@
   // ===========================================================================
   // 常量与状态
   // ===========================================================================
-  var TABS = ['monitor', 'agent-guide', 'sources', 'api-keys', 'acls', 'knowledge', 'review', 'config', 'audit'];
+  var TABS = ['monitor', 'agent-guide', 'sources', 'api-keys', 'acls', 'knowledge', 'content', 'review', 'config', 'audit'];
   var JOB_STATUSES = { queued: 1, parsing: 1, chunking: 1, indexing: 1, ready: 1, failed: 1 };
   var TERMINAL_JOB = { ready: 1, failed: 1 };
   var POLL_INTERVAL_MS = 1500;
@@ -61,6 +61,12 @@
     knowledge: [],
     selectedKnowledgeId: null,
     knowledgeDetailRequest: 0,
+    contentNodes: [],
+    contentQuery: '',
+    selectedContentNodeId: null,
+    contentViewCommit: null,
+    contentDetail: null,
+    contentDetailRequest: 0,
     jobs: new Map(),
     reindexing: new Set(),
     audit: [],
@@ -486,6 +492,12 @@
     state.audit = [];
     state.selectedKnowledgeId = null;
     state.knowledgeDetailRequest += 1;
+    state.contentNodes = [];
+    state.contentQuery = '';
+    state.selectedContentNodeId = null;
+    state.contentViewCommit = null;
+    state.contentDetail = null;
+    state.contentDetailRequest += 1;
     state.reviewTickets = [];
     state.reviewStatus = 'open';
     state.selectedTicketId = null;
@@ -504,7 +516,7 @@
 
     hideOneTimeKey();
 
-    ['sources-list', 'keys-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'review-list', 'review-detail', 'audit-list', 'toasts'].forEach(function (id) {
+    ['sources-list', 'keys-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'content-list', 'content-detail', 'review-list', 'review-detail', 'audit-list', 'toasts'].forEach(function (id) {
       var node = $(id);
       if (node) node.replaceChildren();
     });
@@ -513,6 +525,9 @@
     if ($('jobs-clear')) $('jobs-clear').hidden = true;
     if ($('knowledge-detail-close')) $('knowledge-detail-close').hidden = true;
     if ($('knowledge-detail')) $('knowledge-detail').appendChild(el('p', { class: 'empty' }, '从左侧列表选择知识条目，查看摘要、分块与原始证据。'));
+    if ($('content-detail')) $('content-detail').appendChild(el('p', { class: 'empty' }, '从左侧选择 LLM-Wiki 节点，查看正文、版本历史与关联知识。'));
+    if ($('content-count')) $('content-count').textContent = '';
+    if ($('content-search')) $('content-search').value = '';
     if ($('review-detail-close')) $('review-detail-close').hidden = true;
     if ($('review-detail')) $('review-detail').appendChild(el('p', { class: 'empty' }, '从左侧选择工单，查看候选知识与证据并做出通过 / 拒绝决定。'));
     if ($('monitor-root')) $('monitor-root').replaceChildren(loadingBox('正在加载运行监控…'));
@@ -551,7 +566,7 @@
     syncScopeIdState();
     if ($('review-status')) $('review-status').value = 'open';
 
-    ['monitor-refresh', 'sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'review-refresh', 'audit-refresh',
+    ['monitor-refresh', 'sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'content-refresh', 'review-refresh', 'audit-refresh',
       'import-submit', 'key-submit', 'acl-submit', 'knowledge-submit',
       'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
       var b = $(id);
@@ -1776,6 +1791,442 @@
       if (epoch === authEpoch) setButtonBusy($('knowledge-submit'), false, '', '提交候选');
     }
   }
+  // ===========================================================================
+  // 内容（LLM-Wiki 节点、版本与关联知识）
+  // ===========================================================================
+  function contentNodeIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'node_id', 'nodeId', 'id');
+    return v === undefined ? '' : String(v);
+  }
+
+  function contentNodeTitleOf(item) {
+    if (!isObj(item)) return '（未命名节点）';
+    return s(pick(item, 'title')) || s(pick(item, 'node_id')) || '（未命名节点）';
+  }
+
+  function contentShortHash(hash) {
+    var t = s(hash);
+    return t.length > 10 ? t.slice(0, 10) : t;
+  }
+
+  function contentIsHistorical(data) {
+    if (!isObj(data)) return false;
+    if (data.is_current === false) return true;
+    if (data.is_current === true) return false;
+    var view = s(data.view_commit);
+    var tip = s(data.commit_hash);
+    return !!(view && tip && view !== tip);
+  }
+
+  function contentFilteredNodes() {
+    var q = s(state.contentQuery).trim().toLowerCase();
+    var nodes = state.contentNodes || [];
+    if (!q) return nodes;
+    return nodes.filter(function (item) {
+      var hay = [pick(item, 'title'), pick(item, 'project_id'), pick(item, 'knowledge_domain'), pick(item, 'excerpt'), pick(item, 'node_id')]
+        .map(function (x) { return s(x).toLowerCase(); }).join('\n');
+      return hay.indexOf(q) !== -1;
+    });
+  }
+
+  function renderContentList() {
+    var container = $('content-list');
+    if (!container) return;
+    var all = state.contentNodes || [];
+    var filtered = contentFilteredNodes();
+    var query = s(state.contentQuery).trim();
+    var count = $('content-count');
+    if (count) count.textContent = !all.length ? '共 0 个节点' : (query ? '筛选 ' + filtered.length + ' / ' + all.length + ' 个节点' : '共 ' + all.length + ' 个节点');
+    container.setAttribute('aria-busy', 'false');
+    if (!all.length) {
+      container.replaceChildren(emptyBox('当前 LLM-Wiki 暂无可显示内容。', '只有通过质量门并自动发布的正式知识会写入 LLM-Wiki。'));
+      return;
+    }
+    if (!filtered.length) {
+      container.replaceChildren(emptyBox('没有匹配「' + query + '」的节点。', '调整关键词，或清空搜索框查看全部节点。'));
+      return;
+    }
+    var list = el('ul', { class: 'content-items' });
+    filtered.forEach(function (item) {
+      var id = contentNodeIdOf(item);
+      var selected = state.selectedContentNodeId !== null && state.selectedContentNodeId === id;
+      var title = contentNodeTitleOf(item);
+      var v = pick(item, 'version');
+      var status = pick(item, 'status');
+      var project = s(pick(item, 'project_id'));
+      var domain = s(pick(item, 'knowledge_domain'));
+      var excerpt = s(pick(item, 'excerpt'));
+      var top = el('span', { class: 'content-item-top' },
+        el('span', { class: 'content-item-title' }, title),
+        el('span', { class: 'content-item-badges' },
+          v !== undefined ? badge('v' + s(v), 'neutral') : null,
+          status ? statusBadge(status) : null));
+      var metaBits = [];
+      metaBits.push(project ? '项目 ' + project : '项目 —');
+      metaBits.push(domain ? '知识域 ' + domain : '知识域 —');
+      var footBits = ['更新于 ' + formatTime(pick(item, 'updated_at', 'updatedAt'))];
+      if (pick(item, 'version_count') !== undefined) footBits.push(s(pick(item, 'version_count')) + ' 个版本');
+      var btn = el('button', { class: 'content-item' + (selected ? ' is-selected' : ''), type: 'button' },
+        top,
+        el('span', { class: 'content-item-meta' }, metaBits.join(' · ')),
+        el('span', { class: 'content-item-excerpt' }, excerpt || '（暂无摘要）'),
+        el('span', { class: 'content-item-foot' }, footBits.join(' · ')));
+      if (selected) btn.setAttribute('aria-current', 'true');
+      btn.addEventListener('click', function () { openContent(id, null); });
+      list.appendChild(el('li', { class: 'content-item-li' }, btn));
+    });
+    container.replaceChildren(list);
+  }
+
+  function renderContentEmptyDetail() {
+    var wrap = $('content-detail');
+    if (!wrap) return;
+    wrap.replaceChildren(emptyBox('当前 LLM-Wiki 暂无可显示内容。', '只有通过质量门并自动发布的正式知识会写入 LLM-Wiki。'));
+  }
+
+  function onContentSearchInput() {
+    var input = $('content-search');
+    state.contentQuery = input ? String(input.value || '') : '';
+    renderContentList();
+  }
+
+  // 轻量 Markdown 块级渲染：全部通过 DOM 节点 + textContent / createTextNode，绝不使用 innerHTML。
+  // 支持 #/##/### 标题、段落、无序/有序列表、围栏代码块、引用、分隔线，以及 **粗体** 与行内 code。
+  function appendWikiInline(parent, text) {
+    var raw = s(text);
+    var pattern = /(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g;
+    var last = 0;
+    var m = pattern.exec(raw);
+    while (m) {
+      if (m.index > last) parent.appendChild(document.createTextNode(raw.slice(last, m.index)));
+      var token = m[0];
+      if (token.charAt(0) === '\x60') parent.appendChild(el('code', null, token.slice(1, -1)));
+      else parent.appendChild(el('strong', null, token.slice(2, -2)));
+      last = m.index + token.length;
+      m = pattern.exec(raw);
+    }
+    if (last < raw.length) parent.appendChild(document.createTextNode(raw.slice(last)));
+  }
+
+  function renderWikiMarkdown(source) {
+    var text = s(source).replace(/\r\n?/g, '\n');
+    var wrap = el('div', { class: 'wiki-body' });
+    if (!text.trim()) {
+      wrap.appendChild(el('p', { class: 'empty' }, '（正文为空）'));
+      return wrap;
+    }
+    var lines = text.split('\n');
+    var i = 0;
+    var para = [];
+    function flushPara() {
+      if (!para.length) return;
+      var p = el('p', { class: 'wiki-p' });
+      appendWikiInline(p, para.join('\n'));
+      wrap.appendChild(p);
+      para = [];
+    }
+    while (i < lines.length) {
+      var line = lines[i];
+      var fence = /^\s*\x60\x60\x60(.*)$/.exec(line);
+      if (fence) {
+        flushPara();
+        var lang = fence[1].trim();
+        var codeLines = [];
+        i += 1;
+        while (i < lines.length && !/^\s*\x60\x60\x60\s*$/.test(lines[i])) { codeLines.push(lines[i]); i += 1; }
+        if (i < lines.length) i += 1;
+        var codeBlock = el('div', { class: 'wiki-code-block' });
+        if (lang) codeBlock.appendChild(el('div', { class: 'wiki-code-lang' }, lang));
+        codeBlock.appendChild(el('pre', { class: 'code-block wiki-code' }, codeLines.join('\n')));
+        wrap.appendChild(codeBlock);
+        continue;
+      }
+      if (!line.trim()) { flushPara(); i += 1; continue; }
+      var heading = /^\s{0,3}(#{1,3})\s+(.*?)\s*#*\s*$/.exec(line);
+      if (heading) {
+        flushPara();
+        var level = heading[1].length;
+        var h = el(level === 1 ? 'h1' : (level === 2 ? 'h2' : 'h3'), { class: 'wiki-h wiki-h' + level });
+        appendWikiInline(h, heading[2]);
+        wrap.appendChild(h);
+        i += 1;
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        flushPara();
+        var ul = el('ul', { class: 'wiki-list' });
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          var li = el('li');
+          appendWikiInline(li, lines[i].replace(/^\s*[-*+]\s+/, ''));
+          ul.appendChild(li);
+          i += 1;
+        }
+        wrap.appendChild(ul);
+        continue;
+      }
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        flushPara();
+        var ol = el('ol', { class: 'wiki-list' });
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          var oli = el('li');
+          appendWikiInline(oli, lines[i].replace(/^\s*\d+[.)]\s+/, ''));
+          ol.appendChild(oli);
+          i += 1;
+        }
+        wrap.appendChild(ol);
+        continue;
+      }
+      if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+        flushPara();
+        wrap.appendChild(el('hr', { class: 'wiki-hr' }));
+        i += 1;
+        continue;
+      }
+      if (/^\s*>\s?/.test(line)) {
+        flushPara();
+        var qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) { qLines.push(lines[i].replace(/^\s*>\s?/, '')); i += 1; }
+        var bq = el('blockquote', { class: 'wiki-quote' });
+        appendWikiInline(bq, qLines.join('\n'));
+        wrap.appendChild(bq);
+        continue;
+      }
+      para.push(line);
+      i += 1;
+    }
+    flushPara();
+    return wrap;
+  }
+
+  function renderContentDetail(data) {
+    var container = $('content-detail');
+    if (!container) return;
+    var wrap = el('div', { class: 'detail-body content-detail-body' });
+    var isHistorical = contentIsHistorical(data);
+    var knowledge = isObj(data.knowledge) ? data.knowledge : null;
+    var chunks = Array.isArray(data.chunks) ? data.chunks : [];
+    var evidence = Array.isArray(data.evidence) ? data.evidence : [];
+    var versions = Array.isArray(data.versions) ? data.versions : [];
+    var nodeId = s(pick(data, 'node_id')) || s(state.selectedContentNodeId) || '';
+    var title = s(pick(data, 'title')) || (knowledge ? knowledgeTitleOf(knowledge) : '') || nodeId || '（未命名节点）';
+    var viewVersion = pick(data, 'version');
+    if (viewVersion === undefined) {
+      for (var vi = 0; vi < versions.length; vi++) {
+        if (isObj(versions[vi]) && versions[vi].is_viewed === true) { viewVersion = pick(versions[vi], 'version'); break; }
+      }
+    }
+    var currentVersion = pick(data, 'current_version');
+    if (currentVersion === undefined) {
+      for (var ci = 0; ci < versions.length; ci++) {
+        if (isObj(versions[ci]) && versions[ci].is_current === true) { currentVersion = pick(versions[ci], 'version'); break; }
+      }
+    }
+    var viewStatus = pick(data, 'status', 'current_status');
+    var confidence = pick(data, 'confidence');
+    if (confidence === undefined && knowledge) confidence = pick(knowledge, 'confidence');
+    var project = s(pick(data, 'project_id')) || (knowledge ? s(pick(knowledge, 'project_id')) : '');
+    var domain = s(pick(data, 'knowledge_domain')) || (knowledge ? s(pick(knowledge, 'knowledge_domain')) : '');
+    var tipHash = s(pick(data, 'commit_hash'));
+    var tipShort = contentShortHash(tipHash);
+
+    wrap.appendChild(el('div', { class: 'detail-head' }, el('h3', { class: 'detail-title' }, title)));
+
+    var badges = el('div', { class: 'badge-row content-detail-badges' });
+    if (viewStatus) badges.appendChild(statusBadge(viewStatus));
+    if (viewVersion !== undefined) badges.appendChild(badge('v' + s(viewVersion), 'primary'));
+    if (isHistorical) badges.appendChild(badge('历史版本', 'warn'));
+    var sourceType = s(pick(data, 'source_type')) || (knowledge ? s(pick(knowledge, 'source_type')) : '');
+    if (sourceType) badges.appendChild(badge(sourceType, 'neutral'));
+    wrap.appendChild(badges);
+
+    if (isHistorical) {
+      var viewCommit = s(pick(data, 'view_commit')) || s(state.contentViewCommit) || '';
+      var viewShort = contentShortHash(viewCommit);
+      var viewVerText = viewVersion !== undefined ? ' v' + s(viewVersion) : '';
+      var curVerText = currentVersion !== undefined ? 'v' + s(currentVersion) : '—';
+      var banner = el('div', { class: 'wiki-history-bar', role: 'status' },
+        el('span', { class: 'wiki-history-text' }, '正在查看历史版本' + viewVerText + '（' + (viewShort || '—') + '），当前版本为 ' + curVerText));
+      var backBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '回到当前版本');
+      backBtn.addEventListener('click', function () { openContent(nodeId, null); });
+      banner.appendChild(backBtn);
+      wrap.appendChild(banner);
+    }
+
+    var meta = el('div', { class: 'meta-grid' });
+    function metaItem(label, value) {
+      var textVal = value === undefined || value === null || value === '' ? '—' : value;
+      meta.appendChild(el('div', { class: 'meta-item' },
+        el('span', { class: 'meta-label' }, label),
+        el('div', { class: 'meta-value' }, textVal)));
+    }
+    metaItem('项目', project || '—');
+    metaItem('知识域', domain || '—');
+    metaItem('版本', viewVersion !== undefined ? 'v' + s(viewVersion) : '—');
+    metaItem('置信度', formatConfidence(confidence));
+    metaItem('节点 ID', el('span', { class: 'mono' }, nodeId || '—'));
+    if (tipShort) {
+      var tipNode = el('span', { class: 'mono' }, tipShort);
+      if (tipHash) tipNode.setAttribute('title', tipHash);
+      metaItem('当前提交', tipNode);
+    } else {
+      metaItem('当前提交', '—');
+    }
+    metaItem('更新时间', formatTime(pick(data, 'updated_at', 'updatedAt')));
+    wrap.appendChild(meta);
+
+    // Wiki 正文（按所选版本）
+    var bodySection = el('section', { class: 'subsection wiki-body-section' });
+    bodySection.appendChild(el('h3', null, 'Wiki 正文'));
+    var rawMarkdown = s(pick(data, 'content'));
+    bodySection.appendChild(renderWikiMarkdown(rawMarkdown));
+    var rawDetails = el('details', { class: 'raw-details wiki-raw' });
+    rawDetails.appendChild(el('summary', null, '查看原始 Markdown'));
+    rawDetails.appendChild(el('pre', { class: 'code-block wiki-raw-md' }, rawMarkdown || '（空）'));
+    bodySection.appendChild(rawDetails);
+    wrap.appendChild(bodySection);
+
+    // 版本历史
+    var historySection = el('section', { class: 'subsection wiki-versions-section' });
+    historySection.appendChild(el('h3', null, '版本历史', el('span', { class: 'count-pill' }, String(versions.length))));
+    if (!versions.length) {
+      historySection.appendChild(el('p', { class: 'empty' }, '暂无版本记录。'));
+    } else {
+      var vlist = el('ul', { class: 'wiki-versions' });
+      versions.forEach(function (ver) {
+        if (!isObj(ver)) return;
+        var commit = s(pick(ver, 'commit_hash'));
+        var short = s(pick(ver, 'commit_short')) || contentShortHash(commit);
+        var verNo = pick(ver, 'version');
+        if (verNo === undefined && isObj(ver.meta)) verNo = pick(ver.meta, 'version');
+        var verStatus = pick(ver, 'status');
+        if (verStatus === undefined && isObj(ver.meta)) verStatus = pick(ver.meta, 'status');
+        var isCurrent = ver.is_current === true;
+        var isViewed = ver.is_viewed === true;
+        var vMain = el('span', { class: 'wiki-version-main' },
+          el('span', { class: 'wiki-version-title' }, verNo !== undefined ? 'v' + s(verNo) : 'v?'),
+          el('code', { class: 'wiki-version-hash' }, short || '—'),
+          verStatus ? statusBadge(verStatus) : null,
+          isCurrent ? badge('当前', 'ok') : null,
+          isViewed ? badge('正在查看', 'primary') : null);
+        var vBtn = el('button', { class: 'wiki-version' + (isViewed ? ' is-viewed' : ''), type: 'button' }, vMain,
+          el('span', { class: 'wiki-version-time muted small' }, formatTime(pick(ver, 'timestamp', 'created_at'))));
+        if (isViewed) vBtn.setAttribute('aria-current', 'true');
+        if (commit) vBtn.addEventListener('click', function () { openContent(nodeId, commit); });
+        else vBtn.disabled = true;
+        vlist.appendChild(el('li', null, vBtn));
+      });
+      historySection.appendChild(vlist);
+    }
+    wrap.appendChild(historySection);
+
+    // 关联知识详情
+    var relSection = el('section', { class: 'subsection wiki-knowledge-section' });
+    relSection.appendChild(el('h3', null, '关联知识详情'));
+    if (knowledge) {
+      var kid = knowledgeIdOf(knowledge) || s(pick(data, 'knowledge_id'));
+      var relHead = el('div', { class: 'wiki-related-head' },
+        el('span', { class: 'muted small' }, '关联知识：' + (kid ? '#' + kid : '—')));
+      var openBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '在「知识」页查看');
+      if (kid) openBtn.addEventListener('click', function () { openContentKnowledge(kid); });
+      else openBtn.disabled = true;
+      relHead.appendChild(openBtn);
+      relSection.appendChild(relHead);
+      appendKnowledgeBody(relSection, knowledge, chunks, evidence);
+    } else {
+      relSection.appendChild(el('p', { class: 'empty' }, '该 LLM-Wiki 节点暂无关联的知识条目（可能已被删除，或仅有 Wiki 历史内容）。'));
+    }
+    wrap.appendChild(relSection);
+
+    var jsonDetails = el('details', { class: 'raw-details' });
+    jsonDetails.appendChild(el('summary', null, '查看原始 JSON 响应'));
+    jsonDetails.appendChild(el('pre', { class: 'code-block' }, prettyJson(data)));
+    wrap.appendChild(jsonDetails);
+
+    container.replaceChildren(wrap);
+  }
+
+  function openContentKnowledge(kid) {
+    if (!kid) return;
+    activateTab('knowledge');
+    openKnowledge(kid);
+  }
+
+  async function openContent(nodeId, commit, opts) {
+    if (!nodeId) return;
+    var key = String(nodeId);
+    var epoch = authEpoch;
+    var options = opts || {};
+    var viewCommit = commit ? String(commit) : '';
+    state.selectedContentNodeId = key;
+    state.contentViewCommit = viewCommit || null;
+    state.contentDetailRequest += 1;
+    var requestNo = state.contentDetailRequest;
+    renderContentList();
+    var wrap = $('content-detail');
+    if (wrap) wrap.replaceChildren(loadingBox(viewCommit ? '正在加载历史版本…' : '正在加载 LLM-Wiki 正文…'));
+    var path = '/api/admin/wiki/' + encodeURIComponent(key) + (viewCommit ? '?commit=' + encodeURIComponent(viewCommit) : '');
+    try {
+      var data = await api(path);
+      if (epoch !== authEpoch || requestNo !== state.contentDetailRequest) return;
+      if (!isObj(data)) throw new ApiError('LLM-Wiki 详情响应格式无法识别。', 0, 'BAD_RESPONSE', null);
+      state.contentDetail = data;
+      state.contentViewCommit = contentIsHistorical(data) ? (s(pick(data, 'view_commit')) || viewCommit || null) : null;
+      renderContentDetail(data);
+    } catch (err) {
+      if (epoch !== authEpoch || requestNo !== state.contentDetailRequest) return;
+      if (err && err.status === 401) return;
+      if (viewCommit && err && (err.status === 400 || err.status === 404) && !options.noFallback) {
+        toast('该历史版本已不可用，已回到当前版本。', 'warn');
+        return openContent(key, null, { noFallback: true });
+      }
+      if (wrap) wrap.replaceChildren(errorBox('加载 LLM-Wiki 详情失败：' + ((err && err.message) || '未知错误'), function () { openContent(key, viewCommit || null); }));
+    }
+  }
+
+  async function loadContent() {
+    if (state.loading.content) return;
+    state.loading.content = true;
+    var epoch = authEpoch;
+    var btn = $('content-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    if (!state.loaded.content) renderLoading($('content-list'), '正在加载 LLM-Wiki 节点…');
+    try {
+      var data = await api('/api/admin/wiki');
+      if (epoch !== authEpoch) return;
+      var items = [];
+      if (Array.isArray(data)) items = data;
+      else if (isObj(data)) items = asArray(pick(data, 'items', 'nodes', 'data', 'results'));
+      state.contentNodes = items;
+      state.loaded.content = true;
+      var count = $('content-count');
+      if (count && isObj(data) && data.generated_at) count.setAttribute('title', '列表生成于 ' + formatTime(data.generated_at));
+      if (!items.length) {
+        state.selectedContentNodeId = null;
+        state.contentViewCommit = null;
+        state.contentDetail = null;
+        state.contentDetailRequest += 1;
+        renderContentList();
+        renderContentEmptyDetail();
+        return;
+      }
+      var keepId = state.selectedContentNodeId;
+      var keep = keepId !== null && items.some(function (it) { return contentNodeIdOf(it) === keepId; });
+      if (!keep) {
+        state.selectedContentNodeId = contentNodeIdOf(items[0]);
+        state.contentViewCommit = null;
+      }
+      renderContentList();
+      await openContent(state.selectedContentNodeId, state.contentViewCommit);
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('content-list'), (err && err.message) || 'LLM-Wiki 列表加载失败', loadContent);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.content = false;
+    }
+  }
+
   // ===========================================================================
   // 知识复核
   // ===========================================================================
@@ -3109,6 +3560,7 @@
     'api-keys': loadKeys,
     acls: loadAcls,
     knowledge: loadKnowledge,
+    content: loadContent,
     review: loadReview,
     config: loadConfigTab,
     audit: loadAudit
@@ -3135,6 +3587,10 @@
     $('knowledge-refresh').addEventListener('click', function () { loadKnowledge(); });
     $('knowledge-form').addEventListener('submit', onKnowledgeCreate);
     $('knowledge-detail-close').addEventListener('click', closeKnowledgeDetail);
+
+    $('content-refresh').addEventListener('click', function () { loadContent(); });
+    $('content-search').addEventListener('input', onContentSearchInput);
+    $('content-search').addEventListener('search', onContentSearchInput);
 
     $('review-refresh').addEventListener('click', function () { loadReview(); });
     $('review-status').addEventListener('change', onReviewStatusChange);

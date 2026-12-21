@@ -73,6 +73,55 @@ func TestWriteReadLogRollback(t *testing.T) {
 	}
 }
 
+func TestListAndReadVersion(t *testing.T) {
+	s := newStore(t)
+	if nodes, err := s.List(); err != nil || len(nodes) != 0 {
+		t.Fatalf("empty List = %v, %v", nodes, err)
+	}
+	h1, err := s.Write("a", "version one\n", map[string]string{"knowledge_id": "k1", "version": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, err := s.Write("a", "version two\n", map[string]string{"knowledge_id": "k1", "version": "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb, err := s.Write("b", "node b\n", map[string]string{"knowledge_id": "k2", "version": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("got %d nodes: %+v", len(nodes), nodes)
+	}
+	byID := map[string]Node{}
+	for _, n := range nodes {
+		byID[n.NodeID] = n
+	}
+	if byID["a"].CommitHash != h2 || byID["a"].Meta["version"] != "2" || byID["b"].CommitHash != hb {
+		t.Fatalf("unexpected nodes: %+v", nodes)
+	}
+	if byID["a"].Timestamp.IsZero() || byID["a"].Meta["node_id"] != "a" {
+		t.Fatalf("node metadata missing: %+v", byID["a"])
+	}
+	old, err := s.ReadVersion("a", h1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old != "version one\n" {
+		t.Fatalf("old version content = %q", old)
+	}
+	if _, err := s.ReadVersion("a", hb); err == nil {
+		t.Fatal("reading another node's commit should fail")
+	}
+	if _, err := s.ReadVersion("missing", h1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing node err = %v", err)
+	}
+}
+
 func TestNodesAreIsolated(t *testing.T) {
 	s := newStore(t)
 	if _, err := s.Write("a", "aaa", nil); err != nil {

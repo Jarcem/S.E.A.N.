@@ -56,6 +56,8 @@ $env:SEAN_DATA_DIR = "D:\GitWorks\SEAN\data"
 
 首次执行 `.\scripts\postgres-d.ps1 start` 后可用 `psql` 检查业务表；Go/Python/LanceDB/torch 等缓存已通过 `SEAN_CACHE_DIR` 及进程级环境变量固定到 D 盘。
 
+如需开机自启，可在**管理员 PowerShell** 中注册服务：`D:\SEAN\runtime\postgres\pgsql\bin\pg_ctl.exe register -N postgresql-sean-16 -D D:\SEAN\runtime\postgres\data -o "-p 5432"`（当前自动化会话无服务管理器权限，故未代为注册）。
+
 ## Quick start
 
 ```powershell

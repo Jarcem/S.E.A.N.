@@ -1,0 +1,697 @@
+<p align="center">
+  <a href="README.md"><strong>English</strong></a> &middot;
+  <strong>简体中文</strong>
+</p>
+
+<p align="center">
+  <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
+  <a href="#architecture"><strong>架构</strong></a> &middot;
+  <a href="#attach-agents-mcp"><strong>Agent 接入</strong></a> &middot;
+  <a href="#http-api"><strong>HTTP API</strong></a> &middot;
+  <a href="#roadmap"><strong>开发进度</strong></a> &middot;
+  <a href="#contributing"><strong>协作规则</strong></a> &middot;
+  <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
+</p>
+
+<br/>
+
+# SEAN — Spiking Emergence Associative Network
+
+面向 Agent 的开源共享记忆服务：每一轮结论都可以沉淀为带证据、按权限隔离、可版本化的知识，被另一个 Agent 再次找到并复用。
+
+**Agent 无处不在，记忆集中在一处。**
+
+SEAN 由一个 Go HTTP/MCP 服务和一个本地 Python Worker 组成。一个 Agent 可以提交一轮结论或一条知识候选；SEAN 负责提炼、运行自动质量门、把通过的知识发布到 Git 化的 LLM-Wiki，并通过 MCP 提供给其他所有被授权的 Agent。**Docling** 把原始资料解析为带证据定位信息的分块，**LanceDB** 提供向量 + 全文混合检索，**SNN 启发的激活层**沿加权关联扩散激活，让措辞不同但相关的知识也能被召回。
+
+它看起来像一个知识库。底层是：服务端 ACL 预过滤、逐轮提炼、证据约束的发布、版本回滚、观察期、发布熔断、检索索引对账，以及只追加的审计日志。
+
+**任意 Agent 均可接入，值得记住的内容终将汇聚。**
+
+|        | 步骤                  | 示例                                                                                                                         |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **01** | 创建 Agent 专用 Key   | 在管理台 **API Key** 页选择角色 `rd-agent`、ACL 策略和 `search` / `propose` 等 scopes。明文 Key 只显示一次。 |
+| **02** | 连接 Agent            | 将任意 MCP 客户端指向 `http://<host>:8000/mcp`（Streamable HTTP），或运行 `sean.exe -stdio` 作为本地 stdio 服务。 |
+| **03** | 检索与提交            | 调用 `search_knowledge` 或 `propose_knowledge`；Agent 也可提交 `POST /api/events/turn-concluded`。质量门 → 发布 → 另一个 Agent 检索复用。 |
+
+<br/>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><strong>技术栈</strong></td>
+    <td align="center"><sub>Go 1.27</sub></td>
+    <td align="center"><sub>Docling</sub></td>
+    <td align="center"><sub>LanceDB</sub></td>
+    <td align="center"><sub>SQLite / PostgreSQL</sub></td>
+    <td align="center"><sub>Git LLM-Wiki</sub></td>
+    <td align="center"><sub>MCP</sub></td>
+  </tr>
+</table>
+
+<em>只要能说 MCP，就能接入共享记忆。</em>
+
+</div>
+
+<br/>
+
+## SEAN 适合你，如果你
+
+- ✅ 运行着 **多个 Agent 工具或终端**，但每轮会话结束后结论就丢了
+- ✅ 想要 **一份按权限隔离的共享记忆**，供 Claude Code、Codex、DeepSeek Harness 等 MCP 客户端共用
+- ✅ 需要 **证据**：结论背后的页码、工作表、单元格或片段，而不只是答案
+- ✅ 需要 **集中的 ACL、角色、scope 与审计控制**，而不是给每个 Agent 一把宽权限钥匙
+- ✅ 希望 Agent 能 **自动发布知识**，但必须有质量门、观察期和回滚兜底
+- ✅ 希望 **相关但措辞不同的知识也能被召回**
+- ✅ 倾向 **一个自托管的服务 + 嵌入式存储**，而不是一堆外部基础设施
+
+<br/>
+
+## Features
+
+<table>
+<tr>
+<td align="center" width="33%">
+<h3>🔌 MCP 记忆接口</h3>
+一个 Streamable HTTP 端点 `/mcp`，加本地 `-stdio` 模式。M1 已可用 `search_knowledge` 与 `propose_knowledge`；M2 工具已声明，调用返回 `E3001`。
+</td>
+<td align="center" width="33%">
+<h3>📄 带证据的 Docling 导入</h3>
+解析 PDF、Office、图片与音频为带页码 / 工作表 / 片段定位信息的分块；每条知识都携带证据引用。
+</td>
+<td align="center" width="33%">
+<h3>🔎 LanceDB 混合检索</h3>
+向量与全文得分按可配置权重融合，SNN 激活也可参与排序；ACL 过滤在候选返回前完成。
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>🕸️ SNN 激活层</h3>
+种子 → 加权传播 → 逐跳衰减 → 阈值 → 融合。支持 global、project、knowledge_domain、api_key 级 scope 配置；可关闭并回退到纯混合检索。
+</td>
+<td align="center">
+<h3>🧵 每轮结论提炼流水线</h3>
+`POST /api/events/turn-concluded` 按 session、turn 与内容哈希幂等；合并窗口先把相邻轮次归一，再经 LLM 或确定性提炼。
+</td>
+<td align="center">
+<h3>🛡️ 自动质量门</h3>
+检查必填字段、归属、证据、置信度、敏感信息、高风险主题与有效期。不确定的候选生成复核工单；自动发布失败会触发熔断。
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>📚 Git 化 LLM-Wiki</h3>
+正式知识以版本化节点存放在 bare Git 仓库；历史、当前内容与回滚都是一等能力。
+</td>
+<td align="center">
+<h3>⏳ 观察期与生命周期</h3>
+`provisional → observed → active`，观察期满由定时任务晋升；质量门会检查过期；纠错与回滚保留版本历史。
+</td>
+<td align="center">
+<h3>🔐 身份、ACL 与审计</h3>
+Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes、ACL 策略、HttpOnly 管理会话、服务端预过滤与只追加审计。
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>🖥️ 内嵌管理控制台</h3>
+无需构建、无外部 CDN：运行监控、资料导入、API Key、权限策略、知识、复核、配置、审计与 Agent 接入指南，全部由 Go 二进制直接托管。
+</td>
+<td align="center">
+<h3>🔁 调度、对账与指标</h3>
+持久化任务（指数退避重试、陈旧 running 恢复）、生命周期与流程状态机、定时检索索引对账、Prometheus `/metrics`。
+</td>
+<td align="center">
+<h3>📦 单二进制、本地优先</h3>
+HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快照文件开箱即用，PostgreSQL 可选；Worker 只监听本地环回地址。
+</td>
+</tr>
+</table>
+
+<br/>
+
+## SEAN 解决的问题
+
+| 没有 SEAN                                                                                                         | 有 SEAN                                                                                                           |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| ❌ 每个新 Agent 会话都从零开始；过去的结论只留在旧聊天里。                                                        | ✅ 每轮结论被提炼、过质量门并沉淀为共享、可版本化的知识。                                                           |
+| ❌ 资料和决策散落各处；关键词搜索找不到换了说法的内容。                                                           | ✅ Docling 分块进入向量 + 全文混合检索，一次 MCP 调用即可取回。                                                      |
+| ❌ 答案只指向整篇文档，而不是支撑它的页码或单元格。                                                               | ✅ 证据定位信息随知识一起保存；没有证据的候选只能停留在 provisional。                                                |
+| ❌ 共用一把宽权限凭据，每个 Agent 都能看到所有东西。                                                               | ✅ API Key 绑定角色、scopes 与 ACL 策略；过滤在结果返回前于服务端完成。                                              |
+| ❌ 自动发布把低质量内容塞进 Wiki，还无法撤销。                                                                     | ✅ 质量门、复核工单、观察期、熔断与版本回滚给发布加上刹车。                                                          |
+| ❌ 「是谁改了这条？」只能翻日志或猜。                                                                              | ✅ 管理操作、Key 变更、复核、发布和 MCP 调用都留下只追加的审计记录。                                                 |
+| ❌ 检索索引和正式 Wiki 会漂移；导入失败还可能留下半截索引。                                                        | ✅ 导入任务保证原子性，调度器重试失败任务，周期对账发现索引漂移。                                                     |
+
+<br/>
+
+## 为什么 SEAN 特别
+
+|                                     |                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **共享知识，而非共享会话。**        | SEAN 保存提炼后的结论与证据，不保存原始 Agent 对话。检索由 Agent 主动发起，不会自动注入 Prompt。 |
+| **没有证据就只能停留在 provisional。** | 候选缺少引用或原文摘录会被质量门拒绝；证据是知识记录的一部分，不是可选附加项。 |
+| **权限在检索前生效。**              | API Key → 角色 + scopes → ACL 策略 → 服务端过滤；向量检索永远看不到调用者权限范围之外的资源。 |
+| **自动发布，但有刹车。**            | 默认路径由 Agent 驱动发布，但质量门、人工复核工单、观察期、熔断与 Git 回滚都在这条路径里。 |
+| **先观察，再转正。**                | 通过的知识可先进入观察期，由定时任务晋升；有效期在发布前检查。 |
+| **关联与相似度并行。**              | 混合检索融合向量与 BM25 得分，并可选启用加权知识图上的 SNN 激活；按 scope 配置、留 trace，行为可检查。 |
+| **一份记忆，多种 Agent 工具。**      | MCP Streamable HTTP / stdio，加 HTTP 事件与导入接口，共用同一套身份、ACL 与审计模型。 |
+| **可版本化、可回滚。**              | LLM-Wiki 本身是 Git 仓库：每次发布即一次提交；每条知识有版本链，可回滚。 |
+| **单二进制运维。**                  | Go 二进制内嵌 HTTP API、MCP Server、管理控制台、调度器与状态机。SQLite 开箱即用，PostgreSQL 可选。 |
+| **内置可观测性。**                  | Prometheus `/metrics`、管理台实时监控、持久化激活 trace、审计时间线、就绪详情和 schema 版本跟踪。 |
+
+<br/>
+
+## Architecture
+
+```
+                    ┌────────────────────────────────────────────────────────────┐
+                    │                  sean  (single Go binary)                  │
+                    │                                                            │
+                    │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
+                    │  │  HTTP API    │  │  MCP server  │  │  Admin console   │  │
+                    │  │  /api/*      │  │  /mcp, stdio │  │  /admin/ (embed) │  │
+                    │  └──────┬───────┘  └──────┬───────┘  └────────┬─────────┘  │
+                    │         └──────────────┬──┴───────────────┬──┘            │
+                    │                ┌───────▼────────┐                        │
+                    │                │  identity/ACL  │  API key · Casbin     │
+                    │                │  + audit       │  scopes · ACL policy  │
+                    │                └───────┬────────┘                        │
+                    │  ┌────────────┐ ┌──────▼─────┐ ┌───────────┐ ┌──────────┐ │
+                    │  │ retrieval  │ │ distillation│ │ quality   │ │ LLM-Wiki │ │
+                    │  │ + SNN      │ │ + merge     │ │ gate +    │ │ versions │ │
+                    │  │ activation │ │ window      │ │ circuit   │ │ rollback │ │
+                    │  └─────┬──────┘ └──────┬──────┘ └─────┬─────┘ └────┬─────┘ │
+                    │  ┌─────▼──────┐ ┌──────▼─────┐ ┌───────▼──────┐ ┌──▼─────┐ │
+                    │  │ scheduler  │ │ lifecycle  │ │ reconcile    │ │ monitor│ │
+                    │  │ retry/queue│ │ state      │ │ index check  │ │ metrics│ │
+                    │  └────────────┘ └────────────┘ └──────────────┘ └────────┘ │
+                    └───────────────▲──────────────────────────────┬─────────────┘
+                                    │ HTTP                          │
+                                    │ 127.0.0.1:8765                │ SQLite / PostgreSQL
+                    ┌───────────────┴──────────────┐               │ bare Git (LLM-Wiki)
+                    │         python worker        │               ▼
+                    │  Docling → chunks + locators │  ┌───────────────────────────┐
+                    │  LanceDB → vector + fulltext │  │ data dir                  │
+                    └──────────────────────────────┘  │ evidence · wiki · lancedb │
+                                                      │ snapshots · audit         │
+                                                      └───────────────────────────┘
+```
+
+端口分配：
+
+| 组件                     | 端口  | 协议                                              |
+| ------------------------ | ----- | ------------------------------------------------- |
+| `sean`         | 8000  | HTTP API · MCP `/mcp` · 管理控制台      |
+| Python Worker            | 8765  | HTTP 环回（内部）                                 |
+| PostgreSQL（可选）        | 5432  | PostgreSQL 协议                                   |
+
+### 子系统
+
+<table>
+<tr>
+<td width="50%">
+
+**HTTP + MCP 网关** — net/http 路由，提供管理与 Agent 接口；`/mcp` Streamable HTTP 端点；本地客户端使用 stdio。
+
+</td>
+<td width="50%">
+
+**身份与权限** — API Key（Argon2id）、Casbin RBAC、scopes、ACL 策略、HttpOnly 管理会话与审计事件。
+
+</td>
+</tr>
+<tr>
+<td>
+
+**资料导入** — multipart 上传或 URL 导入、Docling 解析、分块、证据定位与原子化索引发布。
+
+</td>
+<td>
+
+**混合检索** — LanceDB 向量 + 全文检索与得分融合、可选 SNN 激活，以及服务端 ACL 预过滤。
+
+</td>
+</tr>
+<tr>
+<td>
+
+**SNN 激活** — 加权有向图、种子注入、衰减/阈值传播、按 scope 配置、自强化保护、trace 持久化，以及三层缓存（内存 + DB 邻接表 + 快照）。
+
+</td>
+<td>
+
+**提炼与质量门** — 事件幂等、每会话静默水位、合并窗口、每日 LLM 提炼配额与确定性回退、质量检查、复核工单、熔断与回滚。
+
+</td>
+</tr>
+<tr>
+<td>
+
+**LLM-Wiki 与生命周期** — bare Git 的发布 / 读取 / 日志 / 回滚；`provisional → observed → active` 生命周期、观察期晋升、有效期与知识版本。
+
+</td>
+<td>
+
+**调度、生命周期与对账** — 持久化重试执行器、生命周期与流程状态机、陈旧 running 恢复、检索索引对账与晋升任务。
+
+</td>
+</tr>
+<tr>
+<td>
+
+**管理控制台** — 内嵌 HTML/CSS/JS：实时运行监控、资料导入、API Key、ACL、知识、复核、配置、审计与 Agent 接入指南。
+
+</td>
+<td>
+
+**可观测性** — Prometheus `/metrics`、`/health` 与 `/ready`、监控聚合 API、激活 trace、只追加审计与 schema 版本。
+
+</td>
+</tr>
+</table>
+
+<br/>
+
+## SEAN 不是什么
+
+|                                |                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| **不是聊天记录归档。**          | SEAN 保存的是提炼后的知识与证据，不保存原始 Agent 会话，也不做会话回放。 |
+| **不是 Agent 框架。**           | 它不规定 Agent 怎么思考，只在任意 MCP 客户端周围提供记忆、检索、权限、发布与审计。 |
+| **不是静态 RAG Demo。**         | 每条知识都有来源、归属、ACL、证据、置信度、版本、生命周期与回滚路径。 |
+| **还不是工作流套件。**          | FDE 工程分析与五条交付工作流、代码索引、`search_code`、`analyze_change_impact` 都属于 M2。 |
+| **不是自动 Prompt 注入器。**    | Agent 需要时主动检索；不会悄悄往上下文里塞历史。 |
+| **不是分布式集群。**            | M1 是一个应用容器 + 嵌入式存储 + 本地 Python Worker。 |
+| **还不是代码智能工具。**        | M1 没有代码索引与影响分析；对应的 MCP 工具固定返回 `E3001`。 |
+
+<br/>
+
+## Quickstart
+
+开源、自托管、无需账号。
+
+### 本地运行
+
+前置条件：**Go 1.27.3+**、**Python 3.10+**（推荐 3.11；Docling 会拉取 PyTorch/OpenCV，请预留磁盘与时间）、PATH 中有 **git**；若不想用嵌入式数据库，可选 PostgreSQL。SQLite 无需额外配置。
+
+```powershell
+git clone https://github.com/Jarcem/S.E.A.N..git
+cd S.E.A.N
+
+# 1) Python Worker 依赖（Docling + LanceDB）
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 2) 构建 Go 二进制
+go build -trimpath -ldflags "-s -w" -o sean.exe ./cmd/sean
+
+# 3) 用独立数据目录运行
+.\.venv\Scripts\Activate.ps1
+$env:SEAN_DATA_DIR = "D:\sean-data"
+.\sean.exe
+```
+
+> Bash 对应写法：`source .venv/bin/activate`，`go build ... -o sean ./cmd/sean`，然后 `SEAN_DATA_DIR=./data ./sean`。
+
+服务默认监听 `:8000`。在默认的 `SEARCH_BACKEND=lancedb` 下，它会自动启动位于 `127.0.0.1:8765` 的 Python Worker；当 `SEAN_WORKER_MODE=external` 时只对已有 Worker 做健康检查。
+
+首次启动会创建 `<SEAN_DATA_DIR>/bootstrap_admin_key.txt`（仅属主可读）以及数据存储：
+
+```text
+data/
+├─ sean.db              SQLite 元数据、知识、审计、调度
+├─ lancedb/             向量 + 全文索引
+├─ wiki/                bare Git LLM-Wiki
+├─ evidence/            原始资料证据与分块
+└─ bootstrap_admin_key.txt
+```
+
+打开 <http://127.0.0.1:8000/admin/>，用 bootstrap 管理 Key 登录，即进入实时运行监控。首次启动可能下载 Docling 模型；观察监控或 `/ready`，等待 Worker 健康。
+
+### Docker
+
+```bash
+docker compose up --build
+```
+
+该命令把 Go 二进制与 Python Worker 构建到同一个镜像，暴露 `8000` 端口，并挂载 `./data` 与 `./cache`。Worker 只在容器内部环回监听。
+
+### 最初五分钟
+
+1. **Admin → ACL 策略**：为接下来要用的项目和知识域创建 ACL 策略。
+2. **Admin → API Key**：创建角色为 `rd-agent` 的 Agent Key，绑定该 ACL 策略，勾选 `search`、`read`、`propose` 等 scopes（也可以 `*`）。明文 Key 只显示一次，请立即保存；不要给 Agent 使用 bootstrap 管理 Key。
+3. **Admin → 资料导入**：上传文件或登记 URL，等待导入任务到达 `ready`。
+4. **连接 Agent**（见下文 MCP 接入）。
+5. **使用共享记忆**：调用 `search_knowledge`，通过 `propose_knowledge` 或 `POST /api/events/turn-concluded` 提交内容，然后在 **知识**、**复核** 与 **运行监控** 中跟踪。
+
+一条从结论到复用的完整链路：
+
+```text
+POST /api/events/turn-concluded
+  → 提炼（LLM 或确定性回退）
+  → 自动质量门
+  → provisional / observed → active
+  → LLM-Wiki 提交 + 检索索引更新
+  → 另一个 Agent 调用 search_knowledge 并复用
+```
+
+<br/>
+
+## Attach agents (MCP)
+
+### 1. 创建 Agent 专用 API Key
+
+在管理台打开 **API Key**，创建一个 Key：
+
+- 角色选择 `rd-agent`（不要使用 bootstrap `admin` Key）；
+- 选择一个匹配 Agent 可读数据范围的 ACL 策略；
+- 勾选 `search`、`read`、`propose` 等 scopes，或选 `*` 依赖角色默认权限。
+
+明文 Key 只会出现一次。同样的步骤也可在管理台 **Agent 接入** 页面查看。
+
+### A. Streamable HTTP（推荐）
+
+端点：`http://<host>:8000/mcp`，客户端需携带：
+
+```text
+Authorization: Bearer <AGENT_KEY>
+Accept: application/json, text/event-stream
+```
+
+Claude Code CLI：
+
+```bash
+claude mcp add --transport http sean http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer <AGENT_KEY>"
+```
+
+项目级 `.mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "sean": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer <AGENT_KEY>"
+      }
+    }
+  }
+}
+```
+
+### B. stdio（本地子进程）
+
+MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式不开放 HTTP 监听；它与主线服务共享同一份数据目录和业务库。如果 HTTP 服务已运行，使用 `SEAN_WORKER_MODE=external` 复用它的 Worker。
+
+```json
+{
+  "mcpServers": {
+    "sean": {
+      "command": "D:\\path\\to\\sean.exe",
+      "args": ["-stdio"],
+      "env": {
+        "SEAN_API_KEY": "<AGENT_KEY>",
+        "SEAN_DATA_DIR": "D:\\sean-data",
+        "SEAN_CACHE_DIR": "D:\\sean-cache",
+        "SEAN_PYTHONPATH": "D:\\path\\to\\S.E.A.N\\python",
+        "SEAN_WORKER_MODE": "external"
+      }
+    }
+  }
+}
+```
+
+### C. DeepSeek Harness（DSH）
+
+可以用一个配置型 DSH bundle 通过 `@deepseek-ai/dsh-mcp-client` 挂载 SEAN：
+
+```yaml
+- id: sean-mcp
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: sean
+    transport: streamable-http
+    url: http://127.0.0.1:8000/mcp
+    headers:
+      Authorization: Bearer <AGENT_KEY>
+    failOnStartupError: true
+```
+
+在 DSH 中，工具会以 `mcp__sean__search_knowledge` 与 `mcp__sean__propose_knowledge` 的形式出现。
+
+### MCP 工具
+
+| 工具                    | 状态   | 用途                                                                                     |
+| ----------------------- | ------ | ---------------------------------------------------------------------------------------- |
+| `search_knowledge`      | ✅ M1   | 通过混合检索 + 可选 SNN 扩散激活搜索授权范围内的共享记忆。                                |
+| `propose_knowledge`     | ✅ M1   | 提交结构化知识候选；服务端执行质量门与复核流程。                                          |
+| `search_code`           | ⚪ M2   | 代码检索；M1 中延迟提供，返回 `E3001`。                                         |
+| `analyze_change_impact` | ⚪ M2   | 工程变更影响分析；M1 中延迟提供，返回 `E3001`。                                  |
+
+### 每轮结论事件 HTTP 入口
+
+只说普通 HTTP 的 Agent 也可以直接提交每轮结论（Bearer 鉴权，需要 `propose` scope + ACL）：
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
+  -H "Authorization: Bearer <AGENT_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "session_id": "sess-001",
+    "turn_seq": 3,
+    "conclusion_digest": "导入去重应使用 source + content hash",
+    "content": "失败的导入不得发布不完整的索引条目。",
+    "project_id": "project-alpha",
+    "knowledge_domain": "rd-notes"
+  }'
+```
+
+请求按 `session_id + turn_seq + content_hash` 幂等，返回 `202 Accepted` 与 `event_id`。提炼、质量门、发布与索引随后异步执行；可在管理台跟踪。
+
+<br/>
+
+## HTTP API
+
+管理端接口（`/api/admin/*`、复核、审计、配置写入等）需要管理员会话 Cookie（`manage` 权限）。Agent 接口接受 `Authorization: Bearer <AGENT_KEY>`，并按 Casbin 角色 / scopes + ACL 预过滤。
+
+| 方法 | 路径 | 说明 |
+| ------ | ---- | ---- |
+| GET | `/health` | 存活检查 |
+| GET | `/ready` | 就绪检查：生命周期、数据库、检索后端与 schema 版本；未就绪返回 503 |
+| GET | `/metrics` | Prometheus 指标 |
+| POST | `/api/admin/session` | 管理员登录；设置 HttpOnly 会话 Cookie |
+| DELETE | `/api/admin/session` | 管理员登出 |
+| GET | `/api/admin/me` | 当前管理员会话 |
+| GET | `/api/admin/api-keys` | 列出 API Key（仅元数据） |
+| POST | `/api/admin/api-keys` | 创建 API Key；明文只返回一次 |
+| POST | `/api/admin/api-keys/{id}/revoke` | 吊销 Key 及其会话 |
+| POST | `/api/admin/role-bindings` | 修改 Key 的角色、ACL 或 scopes |
+| GET | `/api/admin/acl-policies` | 列出 ACL 策略 |
+| POST | `/api/admin/acl-policies` | 创建 ACL 策略 |
+| GET | `/api/sources` | 列出资料 |
+| POST | `/api/sources/import` | 上传文件（`multipart files`）或登记 `source_url` |
+| GET | `/api/sources/imports/{id}` | 导入任务状态 |
+| POST | `/api/sources/{id}/reindex` | 重新入队导入 / 索引 |
+| GET | `/api/knowledge` | 列出调用者可见的知识 |
+| GET | `/api/knowledge/{id}` | 知识详情，含分块与证据 |
+| POST | `/api/knowledge` | 提交知识候选 |
+| POST | `/api/knowledge/{id}` | 纠错知识（管理员；生成新版本） |
+| GET | `/api/config/mvp` | 由 seed 生成的 MVP 参数：权重、阈值、窗口、配额 |
+| POST | `/api/config/mvp` | 更新 MVP 参数（管理员；版本递增并审计） |
+| GET | `/api/config/activation` | 查询指定 scope 的激活配置 |
+| POST | `/api/config/activation` | 更新指定 scope 的激活配置 |
+| GET | `/api/audit` | 只追加审计日志 |
+| GET | `/api/review/tickets` | 人工复核工单 |
+| POST | `/api/review/tickets/{id}/approve` | 通过复核工单 |
+| POST | `/api/review/tickets/{id}/reject` | 拒绝复核工单 |
+| GET | `/api/activation/traces` | 最近 SNN 激活 trace |
+| GET | `/api/admin/monitor` | 聚合运行监控总览 |
+| POST | `/api/events/turn-concluded` | 每轮结论事件入口 |
+| POST | `/mcp` | Streamable HTTP MCP 端点 |
+| GET | `/admin/` | 内嵌管理控制台 |
+
+错误格式：`{"error":{"code":"E...","message":"..."}}`。常见错误码：`E4001` 参数校验失败、`E4011` 未认证、`E4031` 无权限、`E4041` 未找到、`E4091` 冲突、`E3001` M2 能力未启用、`E5001` 内部错误、`E5031` 未就绪 / 不可用。
+
+<br/>
+
+## 配置
+
+配置从环境变量读取；`.env.example` 列出了常用项。
+
+### `sean`
+
+| 环境变量 | 默认值 | 说明 |
+| -------- | ------- | ------ |
+| `SEAN_ADDR` | `:8000` | HTTP 监听地址 |
+| `SEAN_DATA_DIR` | `data` | 原始文件、SQLite DB、LanceDB、LLM-Wiki、bootstrap Key 的数据目录 |
+| `SEAN_CACHE_DIR` | `<data>/cache` | 缓存根目录；会传给 Worker 作为 Hugging Face、Torch、pip、uv 缓存 |
+| `SEAN_LOG_LEVEL` | `info` | 日志级别 |
+| `DB_BACKEND` | `sqlite` | 业务库后端：`sqlite` 或 `postgres` |
+| `SQLITE_PATH` | `<data>/sean.db` | SQLite 数据库文件 |
+| `POSTGRES_DSN` | — | PostgreSQL DSN；`DB_BACKEND=postgres` 时必填 |
+| `SEARCH_BACKEND` | `lancedb` | `lancedb` 是生产路径；`embedded` 是开发用进程内回退 |
+| `SEAN_WORKER_MODE` | `embedded` | `embedded` 启动 Python Worker；`external` 仅做健康检查 |
+| `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | Worker host:port |
+| `SEAN_PYTHON` | `python` | 用于启动 Worker 的 Python 可执行文件 |
+| `SEAN_PYTHONPATH` | `python` | 包含 `sean_worker` 包的目录 |
+| `LANCEDB_PATH` | `<data>/lancedb` | LanceDB 存储目录 |
+| `EMBEDDING_DIM` | `64` | 向量维度；必须与 Embedding 模型匹配 |
+| `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — / — / `sean-hash-64` | OpenAI 兼容 Embedding；API Base 为空时回退到开发用哈希嵌入 |
+| `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI 兼容对话模型，用于提炼；未配置时使用确定性提取 |
+| `MVP_CONFIG_SEED` | 随机 | 可复现初始 MVP 参数的固定种子；持久化，并可在管理台动态调整 |
+| `SEAN_BOOTSTRAP_KEY` | 自动生成 | 可选的固定初始管理员 Key；否则写入 `bootstrap_admin_key.txt` |
+| `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | 每个定时任务的最大尝试次数 |
+| `SEAN_SCHEDULER_BASE_BACKOFF` | `1s` | 首次重试退避 |
+| `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | 重试退避上限 |
+| `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | 队列扫描间隔 |
+| `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | `running` 超过此时间的任务将被重新入队 |
+
+### Python Worker
+
+Go 服务在 embedded 模式下启动 `python -m sean_worker`，并传入 `SEAN_DATA_DIR`、`SEAN_WORKER_ADDR`、`EMBEDDING_DIM` 和缓存目录。Worker 读取：
+
+| 环境变量 | 默认值 | 说明 |
+| -------- | ------- | ------ |
+| `SEAN_DATA_DIR` | `data` | 共享数据目录（也是证据文件目录） |
+| `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | FastAPI Worker 监听地址 |
+| `LANCEDB_PATH` | `<data>/lancedb` | LanceDB 目录 |
+| `EMBEDDING_DIM` | `64` | 向量维度（须与 Go 侧一致） |
+
+`SEARCH_BACKEND=embedded` 保留纯 Go 的哈希 / BM25 路径，仅用于离线开发。生产使用 Docling/LanceDB Worker。
+
+<br/>
+
+## 开发
+
+```powershell
+go test ./...
+go vet ./...
+gofmt -l cmd internal                 # 应无输出
+
+.\.venv\Scripts\python.exe python\tests\smoke_test.py
+.\.venv\Scripts\python.exe -m pytest python\tests -q
+```
+
+CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通过测试用的 fake 模块，无需安装重型 Docling/PyTorch。构建镜像：`docker build -t sean .`。
+
+<br/>
+
+## FAQ
+
+**SEAN 会保存我的原始聊天记录吗？**
+不会。它保存提炼后的结论、知识候选和原始资料证据，不保存原始 Agent 对话，也不做回放。
+
+**它和向量数据库有什么不同？**
+向量数据库返回分块；SEAN 在检索之外，还提供身份、ACL 预过滤、证据、质量门、生命周期、版本化发布、回滚与审计。
+
+**什么内容会被自动发布？**
+候选必须通过自动质量门（字段、归属、证据、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发熔断。
+
+**没有 LLM 或 Embedding 提供方会怎样？**
+提炼回退到确定性提取，Embedding 回退到开发用哈希嵌入。这样测试和本地演示仍可运行；要获得语义质量，请配置 `LLM_API_BASE` / `EMBEDDING_API_BASE`。
+
+**支持哪些数据库？**
+默认 SQLite，可选 PostgreSQL，二者共用同一套可移植 schema。`SEARCH_BACKEND=lancedb` 是 M1 生产路径；`embedded` 只是开发回退。
+
+**多个 Agent 能共享同一份记忆吗？**
+可以，这正是目的。为每个 Agent 实例分配独立 API Key，并只授予所需最小角色、scopes 与 ACL 策略。所有 Key 共享同一份服务端知识库与审计记录。
+
+**为什么 `search_code` 和 `analyze_change_impact` 返回 `E3001`？**
+它们是 M2 能力。M1 只交付通用记忆闭环；代码索引与工程分析在下一阶段补齐。
+
+<br/>
+
+## 目录结构
+
+```text
+S.E.A.N/
+├─ cmd/sean/                 入口：HTTP、MCP、stdio、Worker 生命周期
+├─ internal/
+│  ├─ api/                   HTTP 路由、MCP 端点、监控、指标
+│  ├─ auth/                  API Key、Argon2id、Casbin 角色/scopes、会话
+│  ├─ store/                 可移植 schema + SQLite / PostgreSQL 持久化
+│  ├─ service/               检索、提炼、质量门、Wiki、对账
+│  ├─ activation/            SNN 传播核心
+│  ├─ wiki/                  Git 化 LLM-Wiki 节点存储
+│  ├─ scheduler/             持久化任务调度器 + 流程状态机
+│  ├─ lifecycle/             服务生命周期状态机
+│  ├─ bridge/, backend/      Python Worker 客户端与后端适配器
+│  ├─ embedding/, llm/       OpenAI 兼容 Embedding 与对话提供方
+│  ├─ worker/                Python Worker 进程管理
+│  ├─ search/, ingest/       内嵌开发回退与本地解析器
+│  └─ web/                   内嵌管理控制台（HTML / CSS / JS）
+├─ python/
+│  ├─ sean_worker/           Docling + LanceDB Worker
+│  └─ tests/                 Worker smoke/unit 测试与 fake Docling
+├─ scripts/                  Windows D 盘开发辅助脚本（环境、PostgreSQL）
+├─ .github/workflows/ci.yml  Go + Python Worker CI
+├─ .env.example
+├─ docker-compose.yml
+├─ Dockerfile
+├─ Makefile
+├─ requirements.txt
+└─ README.md
+```
+
+<br/>
+
+## Roadmap
+
+- ✅ **M1.0 服务基座** — API Key 认证、Argon2id、Casbin 角色/scopes、ACL 策略、管理员会话、只追加审计、生命周期与流程状态机、持久化调度器（重试/退避、陈旧 running 恢复）
+- ✅ **M1.1 带证据的资料导入与检索** — Docling 解析（PDF / Office / 图片 / 音频）、页码 / 工作表 / 片段定位、分块；LanceDB 向量 + 全文混合检索；`search_knowledge`
+- ✅ **M1.2 提炼与质量门** — `POST /api/events/turn-concluded`、幂等事件、每会话水位、合并窗口、LLM 提炼与每日配额 + 确定性回退、七类质量检查、复核工单、熔断与回滚
+- ✅ **M1.3 知识生命周期** — `provisional → observed → active`、观察期晋升、有效期、版本与纠错、Git 化 LLM-Wiki 的发布 / 日志 / 回滚、检索索引对账
+- ✅ **M1.4 SNN 激活层** — 加权图、带衰减与阈值的种子传播、按 scope 配置、可关闭回退、自强化保护、trace 持久化、内存缓存 + DB 邻接表 + 快照
+- ✅ **M1.5 Web 管理控制台** — 运行监控、资料导入、API Key、ACL、知识、复核、配置、审计与 Agent 接入指南
+- ✅ **运维加固** — Prometheus `/metrics`、Docker / Compose、CI、schema 版本化及旧 SQLite 迁移
+- ⚪ **M2** — 轻量代码索引、`search_code`、`analyze_change_impact`、工程变更分析；FDE 五条工作流（研发工程分析、交付准备、实施执行、售后处置、复盘分析）
+- ⚪ **M3+** — 企业通讯连接、Ontology、聊天归档 / 复盘、AGI 客服岗位分身、SSO、复杂代码图谱、GNN 与 Reverie 循环激活
+- ⚪ **试点验证（G0–G4）** — 真实试点资料与评测集、内部模型网关、跨 Agent 复用证据与业务 Owner 确认
+
+**已知边界**
+
+- `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
+- 自动质量门偏保守：必填字段、归属、证据、置信度、敏感信息模式、高风险主题与有效期。完整领域例外清单与自动回滚启发式仍在扩展。
+- 激活边由导入时的相似度生成；M1 尚未启用在线 Hebbian 权重学习。
+- LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
+- PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），但 GitHub CI 尚未包含真实 PostgreSQL 集成测试。
+- 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。
+
+<br/>
+
+## Contributing
+
+欢迎提 Issue 和 PR。本仓库只包含工程代码、测试、运行时配置和开发进度记录；技术设计、需求简报、架构图和设计与实现映射保存在本仓库之外，不得提交或推送到这里。请让设计副本留在 PR 之外，并在提交前运行上面的 Go 与 Python 检查。
+
+<br/>
+
+## License
+
+SEAN 以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布。完整协议文本与商业授权联系方式见 [LICENSE](LICENSE)。
+
+```text
+SPDX-License-Identifier: AGPL-3.0-or-later
+```
+
+| 使用方式                                                                                     | 许可                                              |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 个人学习、研究、内部评估、开源集成                                                            | ✅ AGPL-3.0 下免费                                |
+| 商业模式中开源你的修改（包括以网络服务形式提供）                                               | ✅ AGPL-3.0 下免费                                |
+| 闭源集成、专有分发，或作为服务托管而不开源对应源码                                             | 💼 需单独的商用授权                               |
+
+**AGPL 的关键义务**：如果你修改了软件并通过网络向用户提供服务，必须按 AGPL 提供对应源码。纯内部使用且不暴露网络服务，通常仍按 GPL 家族的边界处理。
+
+**商业授权**：联系 `leo@leosindustry.com`；条款摘要见 [LICENSE](LICENSE)。
+
+**第三方组件**：Docling、LanceDB、FastAPI、uvicorn、Casbin、pgx、modernc.org/sqlite 等保留各自许可证，不由本项目的 AGPL 覆盖。分发二进制时请保留其版权与许可声明。
+
+Copyright &copy; 2026 Jarcem
+
+<br/>
+
+---
+
+<p align="center">
+  <sub>让知识活过产生它的那一轮对话。</sub>
+</p>

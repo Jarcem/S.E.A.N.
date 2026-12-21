@@ -1,4 +1,9 @@
 <p align="center">
+  <strong>English</strong> &middot;
+  <a href="README.zh-CN.md"><strong>简体中文</strong></a>
+</p>
+
+<p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
   <a href="#architecture"><strong>Architecture</strong></a> &middot;
   <a href="#attach-agents-mcp"><strong>MCP Agents</strong></a> &middot;

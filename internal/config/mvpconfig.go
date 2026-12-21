@@ -16,7 +16,7 @@ type MVPConfig struct {
 	ConfidencePublish float64 `json:"confidence_publish_threshold"`
 	ObservationHours  int     `json:"observation_window_hours"`
 	MergeWindowSec    int     `json:"merge_window_seconds"`
-	DailyTokenBudget  int     `json:"daily_token_budget"`
+	DailyDistillLimit int     `json:"daily_distill_limit"`
 	CircuitBreakerPct float64 `json:"circuit_breaker_failure_rate"`
 	M1ConfigVersion   int     `json:"version"`
 }
@@ -43,7 +43,7 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		ConfidencePublish: round3(0.55 + r.Float64()*0.30),
 		ObservationHours:  0 + r.IntN(72),
 		MergeWindowSec:    30 + r.IntN(271),
-		DailyTokenBudget:  50000 + r.IntN(150001),
+		DailyDistillLimit: 20 + r.IntN(181),
 		CircuitBreakerPct: round3(0.15 + r.Float64()*0.30),
 		M1ConfigVersion:   1,
 	}
@@ -61,7 +61,7 @@ func (c MVPConfig) Validate() error {
 	if c.ConfidencePublish <= 0 || c.ConfidencePublish > 1 {
 		return fmt.Errorf("confidence_publish_threshold must be in (0,1]")
 	}
-	if c.ObservationHours < 0 || c.MergeWindowSec < 0 || c.DailyTokenBudget < 0 {
+	if c.ObservationHours < 0 || c.MergeWindowSec < 0 || c.DailyDistillLimit < 0 {
 		return fmt.Errorf("windows and budgets must be non-negative")
 	}
 	if c.CircuitBreakerPct <= 0 || c.CircuitBreakerPct > 1 {
@@ -76,6 +76,24 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 	var c MVPConfig
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		return c, fmt.Errorf("parse mvp config: %w", err)
+	}
+	// Legacy configs stored an estimated token budget (daily_token_budget).
+	// It is migrated to the real daily distillation-count limit: old tokens were
+	// generated in the 50k..200k range, so /1000 maps to a sensible 50..200 daily
+	// limits while keeping the same configured "scale" for existing installs.
+	if c.DailyDistillLimit == 0 {
+		var rawMap map[string]json.RawMessage
+		if json.Unmarshal([]byte(raw), &rawMap) == nil {
+			if v, ok := rawMap["daily_token_budget"]; ok {
+				var old int
+				if json.Unmarshal(v, &old) == nil && old > 0 {
+					c.DailyDistillLimit = old / 1000
+					if c.DailyDistillLimit < 1 {
+						c.DailyDistillLimit = 1
+					}
+				}
+			}
+		}
 	}
 	if err := c.Validate(); err != nil {
 		return c, err

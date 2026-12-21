@@ -1,9 +1,25 @@
 package service
 
 import (
+	"context"
 	"testing"
 	"time"
 )
+
+func TestCanUseDailyDistillQuota(t *testing.T) {
+	s, _, _ := testService(t)
+	ctx := context.Background()
+	s.MVP.DailyDistillLimit = 2
+	if !s.canUseDailyDistillQuota(ctx) {
+		t.Fatal("first call should be allowed")
+	}
+	if !s.canUseDailyDistillQuota(ctx) {
+		t.Fatal("second call should be allowed")
+	}
+	if s.canUseDailyDistillQuota(ctx) {
+		t.Fatal("third call should be rejected after limit of 2")
+	}
+}
 
 func TestWithinMergeWindow(t *testing.T) {
 	a := "2026-12-22T00:00:00Z"

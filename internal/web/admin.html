@@ -536,9 +536,9 @@
                     <span class="field-hint">合并窗口（秒），0 表示关闭；同一会话在窗口内到达的相邻轮次会合并成一条知识。</span>
                   </div>
                   <div class="field">
-                    <label class="field-label" for="mvp-budget">每日 Token 预算 <code>daily_token_budget</code></label>
+                    <label class="field-label" for="mvp-budget">每日提炼次数上限 <code>daily_distill_limit</code></label>
                     <input id="mvp-budget" type="number" step="1" min="0" inputmode="numeric">
-                    <span class="field-hint">每日 LLM 提炼 token 预算，0 表示不限制；超出预算后回退为本地确定性提炼。</span>
+                    <span class="field-hint">每日允许调用 LLM 提炼的次数上限，0 表示不限制；按 UTC 日统计实际调用次数，达到上限后回退为本地确定性提炼。</span>
                   </div>
                 </div>
                 <p class="form-error" id="mvp-error" role="alert" hidden></p>

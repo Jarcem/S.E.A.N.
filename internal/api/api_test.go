@@ -294,7 +294,7 @@ func TestMonitorEndpoint(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"service", "metrics", "knowledge", "sources", "scheduler", "review", "observation", "activation", "gate", "budget", "api_keys", "recent_audit"} {
+	for _, k := range []string{"service", "metrics", "knowledge", "sources", "scheduler", "review", "observation", "activation", "gate", "distill_budget", "api_keys", "recent_audit"} {
 		if _, ok := out[k]; !ok {
 			t.Fatalf("monitor response missing %q: %s", k, body)
 		}

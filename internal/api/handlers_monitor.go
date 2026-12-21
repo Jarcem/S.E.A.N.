@@ -115,18 +115,18 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	attempts, failures, open := s.Svc.GateState()
 	out["gate"] = map[string]any{"attempts": attempts, "failures": failures, "open": open, "threshold": s.Svc.MVP.CircuitBreakerPct}
 
-	// Daily distillation token budget.
+	// Daily LLM distillation count quota (UTC day).
 	date := now.Format("2006-01-02")
 	used := 0
-	if raw, ok, err := s.St.GetSetting(ctx, "distill_budget_"+date); err == nil && ok {
+	if raw, ok, err := s.St.GetSetting(ctx, "distill_daily_count_"+date); err == nil && ok {
 		_, _ = fmt.Sscanf(raw, "%d", &used)
 	}
-	limit := s.Svc.MVP.DailyTokenBudget
+	limit := s.Svc.MVP.DailyDistillLimit
 	remaining := limit - used
 	if remaining < 0 {
 		remaining = 0
 	}
-	out["budget"] = map[string]any{"date": date, "used": used, "limit": limit, "remaining": remaining}
+	out["distill_budget"] = map[string]any{"date": date, "used": used, "limit": limit, "remaining": remaining, "unit": "distillations"}
 
 	// API key statuses.
 	keys, _ := s.St.CountAPIKeysByStatus(ctx)

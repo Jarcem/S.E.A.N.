@@ -42,7 +42,7 @@
     { key: 'confidence_publish_threshold', id: 'mvp-confidence' },
     { key: 'observation_window_hours', id: 'mvp-observation', int: true },
     { key: 'merge_window_seconds', id: 'mvp-merge-window', int: true },
-    { key: 'daily_token_budget', id: 'mvp-budget', int: true },
+    { key: 'daily_distill_limit', id: 'mvp-budget', int: true },
     { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' }
   ];
 
@@ -2165,7 +2165,7 @@
     if (values.circuit_breaker_failure_rate !== undefined && !(values.circuit_breaker_failure_rate > 0 && values.circuit_breaker_failure_rate <= 1)) {
       problems.push({ id: 'mvp-circuit', msg: '熔断失败率需在 (0, 1] 范围内。' });
     }
-    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_token_budget', 'mvp-budget']].forEach(function (pair) {
+    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget']].forEach(function (pair) {
       if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '时间窗口与每日预算不能为负数。' });
     });
     if (values.seed !== undefined && values.seed < 0) problems.push({ id: 'mvp-seed', msg: 'Seed 必须为非负整数。' });
@@ -2815,7 +2815,7 @@
   }
 
   function renderMonitorBudget(m) {
-    var budget = isObj(m.budget) ? m.budget : {};
+    var budget = isObj(m.distill_budget) ? m.distill_budget : (isObj(m.budget) ? m.budget : {});
     var used = monitorCount(budget.used, 0);
     var limit = monitorCount(budget.limit, 0);
     var remainingRaw = Number(budget.remaining);
@@ -2825,23 +2825,24 @@
     var pctText = (Math.round(pct * 10) / 10) + '%';
     var tone = pct >= 90 ? 'danger' : (pct >= 70 ? 'warn' : 'info');
     var date = s(budget.date);
-    var card = el('section', { class: 'card', id: 'monitor-budget', 'aria-label': '每日 Token 预算' },
-      el('div', { class: 'card-head' }, el('h2', null, '每日 Token 预算'), date ? el('span', { class: 'chip' }, date) : null));
+    var card = el('section', { class: 'card', id: 'monitor-budget', 'aria-label': '每日提炼次数' },
+      el('div', { class: 'card-head' }, el('h2', null, '每日提炼次数'), date ? el('span', { class: 'chip' }, date) : null));
     if (limit <= 0) {
-      card.appendChild(el('p', { class: 'empty' }, '尚未设置每日 Token 预算（limit 为 0）。'));
+      card.appendChild(el('p', { class: 'empty' }, '尚未设置每日提炼次数上限（0 表示不限制）。'));
       return card;
     }
     card.appendChild(el('div', { class: 'budget-head' },
-      el('div', { class: 'budget-used' }, monitorCountText(used), el('small', null, '/ ' + monitorCountText(limit) + ' tokens')),
+      el('div', { class: 'budget-used' }, monitorCountText(used), el('small', null, '/ ' + monitorCountText(limit) + ' 次')),
       el('div', { class: 'budget-sub' }, '已用 ' + pctText)));
-    var track = el('div', { class: 'bar-track budget-track', role: 'img', 'aria-label': '每日 Token 预算已用 ' + pctText + '，剩余 ' + monitorCountText(remaining) + ' tokens' });
+    var track = el('div', { class: 'bar-track budget-track', role: 'img', 'aria-label': '每日提炼次数已用 ' + pctText + '，剩余 ' + monitorCountText(remaining) + ' 次' });
     var fill = el('div', { class: 'bar-fill tone-' + tone });
     fill.style.width = pct.toFixed(1) + '%';
     track.appendChild(fill);
     card.appendChild(track);
     card.appendChild(el('div', { class: 'budget-meta' },
-      el('span', null, '已用 ' + monitorCountText(used) + ' tokens'),
-      el('span', null, '剩余 ' + monitorCountText(remaining) + ' tokens')));
+      el('span', null, '已用 ' + monitorCountText(used) + ' 次'),
+      el('span', null, '剩余 ' + monitorCountText(remaining) + ' 次')));
+    card.appendChild(el('p', { class: 'field-hint' }, '仅统计实际调用 LLM 的提炼次数；达到上限后回退为本地确定性提炼，按 UTC 日统计。'));
     return card;
   }
 

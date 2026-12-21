@@ -146,22 +146,23 @@ type distillResult struct {
 	Confidence float64 `json:"confidence"`
 }
 
-// canUseLLMBudget enforces the daily distillation token budget from MVPConfig.
-func (s *Service) canUseLLMBudget(ctx context.Context, content string) bool {
-	budget := s.MVP.DailyTokenBudget
-	if budget <= 0 {
+// canUseDailyDistillQuota enforces the daily LLM distillation count limit from
+// MVPConfig. It counts actual LLM distillation calls per UTC day. When the
+// quota is exhausted, callers fall back to deterministic local extraction.
+func (s *Service) canUseDailyDistillQuota(ctx context.Context) bool {
+	limit := s.MVP.DailyDistillLimit
+	if limit <= 0 {
 		return true
 	}
-	key := "distill_budget_" + time.Now().UTC().Format("2006-01-02")
+	key := "distill_daily_count_" + time.Now().UTC().Format("2006-01-02")
 	used := 0
 	if raw, ok, err := s.St.GetSetting(ctx, key); err == nil && ok {
 		_, _ = fmt.Sscanf(raw, "%d", &used)
 	}
-	est := (len(content) + 3) / 4
-	if used+est > budget {
+	if used >= limit {
 		return false
 	}
-	_ = s.St.SetSetting(ctx, key, fmt.Sprint(used+est))
+	_ = s.St.SetSetting(ctx, key, fmt.Sprint(used+1))
 	return true
 }
 
@@ -306,7 +307,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	summary := truncateRunes(content, 4000)
 	confidence := max(s.MVP.ConfidencePublish, 0.7)
-	if s.LLM != nil && s.canUseLLMBudget(ctx, content) {
+	if s.LLM != nil && s.canUseDailyDistillQuota(ctx) {
 		if r, err := s.distillWithLLM(ctx, digest, content); err == nil && r.Title != "" && r.Summary != "" {
 			title = truncateRunes(r.Title, 200)
 			summary = truncateRunes(r.Summary, 4000)

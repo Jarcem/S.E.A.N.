@@ -12,7 +12,7 @@ Current capabilities:
 - per-turn conclusion events, distillation, quality gate and knowledge publication
 - persistent job scheduler with retry/backoff and a workflow state machine
 - MCP `search_knowledge` and `propose_knowledge` over Streamable HTTP (`/mcp`) or stdio (`-stdio`)
-- offline embedded admin console at `/admin/`, including a live operations monitor overview (service/lifecycle health, MCP counters, knowledge and pipeline distributions, SNN activation traces, circuit breaker, token budget, reconciliation and audit timeline)
+- offline embedded admin console at `/admin/`, including a live operations monitor overview (service/lifecycle health, MCP counters, knowledge and pipeline distributions, SNN activation traces, circuit breaker, daily distillation quota, reconciliation and audit timeline)
 
 Design documents are intentionally kept outside this repository. This repository contains only the engineering implementation.
 

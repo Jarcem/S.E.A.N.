@@ -93,6 +93,11 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 		if err != nil {
 			return nil, err
 		}
+		// Legacy token-budget configs are rewritten to the daily distillation
+		// count limit once so the stored JSON matches the new schema.
+		if strings.Contains(raw, "daily_token_budget") {
+			_ = st.SetSetting(ctx, "mvp_config", s.MVP.JSON())
+		}
 	} else {
 		s.MVP = config.GenerateMVPConfig(cfg.ConfigSeed)
 		if err := st.SetSetting(ctx, "mvp_config", s.MVP.JSON()); err != nil {

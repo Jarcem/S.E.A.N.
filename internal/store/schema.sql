@@ -222,6 +222,18 @@ CREATE TABLE IF NOT EXISTS decision_ticket (
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_knowledge ON knowledge_chunk(knowledge_id);
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
+CREATE TABLE IF NOT EXISTS activation_trace (
+  id TEXT PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  query TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  seed_ids TEXT NOT NULL DEFAULT '[]',
+  lit_ids TEXT NOT NULL DEFAULT '[]',
+  params TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version TEXT PRIMARY KEY,
   applied_at TEXT NOT NULL

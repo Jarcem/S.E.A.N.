@@ -8,6 +8,18 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/auth"
 )
 
+func (s *Server) handleListTraces(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	items, err := s.St.ListActivationTraces(r.Context(), limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "limit": limit})
+}
 func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))

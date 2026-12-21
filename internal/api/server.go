@@ -162,6 +162,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/config/activation", s.adminHandler(s.handleSetActivation))
 	s.Mux.HandleFunc("GET /api/audit", s.adminHandler(s.handleAudit))
 	s.Mux.HandleFunc("GET /api/review/tickets", s.adminHandler(s.handleListTickets))
+	s.Mux.HandleFunc("GET /api/activation/traces", s.adminHandler(s.handleListTraces))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/approve", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/reject", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))

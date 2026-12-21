@@ -98,3 +98,31 @@ func (s *Store) UpdateActivationConfig(ctx context.Context, c domain.ActivationC
 	_, err := s.exec(ctx, "UPDATE activation_config SET enabled=?,alpha=?,max_hops=?,activation_threshold=?,edge_weight_scale=?,self_reinforcement_guard=?,params=?,version=?,updated_by=?,updated_at=? WHERE scope_type=? AND scope_id=?", boolInt(c.Enabled), c.Alpha, c.MaxHops, c.Threshold, c.EdgeScale, boolInt(c.SelfReinforcementGuard), c.Params, c.Version, c.UpdatedBy, c.UpdatedAt, c.ScopeType, c.ScopeID)
 	return err
 }
+
+func (s *Store) InsertActivationTrace(ctx context.Context, t domain.ActivationTrace) error {
+	if t.ID == "" {
+		t.ID = domain.NewID("trace")
+	}
+	_, err := s.exec(ctx, "INSERT INTO activation_trace(id,trace_id,query,project_id,knowledge_domain,seed_ids,lit_ids,params,created_at) VALUES(?,?,?,?,?,?,?,?,?)", t.ID, t.TraceID, t.Query, t.ProjectID, t.KnowledgeDomain, t.SeedIDs, t.LitIDs, t.Params, t.CreatedAt)
+	return err
+}
+
+func (s *Store) ListActivationTraces(ctx context.Context, limit int) ([]domain.ActivationTrace, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.query(ctx, "SELECT id,trace_id,query,project_id,knowledge_domain,seed_ids,lit_ids,params,created_at FROM activation_trace ORDER BY created_at DESC, id DESC LIMIT ?", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.ActivationTrace{}
+	for rows.Next() {
+		var t domain.ActivationTrace
+		if err := rows.Scan(&t.ID, &t.TraceID, &t.Query, &t.ProjectID, &t.KnowledgeDomain, &t.SeedIDs, &t.LitIDs, &t.Params, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}

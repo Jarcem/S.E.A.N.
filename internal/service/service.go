@@ -188,6 +188,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		activationOn = *opts.ActivationEnabled
 	}
 	act := map[string]float64{}
+	var seedIDs, litIDs []string
 	if activationOn {
 		g, err := s.activationGraph(ctx)
 		if err != nil {
@@ -204,10 +205,12 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 				}
 			}
 			seeds = append(seeds, activationSeed{ID: id, Activation: 1.0})
+			seedIDs = append(seedIDs, id)
 		}
 		lit := propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := best[id]; return ok })
 		for _, n := range lit {
 			act[n.ID] = n.Activation
+			litIDs = append(litIDs, n.ID)
 		}
 	}
 	items := make([]SearchItem, 0, len(order))
@@ -239,6 +242,10 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if activationOn {
 		t := domain.NewID("trace")
 		trace = &t
+		params, _ := json.Marshal(activationParams(acfg))
+		seedJSON, _ := json.Marshal(seedIDs)
+		litJSON, _ := json.Marshal(litIDs)
+		_ = s.St.InsertActivationTrace(ctx, domain.ActivationTrace{TraceID: *trace, Query: query, ProjectID: opts.ProjectID, KnowledgeDomain: opts.KnowledgeDomain, SeedIDs: string(seedJSON), LitIDs: string(litJSON), Params: string(params), CreatedAt: domain.Now()})
 	}
 	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace}, nil
 }

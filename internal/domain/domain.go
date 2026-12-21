@@ -180,6 +180,19 @@ type AuditPage struct {
 
 // DecisionTicket is a human-review request created when the automatic quality
 // gate cannot publish a knowledge candidate on its own.
+// ActivationTrace records one SNN activation run for observability.
+type ActivationTrace struct {
+	ID              string `json:"id"`
+	TraceID         string `json:"trace_id"`
+	Query           string `json:"query"`
+	ProjectID       string `json:"project_id,omitempty"`
+	KnowledgeDomain string `json:"knowledge_domain,omitempty"`
+	SeedIDs         string `json:"seed_ids"`
+	LitIDs          string `json:"lit_ids"`
+	Params          string `json:"params"`
+	CreatedAt       string `json:"created_at"`
+}
+
 type DecisionTicket struct {
 	ID          string `json:"id"`
 	KnowledgeID string `json:"knowledge_id"`

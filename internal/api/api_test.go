@@ -260,6 +260,21 @@ func TestEmbeddedAdminPanelAndCSP(t *testing.T) {
 	}
 }
 
+func TestMetricsEndpoint(t *testing.T) {
+	srv, _, _, _ := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "sean_http_requests_total") {
+		t.Fatalf("metrics endpoint: %d %s", resp.StatusCode, body)
+	}
+}
+
 type bearerRoundTripper struct {
 	base  http.RoundTripper
 	token string

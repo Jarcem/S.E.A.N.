@@ -31,6 +31,7 @@ type Server struct {
 	Auth              *auth.Enforcer
 	Sessions          *auth.SessionStore
 	Mux               *http.ServeMux
+	Metrics           *metricSet
 	Lifecycle         *lifecycle.Lifecycle
 	BootstrapAdminKey string // only kept in memory for tests/first-run tooling, never serialized
 }
@@ -72,7 +73,7 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 	if err != nil {
 		return nil, fmt.Errorf("create enforcer: %w", err)
 	}
-	s := &Server{Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux()}
+	s := &Server{Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux(), Metrics: newMetricSet()}
 	s.register()
 	if err := s.ensureBootstrapAdmin(ctx); err != nil {
 		return nil, err
@@ -82,6 +83,7 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.Metrics.Inc("http_requests_total")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -136,6 +138,7 @@ func (s *Server) ensureBootstrapAdmin(ctx context.Context) error {
 func (s *Server) register() {
 	s.Mux.HandleFunc("GET /health", s.handleHealth)
 	s.Mux.HandleFunc("GET /ready", s.handleReady)
+	s.Mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.Mux.HandleFunc("POST /api/admin/session", s.handleLogin)
 	s.Mux.HandleFunc("DELETE /api/admin/session", s.handleLogout)
 	s.Mux.HandleFunc("GET /api/admin/me", s.adminHandler(s.handleMe))

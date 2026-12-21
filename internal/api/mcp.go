@@ -31,8 +31,10 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		if !s.can(p, "knowledge/*", "search", "search_knowledge") {
 			return nil, nil, errors.New("E4031: no permission to search knowledge")
 		}
+		s.Metrics.Inc("mcp_search_total")
 		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled}, s.allowedACLIDs(p))
 		if err != nil {
+			s.Metrics.Inc("mcp_search_error_total")
 			return nil, nil, err
 		}
 		_ = s.St.InsertAudit(ctx, domainAuditFromPrincipal(p, "mcp_search", "knowledge", args.Query, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", args.TopK)))
@@ -48,8 +50,10 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		if args.KnowledgeDomain == "" {
 			args.KnowledgeDomain = "general"
 		}
+		s.Metrics.Inc("mcp_propose_total")
 		out, err := s.Svc.ProposeKnowledge(ctx, args, p.ID, p.ACLPolicyID)
 		if err != nil {
+			s.Metrics.Inc("mcp_propose_error_total")
 			return nil, nil, err
 		}
 		_ = s.St.InsertAudit(ctx, domainAuditFromPrincipal(p, "mcp_propose", "knowledge", out.KnowledgeID, p.ACLPolicyID, "allow", out.Status))

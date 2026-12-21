@@ -20,6 +20,11 @@ func (c *gateCircuit) allow() bool {
 	return !c.open
 }
 
+// GateState exposes the auto-publish circuit breaker state for monitoring.
+func (s *Service) GateState() (attempts, failures int, open bool) {
+	return s.gate.state()
+}
+
 func (c *gateCircuit) state() (attempts, failures int, open bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

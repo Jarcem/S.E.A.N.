@@ -28,6 +28,16 @@ func (m *metricSet) Add(key string, delta int64) {
 	m.mu.Unlock()
 }
 
+func (m *metricSet) snapshot() map[string]int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]int64, len(m.counters))
+	for k, v := range m.counters {
+		out[k] = v
+	}
+	return out
+}
+
 func (m *metricSet) render() string {
 	m.mu.Lock()
 	keys := make([]string, 0, len(m.counters))

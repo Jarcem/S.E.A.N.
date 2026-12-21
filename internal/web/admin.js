@@ -12,7 +12,7 @@
   // ===========================================================================
   // 常量与状态
   // ===========================================================================
-  var TABS = ['sources', 'api-keys', 'acls', 'knowledge', 'review', 'config', 'audit'];
+  var TABS = ['monitor', 'sources', 'api-keys', 'acls', 'knowledge', 'review', 'config', 'audit'];
   var JOB_STATUSES = { queued: 1, parsing: 1, chunking: 1, indexing: 1, ready: 1, failed: 1 };
   var TERMINAL_JOB = { ready: 1, failed: 1 };
   var POLL_INTERVAL_MS = 1500;
@@ -22,13 +22,15 @@
     queued: '排队中', parsing: '解析中', chunking: '分块中', indexing: '索引中', ready: '就绪', failed: '失败',
     active: '有效', disabled: '已停用', deleted: '已删除', revoked: '已吊销', expired: '已过期',
     draft: '草稿', proposed: '候选', provisional: '暂定', published: '已发布', approved: '已通过', rejected: '已拒绝',
-    deprecated: '已废弃', pending: '等待中', open: '待处理'
+    deprecated: '已废弃', pending: '等待中', open: '待处理', observed: '观察中',
+    running: '运行中', done: '已完成', scheduled: '已调度', cancelled: '已取消', skipped: '已跳过'
   };
   var STATUS_TONE = {
     queued: 'warn', parsing: 'info', chunking: 'info', indexing: 'info', ready: 'ok', failed: 'danger',
     active: 'ok', disabled: 'neutral', deleted: 'danger', revoked: 'danger', expired: 'warn',
     draft: 'neutral', proposed: 'info', provisional: 'info', published: 'ok', approved: 'ok', rejected: 'danger',
-    deprecated: 'warn', pending: 'warn', open: 'info'
+    deprecated: 'warn', pending: 'warn', open: 'info', observed: 'info',
+    running: 'info', done: 'ok', scheduled: 'info', cancelled: 'neutral', skipped: 'neutral'
   };
 
   var MVP_FIELDS = [
@@ -70,7 +72,10 @@
     reviewStatus: 'open',
     selectedTicketId: null,
     reviewDetailRequest: 0,
-    reviewDetail: null
+    reviewDetail: null,
+    monitor: null,
+    monitorError: '',
+    monitorTimer: null
   };
 
   var authEpoch = 0;
@@ -413,12 +418,12 @@
   // 每个标签页的加载器（在启动时由 LOADERS 引用；函数声明已提升）
   function tabFromHash() {
     var h = String(window.location.hash || '').replace(/^#/, '');
-    return TABS.indexOf(h) === -1 ? 'sources' : h;
+    return TABS.indexOf(h) === -1 ? 'monitor' : h;
   }
 
   function activateTab(tab, opts) {
     var options = opts || {};
-    if (TABS.indexOf(tab) === -1) tab = 'sources';
+    if (TABS.indexOf(tab) === -1) tab = 'monitor';
     var previous = state.tab;
     state.tab = tab;
     Array.prototype.forEach.call(document.querySelectorAll('.nav-link'), function (link) {
@@ -434,6 +439,9 @@
     }
     if (options.scroll !== false && previous !== tab) window.scrollTo(0, 0);
     ensureTabLoaded(tab);
+    // 再次进入运行监控时静默刷新一次（首次进入由 LOADERS 加载）。
+    if (tab === 'monitor' && previous !== tab && state.loaded.monitor) loadMonitor({ silent: true });
+    syncMonitorAutoRefresh();
   }
 
   function ensureTabLoaded(tab) {
@@ -468,6 +476,7 @@
   function resetAuthenticatedState() {
     authEpoch += 1;
     stopAllPollers();
+    stopMonitorAutoRefresh();
     state.loaded = Object.create(null);
     state.tabLoading = Object.create(null);
     state.loading = Object.create(null);
@@ -490,6 +499,8 @@
     state.mvp = null;
     state.mvpRaw = null;
     state.activation = null;
+    state.monitor = null;
+    state.monitorError = '';
 
     hideOneTimeKey();
 
@@ -504,6 +515,8 @@
     if ($('knowledge-detail')) $('knowledge-detail').appendChild(el('p', { class: 'empty' }, '从左侧列表选择知识条目，查看摘要、分块与原始证据。'));
     if ($('review-detail-close')) $('review-detail-close').hidden = true;
     if ($('review-detail')) $('review-detail').appendChild(el('p', { class: 'empty' }, '从左侧选择工单，查看候选知识与证据并做出通过 / 拒绝决定。'));
+    if ($('monitor-root')) $('monitor-root').replaceChildren(loadingBox('正在加载运行监控…'));
+    if ($('monitor-updated')) { $('monitor-updated').textContent = ''; $('monitor-updated').classList.remove('is-error'); }
 
     ['import-form', 'key-form', 'acl-form', 'knowledge-form'].forEach(function (id) {
       var form = $(id);
@@ -538,7 +551,7 @@
     syncScopeIdState();
     if ($('review-status')) $('review-status').value = 'open';
 
-    ['sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'review-refresh', 'audit-refresh',
+    ['monitor-refresh', 'sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'review-refresh', 'audit-refresh',
       'import-submit', 'key-submit', 'acl-submit', 'knowledge-submit',
       'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
       var b = $(id);
@@ -2473,9 +2486,593 @@
   }
 
   // ===========================================================================
+  // 运行监控（GET /api/admin/monitor）
+  // ===========================================================================
+  var MONITOR_REFRESH_MS = 15000;
+  var MONITOR_STATE_TONE = {
+    READY: 'ok', DEGRADED: 'warn', FAILED: 'danger', DRAINING: 'warn', STOPPING: 'warn', STOPPED: 'neutral',
+    BOOTING: 'info', VALIDATING: 'info', INITIALIZING: 'info'
+  };
+  var MONITOR_STATE_DESC = {
+    READY: '就绪', DEGRADED: '降级运行', FAILED: '故障', DRAINING: '排空中', STOPPING: '停止中', STOPPED: '已停止',
+    BOOTING: '启动中', VALIDATING: '校验中', INITIALIZING: '初始化中'
+  };
+
+  function monitorCount(v, fallback) {
+    var n = Number(v);
+    return isFinite(n) ? Math.max(0, Math.trunc(n)) : (fallback || 0);
+  }
+
+  function monitorCountText(v) {
+    if (v === undefined || v === null || v === '') return '—';
+    var n = Number(v);
+    if (!isFinite(n)) return s(v);
+    try { return Math.trunc(n).toLocaleString('en-US'); } catch (e) { return String(Math.trunc(n)); }
+  }
+
+  function monitorTruncate(text, max) {
+    var t = s(text);
+    if (t.length <= max) return t;
+    return t.slice(0, Math.max(0, max - 1)) + '…';
+  }
+
+  function monitorDuration(seconds) {
+    var n = Number(seconds);
+    if (!isFinite(n) || n < 0) return '—';
+    n = Math.floor(n);
+    var d = Math.floor(n / 86400);
+    var h = Math.floor((n % 86400) / 3600);
+    var m = Math.floor((n % 3600) / 60);
+    var sec = n % 60;
+    if (d > 0) return d + ' 天 ' + h + ' 小时';
+    if (h > 0) return h + ' 小时 ' + m + ' 分';
+    if (m > 0) return m + ' 分 ' + sec + ' 秒';
+    return sec + ' 秒';
+  }
+
+  function monitorPercent(part, total) {
+    if (!(total > 0)) return 0;
+    return Math.min(100, Math.max(0, (part / total) * 100));
+  }
+
+  function monitorPctText(part, total) {
+    if (!(total > 0)) return '—';
+    return (Math.round((part / total) * 1000) / 10).toFixed(1) + '%';
+  }
+
+  function monitorEntries(map) {
+    var list = [];
+    if (isObj(map)) {
+      Object.keys(map).forEach(function (k) {
+        var c = monitorCount(map[k], 0);
+        if (c > 0) list.push({ key: k, count: c });
+      });
+    }
+    list.sort(function (a, b) { return b.count - a.count || String(a.key).localeCompare(String(b.key)); });
+    return list;
+  }
+
+  function monitorMapTotal(map) {
+    var total = 0;
+    if (isObj(map)) Object.keys(map).forEach(function (k) { total += monitorCount(map[k], 0); });
+    return total;
+  }
+
+  function monitorStatusLabel(key) {
+    var k = s(key);
+    if (!k) return '（未设置）';
+    return STATUS_LABEL[k.toLowerCase()] || k;
+  }
+
+  function monitorStatusSummary(map) {
+    var list = monitorEntries(map);
+    if (!list.length) return '';
+    return list.map(function (e) { return monitorStatusLabel(e.key) + ' ' + monitorCountText(e.count); }).join(' · ');
+  }
+
+  function monitorBarTone(key) {
+    return STATUS_TONE[s(key).toLowerCase()] || 'primary';
+  }
+
+  // ---------- 状态条 ----------
+  function monitorFact(label, value) {
+    return el('div', { class: 'monitor-fact' },
+      el('dt', null, label),
+      el('dd', null, value === undefined || value === null || value === '' ? '—' : value));
+  }
+
+  function renderMonitorStatus(m) {
+    var svc = isObj(m.service) ? m.service : {};
+    var stateRaw = s(svc.state).trim();
+    var stateKey = stateRaw.toUpperCase();
+    var stateTone = MONITOR_STATE_TONE[stateKey] || 'neutral';
+    var stateDesc = MONITOR_STATE_DESC[stateKey] || '';
+    var stateBlock = el('div', { class: 'monitor-state-block' },
+      el('span', { class: 'monitor-status-label' }, '服务状态'),
+      el('div', { class: 'monitor-state-row' },
+        el('span', { class: 'monitor-state-dot tone-' + stateTone, 'aria-hidden': 'true' }),
+        el('span', { class: 'monitor-state-value' }, stateRaw || '—'),
+        stateDesc ? el('span', { class: 'monitor-state-desc' }, stateDesc) : null));
+    var reason = s(svc.reason).trim();
+    if (reason) stateBlock.appendChild(el('p', { class: 'monitor-state-reason' }, '原因：' + reason));
+
+    var uptimeRaw = svc.uptime_seconds;
+    if (uptimeRaw === undefined || uptimeRaw === null || uptimeRaw === '') {
+      var startedMs = new Date(s(svc.started_at)).getTime();
+      if (isFinite(startedMs)) uptimeRaw = Math.max(0, (Date.now() - startedMs) / 1000);
+    }
+    var uptimeNode = el('span', null, monitorDuration(uptimeRaw));
+    if (s(svc.started_at)) uptimeNode.setAttribute('title', '启动于 ' + formatTime(svc.started_at));
+
+    var workerNode;
+    if (svc.worker_ok === true) workerNode = badge('正常', 'ok');
+    else if (svc.worker_ok === false) workerNode = badge('异常', 'danger');
+    else workerNode = badge('未上报', 'neutral', '服务端未返回 worker_ok（可能未启用独立 Worker）');
+
+    var facts = el('dl', { class: 'monitor-facts' },
+      monitorFact('数据库', s(svc.db_backend) || '—'),
+      monitorFact('检索后端', s(svc.search_backend) || '—'),
+      monitorFact('Schema 版本', svc.schema_version !== undefined && svc.schema_version !== null ? 'v' + s(svc.schema_version) : '—'),
+      monitorFact('运行时长', uptimeNode),
+      monitorFact('Worker 健康', workerNode),
+      monitorFact('服务版本', s(svc.version) || '—'));
+
+    var status = el('section', { class: 'monitor-status', id: 'monitor-status', 'aria-label': '服务状态' }, stateBlock, facts);
+    var workerError = s(svc.worker_error).trim();
+    if (workerError) status.appendChild(el('p', { class: 'monitor-worker-error', role: 'alert' }, 'Worker 错误：' + workerError));
+    return status;
+  }
+
+  // ---------- KPI ----------
+  function monitorKpiCard(opts) {
+    var top = el('div', { class: 'kpi-top' }, el('span', { class: 'kpi-label' }, opts.label));
+    if (opts.flag) top.appendChild(el('span', { class: 'kpi-flag kpi-flag-' + (opts.flagTone || 'neutral') }, opts.flag));
+    return el('div', { class: 'kpi-card' + (opts.tone ? ' kpi-' + opts.tone : '') },
+      top,
+      el('div', { class: 'kpi-value' }, opts.value),
+      opts.sub ? el('div', { class: 'kpi-sub' }, opts.sub) : null);
+  }
+
+  function renderMonitorKpis(m) {
+    var metrics = isObj(m.metrics) ? m.metrics : {};
+    var knowledge = isObj(m.knowledge) ? m.knowledge : {};
+    var review = isObj(m.review) ? m.review : {};
+    var observation = isObj(m.observation) ? m.observation : {};
+    var sources = isObj(m.sources) ? m.sources : {};
+    var scheduler = isObj(m.scheduler) ? m.scheduler : {};
+    var apiKeys = isObj(m.api_keys) ? m.api_keys : {};
+
+    var searchTotal = monitorCount(metrics.mcp_search_total, 0);
+    var searchErr = monitorCount(metrics.mcp_search_error_total, 0);
+    var proposeTotal = monitorCount(metrics.mcp_propose_total, 0);
+    var proposeErr = monitorCount(metrics.mcp_propose_error_total, 0);
+    var httpTotal = monitorCount(metrics.http_requests_total, 0);
+    var errTotal = searchErr + proposeErr;
+    var knowledgeTotal = monitorCount(knowledge.total, monitorMapTotal(knowledge.by_status));
+    var reviewOpen = monitorCount(review.open, 0);
+    var observed = monitorCount(observation.observed, 0);
+    var due = monitorCount(observation.due, 0);
+    var importTotal = monitorMapTotal(sources.jobs_by_status);
+    var docsTotal = monitorCount(sources.documents, 0);
+    var importFailed = monitorCount(isObj(sources.jobs_by_status) ? sources.jobs_by_status.failed : 0, 0);
+    var schedAvailable = scheduler.available !== false;
+    var schedTotal = monitorMapTotal(scheduler.jobs_by_status);
+    var keyTotal = monitorMapTotal(apiKeys.by_status);
+    var keySummary = monitorStatusSummary(apiKeys.by_status);
+
+    return [
+      monitorKpiCard({ label: 'MCP 检索调用', value: monitorCountText(searchTotal), flag: searchErr > 0 ? '错误 ' + monitorCountText(searchErr) : '无错误', flagTone: searchErr > 0 ? 'danger' : 'ok', sub: '错误率 ' + monitorPctText(searchErr, searchTotal) }),
+      monitorKpiCard({ label: 'MCP 提案调用', value: monitorCountText(proposeTotal), flag: proposeErr > 0 ? '错误 ' + monitorCountText(proposeErr) : '无错误', flagTone: proposeErr > 0 ? 'danger' : 'ok', sub: '错误率 ' + monitorPctText(proposeErr, proposeTotal) }),
+      monitorKpiCard({ label: 'MCP 错误合计', value: monitorCountText(errTotal), flag: errTotal > 0 ? '需关注' : '无错误', flagTone: errTotal > 0 ? 'danger' : 'ok', sub: '检索 ' + monitorCountText(searchErr) + ' · 提案 ' + monitorCountText(proposeErr), tone: errTotal > 0 ? 'warn' : '' }),
+      monitorKpiCard({ label: 'HTTP 请求总数', value: monitorCountText(httpTotal), sub: '进程内累计计数器' }),
+      monitorKpiCard({ label: '知识总数', value: monitorCountText(knowledgeTotal), sub: '分块 ' + monitorCountText(knowledge.chunks) + ' · 证据 ' + monitorCountText(knowledge.evidence) }),
+      monitorKpiCard({ label: '待复核', value: monitorCountText(reviewOpen), flag: reviewOpen > 0 ? '待处理' : '无待办', flagTone: reviewOpen > 0 ? 'warn' : 'ok', sub: '复核工单 open' }),
+      monitorKpiCard({ label: '观察期', value: monitorCountText(observed), flag: due > 0 ? '到期 ' + monitorCountText(due) : '', flagTone: 'warn', sub: '已观察 · 到期 ' + monitorCountText(due) }),
+      monitorKpiCard({ label: '导入任务', value: monitorCountText(importTotal), flag: importFailed > 0 ? '失败 ' + monitorCountText(importFailed) : '', flagTone: 'danger', sub: '资料 ' + monitorCountText(docsTotal) + ' 份' }),
+      monitorKpiCard({ label: '调度队列', value: schedAvailable ? monitorCountText(schedTotal) : '—', sub: schedAvailable ? (schedTotal ? '按状态见下方队列分布' : '暂无调度任务') : '调度任务统计不可用' }),
+      monitorKpiCard({ label: 'API Key', value: monitorCountText(keyTotal), sub: keySummary || '暂无 API Key' })
+    ];
+  }
+
+  // ---------- 纯 CSS 宽度条 ----------
+  function monitorBarGroup(title, map, opts) {
+    var options = opts || {};
+    var entries = monitorEntries(map);
+    var total = monitorMapTotal(map);
+    var maxRows = options.maxRows || 10;
+    var shown = entries;
+    var otherCount = 0;
+    var otherN = 0;
+    if (entries.length > maxRows) {
+      shown = entries.slice(0, maxRows - 1);
+      for (var i = maxRows - 1; i < entries.length; i++) { otherCount += entries[i].count; otherN += 1; }
+    }
+    var group = el('div', { class: 'bar-group' });
+    if (title) group.appendChild(el('h3', { class: 'bar-group-title' }, title, el('span', { class: 'count-pill' }, monitorCountText(total))));
+    if (!entries.length) {
+      group.appendChild(el('p', { class: 'empty small' }, options.emptyText || '暂无数据。'));
+      return group;
+    }
+    function addRow(labelText, rawKey, count) {
+      var pct = monitorPercent(count, total);
+      var pctText = (Math.round(pct * 10) / 10) + '%';
+      var label = el('span', { class: 'bar-label' }, labelText);
+      if (options.kind === 'status') label.appendChild(el('code', null, s(rawKey)));
+      var track = el('div', { class: 'bar-track', role: 'img', 'aria-label': labelText + '：' + monitorCountText(count) + '（' + pctText + '）' });
+      var fill = el('div', { class: 'bar-fill tone-' + monitorBarTone(rawKey) });
+      fill.style.width = pct.toFixed(1) + '%';
+      track.appendChild(fill);
+      group.appendChild(el('div', { class: 'bar-row' },
+        el('div', { class: 'bar-head' },
+          label,
+          el('span', { class: 'bar-value' }, el('strong', null, monitorCountText(count)), el('span', { class: 'bar-pct' }, pctText))),
+        track));
+    }
+    shown.forEach(function (e) {
+      addRow(options.kind === 'status' ? monitorStatusLabel(e.key) : s(e.key), e.key, e.count);
+    });
+    if (otherN > 0) addRow('其他（' + otherN + ' 项）', '__other__', otherCount);
+    return group;
+  }
+
+  function renderMonitorDistributions(m) {
+    var knowledge = isObj(m.knowledge) ? m.knowledge : {};
+    var sources = isObj(m.sources) ? m.sources : {};
+    var scheduler = isObj(m.scheduler) ? m.scheduler : {};
+
+    var knowledgeCard = el('section', { class: 'card', id: 'monitor-knowledge-bars', 'aria-label': '知识资产分布' },
+      el('div', { class: 'card-head' },
+        el('h2', null, '知识资产分布'),
+        el('span', { class: 'muted small' }, '总数 ' + monitorCountText(knowledge.total) + ' · 分块 ' + monitorCountText(knowledge.chunks) + ' · 证据 ' + monitorCountText(knowledge.evidence))),
+      monitorBarGroup('按状态', knowledge.by_status, { kind: 'status', emptyText: '暂无知识条目。' }),
+      monitorBarGroup('按知识域', knowledge.by_domain, { emptyText: '暂无知识域数据。' }),
+      monitorBarGroup('按项目', knowledge.by_project, { emptyText: '暂无项目数据。' }));
+
+    var queueChildren = [
+      el('div', { class: 'card-head' },
+        el('h2', null, '任务与队列'),
+        el('span', { class: 'muted small' }, '资料 ' + monitorCountText(sources.documents) + ' 份')),
+      monitorBarGroup('导入任务状态', sources.jobs_by_status, { kind: 'status', emptyText: '暂无导入任务。' })
+    ];
+    if (scheduler.available === false) {
+      queueChildren.push(el('div', { class: 'bar-group' },
+        el('h3', { class: 'bar-group-title' }, '调度任务状态'),
+        el('p', { class: 'empty small' }, '调度任务统计不可用（scheduler.available = false）。')));
+    } else {
+      queueChildren.push(monitorBarGroup('调度任务状态', scheduler.jobs_by_status, { kind: 'status', emptyText: '暂无调度任务。' }));
+    }
+    var queueCard = el('section', { class: 'card', id: 'monitor-queue-bars', 'aria-label': '任务与队列分布' }, queueChildren);
+
+    return el('div', { class: 'monitor-dist-grid' }, knowledgeCard, queueCard);
+  }
+
+  // ---------- SNN 激活层 ----------
+  function monitorParam(label, codeText, value) {
+    return el('div', { class: 'param-item' },
+      el('dt', null, label),
+      el('dd', null, value === undefined || value === null || value === '' ? '—' : value, el('code', null, codeText)));
+  }
+
+  function renderMonitorActivation(m) {
+    var act = isObj(m.activation) ? m.activation : {};
+    var enabled = act.enabled;
+    var enabledBadge = enabled === true ? badge('已启用', 'ok') : enabled === false ? badge('已停用', 'neutral') : badge('未配置', 'neutral');
+    var guardBadge = act.self_reinforcement_guard === true ? badge('自强化保护 开启', 'ok')
+      : act.self_reinforcement_guard === false ? badge('自强化保护 关闭', 'warn') : null;
+    var link = el('a', { class: 'text-link monitor-card-link' }, '调整参数');
+    link.href = '#config';
+    var header = el('div', { class: 'card-head' }, el('h2', null, 'SNN 激活层'), link);
+    var topline = el('div', { class: 'act-topline' }, enabledBadge, guardBadge, el('span', { class: 'spacer' }), el('span', { class: 'muted small' }, '全局 global 配置'));
+    var params = el('dl', { class: 'param-grid' },
+      monitorParam('逐跳衰减 α', 'alpha', act.alpha !== undefined && act.alpha !== null ? s(act.alpha) : ''),
+      monitorParam('最大跳数', 'max_hops', act.max_hops !== undefined && act.max_hops !== null ? s(act.max_hops) : ''),
+      monitorParam('激活阈值 τ_a', 'activation_threshold', act.activation_threshold !== undefined && act.activation_threshold !== null ? s(act.activation_threshold) : ''),
+      monitorParam('边权归一化 c', 'edge_weight_scale', act.edge_weight_scale !== undefined && act.edge_weight_scale !== null ? s(act.edge_weight_scale) : ''),
+      monitorParam('图节点', 'nodes', act.nodes !== undefined && act.nodes !== null ? monitorCountText(act.nodes) : ''),
+      monitorParam('图边', 'edges', act.edges !== undefined && act.edges !== null ? monitorCountText(act.edges) : ''));
+    var card = el('section', { class: 'card', id: 'monitor-activation', 'aria-label': 'SNN 激活层' }, header, topline, params);
+    var configured = ['enabled', 'alpha', 'max_hops', 'activation_threshold', 'edge_weight_scale', 'self_reinforcement_guard'].some(function (k) { return act[k] !== undefined && act[k] !== null; });
+    card.appendChild(el('p', { class: 'monitor-hint' }, configured
+      ? '展示全局（global）激活层配置；按项目、知识域或 API Key 的覆盖参数可在「配置」页查看。'
+      : '未读取到全局激活层参数配置（可能尚未初始化）；nodes / edges 为当前激活图规模。'));
+    return card;
+  }
+
+  // ---------- 质量门熔断 / 预算 / 对账 ----------
+  function monitorGateStat(label, value) {
+    return el('div', { class: 'gate-stat' },
+      el('span', { class: 'gate-label' }, label),
+      el('span', { class: 'gate-value' }, value));
+  }
+
+  function renderMonitorGate(m) {
+    var gate = isObj(m.gate) ? m.gate : {};
+    var attempts = monitorCount(gate.attempts, 0);
+    var failures = monitorCount(gate.failures, 0);
+    var open = gate.open === true;
+    var thresholdRaw = gate.threshold;
+    var thresholdNum = Number(thresholdRaw);
+    var hasThreshold = thresholdRaw !== undefined && thresholdRaw !== null && thresholdRaw !== '' && isFinite(thresholdNum);
+    var rate = attempts > 0 ? failures / attempts : null;
+    var rateText = rate === null ? '—' : (Math.round(rate * 1000) / 10).toFixed(1) + '%';
+    var header = el('div', { class: 'card-head' },
+      el('h2', null, '质量门熔断'),
+      badge(open ? '已打开 · 熔断' : '关闭 · 正常', open ? 'danger' : 'ok'));
+    var stats = el('div', { class: 'gate-summary' },
+      monitorGateStat('失败 / 尝试', monitorCountText(failures) + ' / ' + monitorCountText(attempts)),
+      monitorGateStat('失败率', rateText),
+      monitorGateStat('熔断阈值', hasThreshold ? formatConfidence(thresholdRaw) : '—'));
+    var ratePct = rate === null ? 0 : Math.min(100, rate * 100);
+    var tone = open ? 'danger' : (rate !== null && rate > 0 ? 'warn' : 'ok');
+    var track = el('div', { class: 'bar-track', role: 'img', 'aria-label': '质量门失败率 ' + rateText + (hasThreshold ? '；熔断阈值 ' + formatConfidence(thresholdRaw) : '') });
+    var fill = el('div', { class: 'bar-fill tone-' + tone });
+    fill.style.width = ratePct.toFixed(1) + '%';
+    track.appendChild(fill);
+    var note = open
+      ? '熔断器已打开（熔断中）：自动发布质量门处于保护状态。'
+      : '熔断器处于关闭状态（未熔断）。';
+    return el('section', { class: 'card', id: 'monitor-gate', 'aria-label': '质量门熔断' },
+      header, stats, track, el('p', { class: 'gate-note' }, note));
+  }
+
+  function renderMonitorBudget(m) {
+    var budget = isObj(m.budget) ? m.budget : {};
+    var used = monitorCount(budget.used, 0);
+    var limit = monitorCount(budget.limit, 0);
+    var remainingRaw = Number(budget.remaining);
+    var remaining = budget.remaining !== undefined && budget.remaining !== null && budget.remaining !== '' && isFinite(remainingRaw)
+      ? monitorCount(remainingRaw, 0) : Math.max(0, limit - used);
+    var pct = limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
+    var pctText = (Math.round(pct * 10) / 10) + '%';
+    var tone = pct >= 90 ? 'danger' : (pct >= 70 ? 'warn' : 'info');
+    var date = s(budget.date);
+    var card = el('section', { class: 'card', id: 'monitor-budget', 'aria-label': '每日 Token 预算' },
+      el('div', { class: 'card-head' }, el('h2', null, '每日 Token 预算'), date ? el('span', { class: 'chip' }, date) : null));
+    if (limit <= 0) {
+      card.appendChild(el('p', { class: 'empty' }, '尚未设置每日 Token 预算（limit 为 0）。'));
+      return card;
+    }
+    card.appendChild(el('div', { class: 'budget-head' },
+      el('div', { class: 'budget-used' }, monitorCountText(used), el('small', null, '/ ' + monitorCountText(limit) + ' tokens')),
+      el('div', { class: 'budget-sub' }, '已用 ' + pctText)));
+    var track = el('div', { class: 'bar-track budget-track', role: 'img', 'aria-label': '每日 Token 预算已用 ' + pctText + '，剩余 ' + monitorCountText(remaining) + ' tokens' });
+    var fill = el('div', { class: 'bar-fill tone-' + tone });
+    fill.style.width = pct.toFixed(1) + '%';
+    track.appendChild(fill);
+    card.appendChild(track);
+    card.appendChild(el('div', { class: 'budget-meta' },
+      el('span', null, '已用 ' + monitorCountText(used) + ' tokens'),
+      el('span', null, '剩余 ' + monitorCountText(remaining) + ' tokens')));
+    return card;
+  }
+
+  function renderMonitorReconcile(m) {
+    var rec = m.reconcile;
+    var card = el('section', { class: 'card', id: 'monitor-reconcile', 'aria-label': '索引对账' },
+      el('div', { class: 'card-head' }, el('h2', null, '索引对账')));
+    if (!isObj(rec)) {
+      card.appendChild(el('p', { class: 'empty' }, '尚未发现索引对账记录（最近审计中没有 index_reconcile 事件）。'));
+      return card;
+    }
+    card.appendChild(el('div', { class: 'meta-grid' },
+      el('div', { class: 'meta-item' },
+        el('span', { class: 'meta-label' }, '最近对账'),
+        el('div', { class: 'meta-value' }, formatTime(pick(rec, 'last_at', 'lastAt')))),
+      el('div', { class: 'meta-item' },
+        el('span', { class: 'meta-label' }, '操作者'),
+        el('div', { class: 'meta-value' }, s(pick(rec, 'actor')) || '—'))));
+    var detail = pick(rec, 'detail');
+    if (detail !== undefined && detail !== null && detail !== '') {
+      var det = el('details', { class: 'raw-details', open: true });
+      det.appendChild(el('summary', null, '对账详情'));
+      det.appendChild(el('pre', { class: 'code-block' }, prettyJson(detail)));
+      card.appendChild(det);
+    }
+    return card;
+  }
+
+  // ---------- 最近激活 traces ----------
+  function renderMonitorTraces(m) {
+    var act = isObj(m.activation) ? m.activation : {};
+    var traces = Array.isArray(act.traces) ? act.traces : [];
+    var card = el('section', { class: 'card', id: 'monitor-traces', 'aria-label': '最近激活 traces' },
+      el('div', { class: 'card-head' },
+        el('h2', null, '最近激活 traces'),
+        el('span', { class: 'muted small' }, traces.length ? '最近 ' + traces.length + ' 条 · 按时间倒序' : '')));
+    if (!traces.length) {
+      card.appendChild(emptyBox('暂无激活 traces。', 'SNN 激活层未启用，或尚未产生带激活传播的检索。'));
+      return card;
+    }
+    var rows = [];
+    traces.forEach(function (t) {
+      if (!isObj(t)) return;
+      var tid = s(pick(t, 'trace_id', 'id'));
+      var query = s(pick(t, 'query'));
+      var project = s(pick(t, 'project_id'));
+      var domain = s(pick(t, 'knowledge_domain'));
+      var paramsText = s(pick(t, 'params'));
+      var queryEl = el('div', { class: 'cell-main' }, monitorTruncate(query, 160) || '—');
+      if (query) queryEl.setAttribute('title', query);
+      var queryWrap = el('div', { class: 'cell-body' }, queryEl);
+      var scopeBits = [];
+      if (project) scopeBits.push('项目 ' + project);
+      if (domain) scopeBits.push('知识域 ' + domain);
+      if (scopeBits.length) queryWrap.appendChild(el('div', { class: 'cell-sub' }, scopeBits.join(' · ')));
+      var idEl = el('span', { class: 'mono trace-id' }, monitorTruncate(tid, 24) || '—');
+      if (tid) idEl.setAttribute('title', tid);
+      var paramsEl = el('span', { class: 'mono trace-params' }, monitorTruncate(paramsText, 64) || '—');
+      if (paramsText) paramsEl.setAttribute('title', paramsText);
+      rows.push([
+        cell('时间', formatTime(pick(t, 'created_at', 'createdAt'))),
+        cell('Trace ID', idEl),
+        el('td', { 'data-label': '查询' }, queryWrap),
+        cell('Seeds', monitorCountText(pick(t, 'seed_count'))),
+        cell('Lit', monitorCountText(pick(t, 'lit_count'))),
+        cell('参数', paramsEl)
+      ]);
+    });
+    if (!rows.length) {
+      card.appendChild(emptyBox('暂无激活 traces。', 'traces 数据为空或格式无法识别。'));
+      return card;
+    }
+    card.appendChild(buildTable(['时间', 'Trace ID', '查询', 'Seeds', 'Lit', '参数'], rows));
+    return card;
+  }
+
+  // ---------- 最近审计时间线 ----------
+  function renderMonitorAudit(m) {
+    var items = Array.isArray(m.recent_audit) ? m.recent_audit : [];
+    var link = el('a', { class: 'text-link monitor-card-link' }, '查看全部审计');
+    link.href = '#audit';
+    var card = el('section', { class: 'card', id: 'monitor-audit', 'aria-label': '最近审计' },
+      el('div', { class: 'card-head' }, el('h2', null, '最近审计'), link));
+    if (!items.length) {
+      card.appendChild(el('p', { class: 'empty' }, '暂无最近审计记录。'));
+      return card;
+    }
+    var list = el('ol', { class: 'timeline' });
+    items.forEach(function (item) {
+      if (!isObj(item)) return;
+      var decision = s(pick(item, 'decision')).trim();
+      var dk = decision.toLowerCase();
+      var dotTone = (dk === 'allow' || dk === 'allowed' || dk === 'permit') ? 'ok' : ((dk === 'deny' || dk === 'denied') ? 'danger' : 'neutral');
+      var head = el('div', { class: 'timeline-head' },
+        el('span', { class: 'timeline-action code-text' }, s(pick(item, 'action', 'event')) || '—'));
+      if (decision) head.appendChild(badge(decision, dotTone === 'ok' ? 'ok' : (dotTone === 'danger' ? 'danger' : 'neutral')));
+      head.appendChild(el('time', { class: 'timeline-time muted small' }, formatTime(pick(item, 'ts', 'time', 'timestamp', 'created_at'))));
+      var meta = el('div', { class: 'timeline-meta' });
+      var actor = s(pick(item, 'actor'));
+      var actorType = s(pick(item, 'actor_type'));
+      meta.appendChild(el('span', null, '操作者：' + (actor || '—') + (actorType ? '（' + actorType + '）' : '')));
+      var rtype = s(pick(item, 'resource_type'));
+      var rid = s(pick(item, 'resource_id'));
+      if (rtype || rid) {
+        meta.appendChild(el('span', { class: 'sep', 'aria-hidden': 'true' }, '·'));
+        meta.appendChild(el('span', null, '资源：' + (rtype || '—') + (rid ? ' ' + rid : '')));
+      }
+      var main = el('div', { class: 'timeline-main' }, head, meta);
+      var detail = pick(item, 'detail');
+      if (detail !== undefined && detail !== null && detail !== '') {
+        var detailStr = s(detail).trim();
+        var looksJson = isObj(detail) || Array.isArray(detail) || (detailStr && (detailStr.charAt(0) === '{' || detailStr.charAt(0) === '['));
+        if (looksJson) {
+          var det = el('details', { class: 'audit-details timeline-details' });
+          det.appendChild(el('summary', null, '详情'));
+          det.appendChild(el('pre', { class: 'code-block' }, prettyJson(detail)));
+          main.appendChild(det);
+        } else {
+          main.appendChild(el('div', { class: 'timeline-detail cell-pre' }, s(detail)));
+        }
+      }
+      list.appendChild(el('li', { class: 'timeline-item' },
+        el('span', { class: 'timeline-dot tone-' + dotTone, 'aria-hidden': 'true' }),
+        main));
+    });
+    if (!list.firstChild) {
+      card.appendChild(el('p', { class: 'empty' }, '暂无最近审计记录。'));
+      return card;
+    }
+    card.appendChild(list);
+    return card;
+  }
+
+  // ---------- 组合与加载 ----------
+  function renderMonitor() {
+    var root = $('monitor-root');
+    if (!root) return;
+    var m = state.monitor;
+    if (!isObj(m)) {
+      renderLoadError(root, '运行监控响应为空或格式无法识别。', function () { loadMonitor(); });
+      return;
+    }
+    var grid = el('div', { class: 'kpi-grid', id: 'monitor-kpis' }, renderMonitorKpis(m));
+    var ops = el('div', { class: 'monitor-ops-grid' },
+      renderMonitorActivation(m),
+      el('div', { class: 'monitor-stack' },
+        renderMonitorGate(m), renderMonitorBudget(m), renderMonitorReconcile(m)));
+    root.setAttribute('aria-busy', 'false');
+    root.replaceChildren(
+      renderMonitorStatus(m),
+      grid,
+      renderMonitorDistributions(m),
+      ops,
+      renderMonitorTraces(m),
+      renderMonitorAudit(m));
+  }
+
+  function updateMonitorUpdated() {
+    var node = $('monitor-updated');
+    if (!node) return;
+    var bits = [];
+    if (state.monitor && state.monitor.generated_at) bits.push('数据生成于 ' + formatTime(state.monitor.generated_at));
+    if (state.monitorError) bits.push('刷新失败：' + state.monitorError + (state.monitor ? '（显示上次数据）' : ''));
+    bits.push('每 15 秒自动刷新');
+    node.textContent = bits.join(' · ');
+    node.classList.toggle('is-error', !!state.monitorError);
+  }
+
+  async function loadMonitor(opts) {
+    var options = opts || {};
+    var silent = !!options.silent;
+    if (state.loading.monitor) return;
+    state.loading.monitor = true;
+    var epoch = authEpoch;
+    var btn = $('monitor-refresh');
+    if (!silent) {
+      setButtonBusy(btn, true, '刷新中…', '刷新');
+      if (!state.loaded.monitor) renderLoading($('monitor-root'), '正在加载运行监控…');
+    }
+    try {
+      var data = await api('/api/admin/monitor');
+      if (epoch !== authEpoch) return;
+      if (!isObj(data)) throw new ApiError('运行监控响应格式无法识别。', 0, 'BAD_RESPONSE', null);
+      state.monitor = data;
+      state.monitorError = '';
+      state.loaded.monitor = true;
+      renderMonitor();
+      updateMonitorUpdated();
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      state.monitorError = (err && err.message) || '运行监控加载失败';
+      if (state.loaded.monitor && state.monitor) {
+        updateMonitorUpdated();
+      } else {
+        renderLoadError($('monitor-root'), state.monitorError, function () { loadMonitor(); });
+        updateMonitorUpdated();
+      }
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新');
+      state.loading.monitor = false;
+    }
+  }
+
+  function stopMonitorAutoRefresh() {
+    if (state.monitorTimer !== null && state.monitorTimer !== undefined) {
+      clearInterval(state.monitorTimer);
+      state.monitorTimer = null;
+    }
+  }
+
+  // 仅当已登录且当前标签页为 monitor（且页面可见）时运行；每次启动前先清除旧定时器，避免重复。
+  function startMonitorAutoRefresh() {
+    stopMonitorAutoRefresh();
+    state.monitorTimer = window.setInterval(function () {
+      if (state.me === null || state.tab !== 'monitor' || document.hidden) return;
+      if (state.loading.monitor) return;
+      loadMonitor({ silent: true });
+    }, MONITOR_REFRESH_MS);
+  }
+
+  function syncMonitorAutoRefresh() {
+    if (state.me !== null && state.tab === 'monitor' && !document.hidden) startMonitorAutoRefresh();
+    else stopMonitorAutoRefresh();
+  }
+
+  // ===========================================================================
   // 事件绑定与启动
   // ===========================================================================
   var LOADERS = {
+    monitor: loadMonitor,
     sources: loadSources,
     'api-keys': loadKeys,
     acls: loadAcls,
@@ -2488,6 +3085,8 @@
   function bindEvents() {
     $('login-form').addEventListener('submit', onLoginSubmit);
     $('logout-btn').addEventListener('click', onLogout);
+
+    $('monitor-refresh').addEventListener('click', function () { loadMonitor(); });
 
     $('sources-refresh').addEventListener('click', function () { loadSources(); });
     $('import-form').addEventListener('submit', onImportSubmit);
@@ -2526,6 +3125,10 @@
       var raw = String(window.location.hash || '').replace(/^#/, '');
       if (TABS.indexOf(raw) === -1) return; // 例如跳转链接 #main 不切换标签
       activateTab(raw, { updateHash: false });
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      syncMonitorAutoRefresh();
     });
   }
 

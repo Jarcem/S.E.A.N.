@@ -12,7 +12,7 @@ Current capabilities:
 - per-turn conclusion events, distillation, quality gate and knowledge publication
 - persistent job scheduler with retry/backoff and a workflow state machine
 - MCP `search_knowledge` and `propose_knowledge` over Streamable HTTP (`/mcp`) or stdio (`-stdio`)
-- offline embedded admin console at `/admin/`
+- offline embedded admin console at `/admin/`, including a live operations monitor overview (service/lifecycle health, MCP counters, knowledge and pipeline distributions, SNN activation traces, circuit breaker, token budget, reconciliation and audit timeline)
 
 Design documents are intentionally kept outside this repository. This repository contains only the engineering implementation.
 
@@ -107,6 +107,10 @@ Enabled tools: `search_knowledge`, `propose_knowledge`. `search_code` and `analy
 | GET/POST | `/api/config/mvp` | seeded tunable weights and thresholds |
 | GET/POST | `/api/config/activation` | activation settings per scope |
 | GET | `/api/audit` | append-only audit log |
+| GET | `/api/review/tickets` | human-review decision tickets |
+| POST | `/api/review/tickets/{id}/approve` / `reject` | resolve a review ticket |
+| GET | `/api/activation/traces` | recent SNN activation traces |
+| GET | `/api/admin/monitor` | aggregated runtime monitoring overview |
 | POST | `/api/events/turn-concluded` | per-turn conclusion event entry |
 | `/mcp` | Streamable HTTP MCP endpoint |
 

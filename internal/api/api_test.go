@@ -275,6 +275,32 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 }
 
+func TestMonitorEndpoint(t *testing.T) {
+	srv, _, _, adminKey := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	req, _ := http.NewRequest("GET", ts.URL+"/api/admin/monitor", nil)
+	req.Header.Set("Authorization", "Bearer "+adminKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("monitor status %d: %s", resp.StatusCode, body)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"service", "metrics", "knowledge", "sources", "scheduler", "review", "observation", "activation", "gate", "budget", "api_keys", "recent_audit"} {
+		if _, ok := out[k]; !ok {
+			t.Fatalf("monitor response missing %q: %s", k, body)
+		}
+	}
+}
+
 type bearerRoundTripper struct {
 	base  http.RoundTripper
 	token string

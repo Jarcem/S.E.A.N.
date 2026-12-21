@@ -4,5 +4,8 @@
 /sean.test
 /coverage.out
 /data/
+/.venv/
+__pycache__/
+*.pyc
 /.env
 *.local

@@ -3,23 +3,85 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
+	"github.com/Jarcem/S.E.A.N/internal/backend"
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/embedding"
+	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/search"
 	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/S.E.A.N/internal/wiki"
 )
 
 type Service struct {
 	St       *store.Store
 	Cfg      config.Config
 	MVP      config.MVPConfig
-	Embedder search.Embedder
+	Embedder embedding.Embedder
+	LLM      *llm.Client
+	Wiki     *wiki.Store
+	Parse    backend.ParseBackend
+	Search   backend.SearchBackend
+	Sched    *scheduler.Store
+}
+
+// ImportJobPayload is the scheduler payload for a source-import job.
+type ImportJobPayload struct {
+	JobID string `json:"job_id"`
+}
+
+// DistillTaskPayload is the scheduler payload for a distillation task.
+type DistillTaskPayload struct {
+	TaskID string `json:"task_id"`
+}
+
+// AttachScheduler wires a persistent job store so import/distillation work is
+// enqueued through the retry executor instead of ad-hoc goroutines.
+func (s *Service) AttachScheduler(jobs *scheduler.Store) { s.Sched = jobs }
+
+func (s *Service) enqueue(ctx context.Context, jobType, id string, payload any) error {
+	if s.Sched == nil {
+		return nil
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	return s.Sched.Enqueue(ctx, &scheduler.Job{ID: domain.NewID(id), Type: jobType, Payload: b, Status: scheduler.StatusPending, NextRunAt: now, CreatedAt: now, UpdatedAt: now})
 }
 
 func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, error) {
-	s := &Service{St: st, Cfg: cfg, Embedder: search.NewHashEmbedder(cfg.EmbeddingDim)}
+	emb, err := embedding.NewFromConfig(embedding.Config{APIBase: cfg.EmbeddingAPIURL, APIKey: cfg.EmbeddingAPIKey, Model: cfg.EmbeddingModel, Dim: cfg.EmbeddingDim})
+	if err != nil {
+		return nil, err
+	}
+	if d := emb.Dimensions(); d > 0 {
+		cfg.EmbeddingDim = d
+	}
+	s := &Service{St: st, Cfg: cfg, Embedder: emb}
+	if cfg.LLMAPIURL != "" {
+		s.LLM = llm.NewClient(llm.Config{APIBase: cfg.LLMAPIURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel})
+	}
+	if cfg.SearchBackend == "lancedb" {
+		workerBase := cfg.WorkerAddr
+		if !strings.Contains(workerBase, "://") {
+			workerBase = "http://" + workerBase
+		}
+		s.Parse = backend.NewBridgeParse(workerBase)
+		s.Search = backend.NewBridgeSearch(workerBase)
+	}
+	if ws, err := wiki.New(filepath.Join(cfg.DataDir, "wiki")); err == nil {
+		s.Wiki = ws
+	}
 	raw, ok, err := st.GetSetting(ctx, "mvp_config")
 	if err != nil {
 		return nil, err
@@ -51,13 +113,17 @@ func (s *Service) SetMVPConfig(ctx context.Context, c config.MVPConfig, actor st
 		return err
 	}
 	s.MVP = c
-	return s.audit(ctx, actor, "config_change", "mvp_config", "", "", "allow", "{\"version\":"+fmt.Sprint(c.M1ConfigVersion)+"}")
+	return s.audit(ctx, actor, "config_change", "mvp_config", "", "", "allow", fmt.Sprintf("version=%d", c.M1ConfigVersion))
 }
 
 func (s *Service) audit(ctx context.Context, actor, action, resourceType, resourceID, aclID, decision, detail string) error {
 	return s.St.InsertAudit(ctx, domainAudit(actor, action, resourceType, resourceID, aclID, decision, detail))
 }
 
+// SearchKnowledge performs hybrid retrieval, optionally expanding through the
+// SNN activation layer. When a LanceDB worker is configured (SearchBackend
+// lancedb) retrieval comes from LanceDB; otherwise an in-process embedded index
+// is used as an explicit development fallback.
 func (s *Service) SearchKnowledge(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -69,6 +135,109 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	if opts.TopK > 50 {
 		opts.TopK = 50
 	}
+	if s.Search != nil {
+		return s.searchLanceDB(ctx, query, opts, aclIDs)
+	}
+	return s.searchEmbedded(ctx, query, opts, aclIDs)
+}
+
+func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
+	vec := s.Embedder.Embed(query)
+	candK := opts.TopK
+	if candK < 20 {
+		candK = 20
+	}
+	if candK > 50 {
+		candK = 50
+	}
+	hits, err := s.Search.Search(ctx, backend.SearchQuery{Text: query, Vector: vec, TopK: candK, ACLPolicyIDs: aclIDs})
+	if err != nil {
+		return nil, err
+	}
+	if len(hits) == 0 {
+		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+	}
+	best := make(map[string]*backend.SearchHit)
+	var order []string
+	for i := range hits {
+		h := hits[i]
+		if h.KnowledgeID == "" {
+			continue
+		}
+		if cur, ok := best[h.KnowledgeID]; !ok {
+			cp := h
+			best[h.KnowledgeID] = &cp
+			order = append(order, h.KnowledgeID)
+		} else if h.Score > cur.Score {
+			cp := h
+			best[h.KnowledgeID] = &cp
+		}
+	}
+	if len(order) == 0 {
+		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+	}
+	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
+	if err != nil {
+		return nil, err
+	}
+	activationOn := acfg.Enabled
+	if opts.ActivationEnabled != nil {
+		activationOn = *opts.ActivationEnabled
+	}
+	act := map[string]float64{}
+	if activationOn {
+		edges, err := s.St.ListActivationEdges(ctx)
+		if err != nil {
+			return nil, err
+		}
+		g := buildActivationGraph(edges)
+		seeds := make([]activationSeed, 0, min(len(order), 20))
+		for i, id := range order {
+			if i >= 20 {
+				break
+			}
+			seeds = append(seeds, activationSeed{ID: id, Activation: 1.0})
+		}
+		lit := propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := best[id]; return ok })
+		for _, n := range lit {
+			act[n.ID] = n.Activation
+		}
+	}
+	items := make([]SearchItem, 0, len(order))
+	for _, kid := range order {
+		h := best[kid]
+		k, err := s.St.GetKnowledge(ctx, kid)
+		if err != nil {
+			continue
+		}
+		activationScore := act[kid]
+		score := s.MVP.SearchVector*h.VectorScore + s.MVP.SearchBM25*h.BM25Score + s.MVP.SearchActivation*activationScore
+		if score <= 0 {
+			continue
+		}
+		item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, VectorScore: h.VectorScore, BM25Score: h.BM25Score, ActivationScore: activationScore, SourceType: k.SourceType, Confidence: k.Confidence, ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
+		if opts.IncludeEvidence {
+			if ev, err := s.St.GetEvidenceForKnowledge(ctx, kid); err == nil {
+				item.Evidence = ev
+			}
+		}
+		items = append(items, item)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Score > items[j].Score })
+	hasMore := len(items) > opts.TopK
+	if len(items) > opts.TopK {
+		items = items[:opts.TopK]
+	}
+	var trace *string
+	if activationOn {
+		t := domain.NewID("trace")
+		trace = &t
+	}
+	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace}, nil
+}
+
+func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
+	emb := search.NewHashEmbedder(s.Cfg.EmbeddingDim)
 	rows, err := s.St.ListSearchableChunks(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain)
 	if err != nil {
 		return nil, err
@@ -83,8 +252,7 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
 	}
 	weights := search.Weights{Vector: s.MVP.SearchVector, BM25: s.MVP.SearchBM25, Activation: s.MVP.SearchActivation}
-	baseOpts := search.HybridOptions{Embedder: s.Embedder, Weights: weights}
-	baseAll := search.HybridSearch(query, chunks, baseOpts)
+	baseAll := search.HybridSearch(query, chunks, search.HybridOptions{Embedder: emb, Weights: weights})
 	base := make([]search.KnowledgeResult, 0, len(baseAll))
 	for _, r := range baseAll {
 		if r.VectorScore > 0 || r.BM25Score > 0 {
@@ -94,10 +262,9 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	if len(base) == 0 {
 		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
 	}
-
-	acfg, acfgErr := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
-	if acfgErr != nil {
-		return nil, acfgErr
+	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
+	if err != nil {
+		return nil, err
 	}
 	activationOn := acfg.Enabled
 	if opts.ActivationEnabled != nil {
@@ -127,7 +294,7 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 		c.Activation = act[c.KnowledgeID]
 		finalChunks[i] = c
 	}
-	rawFinal := search.HybridSearch(query, finalChunks, search.HybridOptions{Embedder: s.Embedder, Weights: weights, BM25: search.DefaultBM25Params()})
+	rawFinal := search.HybridSearch(query, finalChunks, search.HybridOptions{Embedder: emb, Weights: weights, BM25: search.DefaultBM25Params()})
 	final := make([]search.KnowledgeResult, 0, len(rawFinal))
 	for _, r := range rawFinal {
 		if r.VectorScore > 0 || r.BM25Score > 0 || r.ActivationScore > 0 {
@@ -146,11 +313,9 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 		}
 		item := SearchItem{KnowledgeID: v.Knowledge.ID, NodeID: v.Knowledge.NodeID, Title: v.Knowledge.Title, Summary: v.Knowledge.Summary, Score: r.Score, VectorScore: r.VectorScore, BM25Score: r.BM25Score, ActivationScore: r.ActivationScore, SourceType: v.Knowledge.SourceType, Confidence: v.Knowledge.Confidence, ACLPolicyID: v.Knowledge.ACLPolicyID, Status: v.Knowledge.Status, ValidTo: v.Knowledge.ValidTo, Evidence: []domainEvidence{}}
 		if opts.IncludeEvidence {
-			ev, err := s.St.GetEvidenceForKnowledge(ctx, r.KnowledgeID)
-			if err != nil {
-				return nil, err
+			if ev, err := s.St.GetEvidenceForKnowledge(ctx, r.KnowledgeID); err == nil {
+				item.Evidence = ev
 			}
-			item.Evidence = ev
 		}
 		items = append(items, item)
 	}

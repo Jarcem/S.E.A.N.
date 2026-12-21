@@ -115,7 +115,12 @@ func (s *Store) queryRow(ctx context.Context, query string, args ...any) *sql.Ro
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	for _, stmt := range strings.Split(schemaSQL, ";") {
+	ddl := schemaSQL
+	if s.Backend == "postgres" {
+		// The shared schema uses SQLite BLOB; PostgreSQL needs BYTEA.
+		ddl = strings.ReplaceAll(ddl, "BLOB", "BYTEA")
+	}
+	for _, stmt := range strings.Split(ddl, ";") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt == "" {
 			continue

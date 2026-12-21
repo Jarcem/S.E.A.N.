@@ -135,6 +135,24 @@ func (s *Store) ListAllKnowledge(ctx context.Context) ([]domain.Knowledge, error
 	return out, rows.Err()
 }
 
+// ListKnowledgeIDsBySource returns knowledge ids derived from one source document.
+func (s *Store) ListKnowledgeIDsBySource(ctx context.Context, sourceDocID string) ([]string, error) {
+	rows, err := s.query(ctx, "SELECT id FROM knowledge WHERE source_document_id = ? ORDER BY id", sourceDocID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) CountKnowledge(ctx context.Context) (int, error) {
 	var n int
 	err := s.queryRow(ctx, "SELECT COUNT(*) FROM knowledge").Scan(&n)

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Jarcem/S.E.A.N/internal/backend"
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/ingest"
 	"github.com/Jarcem/S.E.A.N/internal/search"
@@ -39,6 +40,42 @@ func truncateRunes(s string, n int) string {
 	}
 	r := []rune(s)
 	return string(r[:n]) + "…"
+}
+
+type parsedPiece struct {
+	text    string
+	page    int
+	locator map[string]any
+}
+
+// parseWithDocling runs the document through the Docling worker and splits its
+// page/segment output into chunkable pieces. It keeps page and locator
+// coordinates so evidence can point back to the source position.
+func (s *Service) parseWithDocling(ctx context.Context, rawPath string) ([]parsedPiece, error) {
+	res, err := s.Parse.Parse(ctx, rawPath)
+	if err != nil {
+		return nil, err
+	}
+	pieces := make([]parsedPiece, 0)
+	for _, it := range res.Items {
+		t := strings.TrimSpace(it.Text)
+		if t == "" {
+			continue
+		}
+		for _, p := range ingest.Chunk(t, 1000, 150) {
+			pieces = append(pieces, parsedPiece{text: p, page: it.Page, locator: it.Locator})
+		}
+	}
+	if len(pieces) == 0 {
+		t := strings.TrimSpace(res.Text)
+		if t == "" {
+			return nil, errors.New("parsed document has no extractable text")
+		}
+		for _, p := range ingest.Chunk(t, 1000, 150) {
+			pieces = append(pieces, parsedPiece{text: p, page: 0, locator: nil})
+		}
+	}
+	return pieces, nil
 }
 
 func (s *Service) StartSourceImport(ctx context.Context, in SourceImportInput) (domain.SourceDocument, domain.SourceImportJob, error) {
@@ -91,7 +128,12 @@ func (s *Service) StartSourceImport(ctx context.Context, in SourceImportInput) (
 	if err := s.St.InsertImportJob(ctx, job); err != nil {
 		return doc, job, err
 	}
-	go func(id string) { _ = s.ProcessImportJob(context.Background(), id) }(job.ID)
+	if err := s.enqueue(ctx, "source_import", "sched", ImportJobPayload{JobID: job.ID}); err != nil {
+		return doc, job, err
+	}
+	if s.Sched == nil {
+		go func(id string) { _ = s.ProcessImportJob(context.Background(), id) }(job.ID)
+	}
 	return doc, job, nil
 }
 
@@ -150,21 +192,31 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 	if err := s.St.UpdateImportJob(ctx, job); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(doc.RawFileRef)
-	if err != nil {
-		return s.failJob(ctx, job, err)
-	}
-	parsed, err := ingest.Parse(doc.OriginalFilename, data)
-	if err != nil {
-		return s.failJob(ctx, job, err)
-	}
-	text := strings.TrimSpace(parsed.Text)
-	if text == "" {
-		return s.failJob(ctx, job, errors.New("parsed document has no extractable text"))
+	var pieces []parsedPiece
+	if s.Parse != nil {
+		pieces, err = s.parseWithDocling(ctx, doc.RawFileRef)
+		if err != nil {
+			return s.failJob(ctx, job, err)
+		}
+	} else {
+		data, err := os.ReadFile(doc.RawFileRef)
+		if err != nil {
+			return s.failJob(ctx, job, err)
+		}
+		parsed, err := ingest.Parse(doc.OriginalFilename, data)
+		if err != nil {
+			return s.failJob(ctx, job, err)
+		}
+		text := strings.TrimSpace(parsed.Text)
+		if text == "" {
+			return s.failJob(ctx, job, errors.New("parsed document has no extractable text"))
+		}
+		for _, p := range ingest.Chunk(text, 1000, 150) {
+			pieces = append(pieces, parsedPiece{text: p})
+		}
 	}
 	job.Status = "chunking"
 	_ = s.St.UpdateImportJob(ctx, job)
-	pieces := ingest.Chunk(text, 1000, 150)
 	if len(pieces) == 0 {
 		return s.failJob(ctx, job, errors.New("no chunks produced"))
 	}
@@ -174,29 +226,49 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 	if strings.TrimSpace(title) == "" {
 		title = doc.OriginalFilename
 	}
-	k := domain.Knowledge{ID: kID, NodeID: kID, Title: truncateRunes(title, 200), Summary: truncateRunes(text, 1200), ProjectID: doc.ProjectID, KnowledgeDomain: doc.KnowledgeDomain, ACLPolicyID: doc.ACLPolicyID, Status: "active", Confidence: 0.8, SourceType: "rag", SourceDocumentID: doc.ID, Version: 1, CreatedAt: now, UpdatedAt: now}
+	summary := strings.TrimSpace(doc.OriginalFilename)
+	if len(pieces) > 0 {
+		summary = pieces[0].text
+	}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: truncateRunes(title, 200), Summary: truncateRunes(summary, 1200), ProjectID: doc.ProjectID, KnowledgeDomain: doc.KnowledgeDomain, ACLPolicyID: doc.ACLPolicyID, Status: "active", Confidence: 0.8, SourceType: "rag", SourceDocumentID: doc.ID, Version: 1, CreatedAt: now, UpdatedAt: now}
 	if k.Confidence < s.MVP.ConfidencePublish {
 		k.Confidence = s.MVP.ConfidencePublish
 	}
 	chunks := make([]domain.KnowledgeChunk, 0, len(pieces))
 	evs := make([]domain.Evidence, 0, len(pieces))
+	indexChunks := make([]backend.IndexChunk, 0, len(pieces))
 	for i, p := range pieces {
-		vec64 := s.Embedder.Embed(p)
+		vec64 := s.Embedder.Embed(p.text)
 		vec := make([]float32, len(vec64))
 		for j := range vec64 {
 			vec[j] = float32(vec64[j])
 		}
-		ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: i, Content: p, ContentHash: sha256Hex([]byte(p)), Embedding: vec, ACLPolicyID: doc.ACLPolicyID, SourceDocID: doc.ID}
+		ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: i, Content: p.text, ContentHash: sha256Hex([]byte(p.text)), Embedding: vec, ACLPolicyID: doc.ACLPolicyID, PageNo: p.page, SourceDocID: doc.ID}
 		chunks = append(chunks, ch)
-		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, ChunkID: ch.ID, EvidenceType: "doc", RefPath: doc.OriginalFilename, Quote: truncateRunes(p, 300)})
+		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, ChunkID: ch.ID, EvidenceType: "doc", RefPath: doc.OriginalFilename, PageNo: p.page, Quote: truncateRunes(p.text, 300)})
+		indexChunks = append(indexChunks, backend.IndexChunk{ID: ch.ID, KnowledgeID: kID, Text: ch.Content, Embedding: vec64, ACLPolicyID: doc.ACLPolicyID, Page: p.page, Metadata: p.locator})
 	}
 	job.Status = "indexing"
 	_ = s.St.UpdateImportJob(ctx, job)
+	oldIDs, err := s.St.ListKnowledgeIDsBySource(ctx, doc.ID)
+	if err != nil {
+		return s.failJob(ctx, job, err)
+	}
+	if s.Search != nil && len(oldIDs) > 0 {
+		if err := s.Search.DeleteKnowledge(ctx, oldIDs); err != nil {
+			return s.failJob(ctx, job, err)
+		}
+	}
 	if err := s.St.DeleteKnowledgeBySource(ctx, doc.ID); err != nil {
 		return s.failJob(ctx, job, err)
 	}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, chunks, evs, doc.CreatedBy); err != nil {
 		return s.failJob(ctx, job, err)
+	}
+	if s.Search != nil {
+		if err := s.Search.Index(ctx, indexChunks); err != nil {
+			return s.failJob(ctx, job, err)
+		}
 	}
 	if err := s.connectKnowledge(ctx, k, chunks); err != nil {
 		return s.failJob(ctx, job, err)
@@ -228,7 +300,12 @@ func (s *Service) ReindexSource(ctx context.Context, id, actor string) (domain.S
 	if err != nil {
 		return job, err
 	}
-	go func(jid string) { _ = s.ProcessImportJob(context.Background(), jid) }(job.ID)
+	if err := s.enqueue(ctx, "source_import", "sched", ImportJobPayload{JobID: job.ID}); err != nil {
+		return job, err
+	}
+	if s.Sched == nil {
+		go func(jid string) { _ = s.ProcessImportJob(context.Background(), jid) }(job.ID)
+	}
 	return job, nil
 }
 

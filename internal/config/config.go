@@ -26,6 +26,10 @@ type Config struct {
 	LLMAPIKey       string
 	LLMModel        string
 	LLMEnabled      bool
+	WorkerMode      string
+	WorkerAddr      string
+	PythonCommand   string
+	PythonPath      string
 	ConfigSeed      int64
 	BootstrapKey    string
 	LogLevel        string
@@ -87,7 +91,7 @@ func Load() Config {
 		DBBackend:       dbBackend,
 		SQLitePath:      sqlitePath,
 		PostgresDSN:     strings.TrimSpace(os.Getenv("POSTGRES_DSN")),
-		SearchBackend:   strings.ToLower(env("SEARCH_BACKEND", "embedded")),
+		SearchBackend:   strings.ToLower(env("SEARCH_BACKEND", "lancedb")),
 		EmbeddingAPIURL: strings.TrimSpace(os.Getenv("EMBEDDING_API_BASE")),
 		EmbeddingAPIKey: strings.TrimSpace(os.Getenv("EMBEDDING_API_KEY")),
 		EmbeddingModel:  env("EMBEDDING_MODEL", "sean-hash-64"),
@@ -96,6 +100,10 @@ func Load() Config {
 		LLMAPIKey:       strings.TrimSpace(os.Getenv("LLM_API_KEY")),
 		LLMModel:        env("LLM_MODEL", ""),
 		LLMEnabled:      envBool("LLM_ENABLED", false),
+		WorkerMode:      strings.ToLower(env("SEAN_WORKER_MODE", "embedded")),
+		WorkerAddr:      env("SEAN_WORKER_ADDR", "127.0.0.1:8765"),
+		PythonCommand:   env("SEAN_PYTHON", "python"),
+		PythonPath:      env("SEAN_PYTHONPATH", "python"),
 		ConfigSeed:      seed,
 		BootstrapKey:    strings.TrimSpace(os.Getenv("SEAN_BOOTSTRAP_KEY")),
 		LogLevel:        env("SEAN_LOG_LEVEL", "info"),
@@ -122,8 +130,13 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("unsupported DB_BACKEND %q (want sqlite or postgres)", c.DBBackend)
 	}
-	if c.SearchBackend != "embedded" {
-		return fmt.Errorf("unsupported SEARCH_BACKEND %q: this Go build provides the embedded hybrid index; sqlite-vec/LanceDB adapters are deferred", c.SearchBackend)
+	if c.SearchBackend != "lancedb" && c.SearchBackend != "embedded" {
+		return fmt.Errorf("unsupported SEARCH_BACKEND %q (want lancedb or embedded)", c.SearchBackend)
+	}
+	switch c.WorkerMode {
+	case "embedded", "external":
+	default:
+		return fmt.Errorf("unsupported SEAN_WORKER_MODE %q (want embedded or external)", c.WorkerMode)
 	}
 	if c.EmbeddingDim < 8 || c.EmbeddingDim > 4096 {
 		return fmt.Errorf("EMBEDDING_DIM must be in [8,4096]")

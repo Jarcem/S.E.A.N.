@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -70,7 +71,12 @@ func (s *Service) SubmitTurnConclusion(ctx context.Context, in TurnEventInput, a
 		return TurnEventResult{}, err
 	}
 	_ = s.audit(ctx, "key:"+apiKeyID, "turn_concluded", "turn_conclusion", existing.ID, aclPolicyID, "allow", fmt.Sprintf("session=%s turn=%d", in.SessionID, in.TurnSeq))
-	go func(tid string) { _ = s.ProcessDistillationTask(context.Background(), tid) }(task.ID)
+	if err := s.enqueue(ctx, "distillation", "sched", DistillTaskPayload{TaskID: task.ID}); err != nil {
+		return TurnEventResult{}, err
+	}
+	if s.Sched == nil {
+		go func(tid string) { _ = s.ProcessDistillationTask(context.Background(), tid) }(task.ID)
+	}
 	return TurnEventResult{EventID: existing.ID, Status: "queued"}, nil
 }
 
@@ -127,6 +133,55 @@ func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold flo
 	return d
 }
 
+type distillResult struct {
+	Title      string  `json:"title"`
+	Summary    string  `json:"summary"`
+	Confidence float64 `json:"confidence"`
+}
+
+// distillWithLLM asks the configured LLM to turn one turn's conclusion into a
+// compact, publishable knowledge entry. Any failure is reported to the caller,
+// which then falls back to the deterministic extraction.
+func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (distillResult, error) {
+	system := "You distill an agent turn conclusion into one factual shared-memory entry. Respond with JSON only: {\"title\": string, \"summary\": string, \"confidence\": number 0..1}. Never include credentials, secrets, or raw personal data."
+	user := "turn_digest: " + digest + "\ncontent: " + truncateRunes(content, 8000)
+	out, err := s.LLM.Complete(ctx, system, user)
+	if err != nil {
+		return distillResult{}, err
+	}
+	out = strings.TrimSpace(out)
+	if i := strings.Index(out, "{"); i >= 0 {
+		out = out[i:]
+	}
+	if i := strings.LastIndex(out, "}"); i >= 0 {
+		out = out[:i+1]
+	}
+	var r distillResult
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		return distillResult{}, err
+	}
+	r.Title = strings.TrimSpace(r.Title)
+	r.Summary = strings.TrimSpace(r.Summary)
+	if r.Confidence <= 0 || r.Confidence > 1 {
+		r.Confidence = 0.7
+	}
+	return r, nil
+}
+
+// publishWiki records a published knowledge node as one LLM-Wiki commit.
+func (s *Service) publishWiki(ctx context.Context, k domain.Knowledge) error {
+	if s.Wiki == nil {
+		return nil
+	}
+	md := "# " + k.Title + "\n\n" + k.Summary + "\n"
+	meta := map[string]string{"knowledge_id": k.ID, "project_id": k.ProjectID, "knowledge_domain": k.KnowledgeDomain, "version": fmt.Sprint(k.Version), "confidence": fmt.Sprintf("%.3f", k.Confidence), "status": k.Status, "created_at": k.CreatedAt}
+	hash, err := s.Wiki.Write(k.NodeID, md, meta)
+	if err != nil {
+		return err
+	}
+	return s.audit(ctx, "system", "wiki_publish", "knowledge", k.ID, k.ACLPolicyID, "allow", "commit="+hash)
+}
+
 func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) error {
 	task, err := s.St.GetDistillationTask(ctx, taskID)
 	if err != nil {
@@ -162,6 +217,15 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if title == "" {
 		title = "会话结论"
 	}
+	summary := truncateRunes(content, 4000)
+	confidence := max(s.MVP.ConfidencePublish, 0.7)
+	if s.LLM != nil {
+		if r, err := s.distillWithLLM(ctx, tc.ConclusionDigest, content); err == nil && r.Title != "" && r.Summary != "" {
+			title = truncateRunes(r.Title, 200)
+			summary = truncateRunes(r.Summary, 4000)
+			confidence = r.Confidence
+		}
+	}
 	projectID := tc.ProjectID
 	if projectID == "" {
 		projectID = "general"
@@ -170,7 +234,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if knDomain == "" {
 		knDomain = "general"
 	}
-	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: truncateRunes(content, 4000), ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: max(s.MVP.ConfidencePublish, 0.7), SourceType: "hybrid", Version: 1, CreatedAt: now, UpdatedAt: now}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, CreatedAt: now, UpdatedAt: now}
 	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq), Quote: truncateRunes(tc.ConclusionDigest, 500)}
 	vec64 := s.Embedder.Embed(k.Summary)
 	vec := make([]float32, len(vec64))
@@ -186,6 +250,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return s.failDistill(ctx, task, err)
 	}
 	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
+	if k.Status == "active" {
+		if err := s.publishWiki(ctx, k); err != nil {
+			return s.failDistill(ctx, task, err)
+		}
+	}
 	_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "distilled")
 	task.Status = "done"
 	task.UpdatedAt = domain.Now()
@@ -278,6 +347,11 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		return ProposeResult{}, err
 	}
 	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
+	if k.Status == "active" {
+		if err := s.publishWiki(ctx, k); err != nil {
+			return ProposeResult{}, err
+		}
+	}
 	_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_propose", "knowledge", id, aclPolicyID, "allow", fmt.Sprintf("status=%s", k.Status))
 	return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: k.Status, Next: "quality_gate"}, nil
 }

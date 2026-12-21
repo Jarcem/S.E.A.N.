@@ -1,49 +1,50 @@
 # SEAN — Spiking Emergence Associative Network
 
-SEAN is a Go-native implementation of an **agent-facing shared memory service**. The first implementation slice covers:
+SEAN is an agent-facing shared-memory service. The M1 implementation uses a Go HTTP/MCP service plus a local Python worker that runs **Docling** for document parsing and **LanceDB** for hybrid retrieval.
+
+Current capabilities:
 
 - API-key + Casbin authorization, Web admin sessions, ACL policies and key lifecycle
-- text/HTML/DOCX/XLSX/PDF ingestion with chunking and a Web/HTTP import API
-- an embedded hybrid retriever (hash embeddings + BM25) and optional spreading-activation expansion
-- per-turn conclusion events, quality gate, heuristic distillation and searchable knowledge
+- Docling parsing of PDF/Office/images/audio, with page/segment locators kept as evidence
+- LanceDB hybrid retrieval (vector + full-text) with server-side ACL prefiltering
+- optional OpenAI-compatible embedding and LLM distillation providers
+- Git-backed LLM-Wiki node store with version history and rollback
+- per-turn conclusion events, distillation, quality gate and knowledge publication
+- persistent job scheduler with retry/backoff and a workflow state machine
 - MCP `search_knowledge` and `propose_knowledge` over Streamable HTTP (`/mcp`) or stdio (`-stdio`)
-- an offline embedded admin console at `/admin/`
+- offline embedded admin console at `/admin/`
 
 Design documents are intentionally kept outside this repository. This repository contains only the engineering implementation.
 
 ## Requirements
 
 - Go 1.27.3 or newer (see `go.mod`)
-- SQLite is embedded and needs no external service. PostgreSQL is optional via `pgx`.
-- No CGO or system database client is required for SQLite (`modernc.org/sqlite`).
+- Python 3.10+ with `requirements.txt` installed (Docling pulls PyTorch/OpenCV; plan disk/time accordingly)
+- `git` on `PATH` for the LLM-Wiki store
+- SQLite is embedded. PostgreSQL is optional via `pgx`.
+
+## Install
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+go build -trimpath -ldflags "-s -w" -o sean.exe ./cmd/sean
+```
 
 ## Quick start
 
 ```powershell
 $env:SEAN_DATA_DIR = "D:\sean-data"
-go build -trimpath -ldflags "-s -w" -o sean.exe ./cmd/sean
 .\sean.exe
 ```
 
-The server listens on `:8000` by default. On first start it generates an admin API key and writes it to `%SEAN_DATA_DIR%\bootstrap_admin_key.txt` (permissions 0600). Open <http://127.0.0.1:8000/admin/>, sign in with that key, then create a normal API key for an Agent.
-
-Example for an agent key (the plaintext key is returned only once):
-
-```powershell
-$admin = Get-Content "$env:SEAN_DATA_DIR\bootstrap_admin_key.txt" -Raw
-$headers = @{ Authorization = "Bearer $($admin.Trim())" }
-$acl = (Invoke-RestMethod http://127.0.0.1:8000/api/admin/acl-policies -Headers $headers).items[0].id
-$body = @{ name='my-agent'; role='rd-agent'; acl_policy_id=$acl; scopes=@('*') } | ConvertTo-Json
-Invoke-RestMethod http://127.0.0.1:8000/api/admin/api-keys -Method Post -Headers $headers -ContentType 'application/json' -Body $body
-```
+The server listens on `:8000`. With the default `SEARCH_BACKEND=lancedb` it starts the Python worker automatically (or health-checks an already running one). The first start writes an admin API key to `%SEAN_DATA_DIR%\bootstrap_admin_key.txt` (0600). Open <http://127.0.0.1:8000/admin/> and sign in with that key.
 
 ## MCP clients
 
-### Streamable HTTP
+Streamable HTTP endpoint: `http://127.0.0.1:8000/mcp` with `Authorization: Bearer sean_...`.
 
-Endpoint: `http://127.0.0.1:8000/mcp` with `Authorization: Bearer sean_...` and `Accept: application/json, text/event-stream`.
-
-### stdio
+stdio:
 
 ```json
 {
@@ -51,89 +52,95 @@ Endpoint: `http://127.0.0.1:8000/mcp` with `Authorization: Bearer sean_...` and 
     "sean": {
       "command": "D:\\path\\to\\sean.exe",
       "args": ["-stdio"],
-      "env": {
-        "SEAN_API_KEY": "sean_...",
-        "SEAN_DATA_DIR": "D:\\sean-data",
-        "SEAN_ADDR": ":8000"
-      }
+      "env": { "SEAN_API_KEY": "sean_...", "SEAN_DATA_DIR": "D:\\sean-data" }
     }
   }
 }
 ```
 
-`SEAN_API_KEY` is the Agent's API key. In stdio mode the process uses the same data directory as the HTTP server; only one process should normally write to one SQLite data directory.
-
-M1 tools: `search_knowledge`, `propose_knowledge` are enabled. `search_code` and `analyze_change_impact` are present but return `E3001` (deferred to M2).
+Enabled tools: `search_knowledge`, `propose_knowledge`. `search_code` and `analyze_change_impact` return `E3001` (M2).
 
 ## HTTP API
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health`, `/ready` | liveness / readiness |
-| POST/DELETE | `/api/admin/session` | Web admin login/logout (HttpOnly session cookie) |
+| POST/DELETE | `/api/admin/session` | admin login/logout (HttpOnly session cookie) |
 | GET | `/api/admin/me` | current admin session |
 | GET/POST | `/api/admin/api-keys` | list/create agent API keys |
 | POST | `/api/admin/api-keys/{id}/revoke` | revoke a key and its sessions |
 | GET/POST | `/api/admin/acl-policies` | list/create ACL policies |
 | POST | `/api/admin/role-bindings` | change a key's role/ACL |
-| GET | `/api/sources` | list imported source documents |
-| POST | `/api/sources/import` | upload files (multipart `files`) or JSON `source_url` |
+| GET | `/api/sources` | list source documents |
+| POST | `/api/sources/import` | upload files (`multipart files`) or JSON `source_url` |
 | GET | `/api/sources/imports/{id}` | import job status |
-| POST | `/api/sources/{id}/reindex` | enqueue a re-import |
+| POST | `/api/sources/{id}/reindex` | enqueue re-import |
 | GET | `/api/knowledge`, `/api/knowledge/{id}` | list / detail + chunks + evidence |
 | POST | `/api/knowledge` | submit a knowledge candidate |
 | GET/POST | `/api/config/mvp` | seeded tunable weights and thresholds |
-| GET/POST | `/api/config/activation` | global/project/domain activation settings |
+| GET/POST | `/api/config/activation` | activation settings per scope |
 | GET | `/api/audit` | append-only audit log |
-| POST | `/api/events/turn-concluded` | per-turn conclusion event entry for Agents |
+| POST | `/api/events/turn-concluded` | per-turn conclusion event entry |
 | `/mcp` | Streamable HTTP MCP endpoint |
 
-All API errors have the shape `{"error":{"code":"E...","message":"..."}}`.
+Errors use `{"error":{"code":"E...","message":"..."}}`.
 
 ## Configuration
 
 | Environment | Default | Notes |
 |---|---|---|
 | `SEAN_ADDR` | `:8000` | HTTP listen address |
-| `SEAN_DATA_DIR` | `data` | raw source files, bootstrap key |
-| `DB_BACKEND` | `sqlite` | `sqlite` or `postgres`; both are implemented drivers |
+| `SEAN_DATA_DIR` | `data` | raw files, bootstrap key, LanceDB, wiki |
+| `DB_BACKEND` | `sqlite` | `sqlite` or `postgres` |
 | `SQLITE_PATH` | `<data>/sean.db` | SQLite file |
 | `POSTGRES_DSN` | — | required with PostgreSQL |
-| `SEARCH_BACKEND` | `embedded` | M1 Go-native hybrid index; other backends return an explicit unsupported error |
-| `EMBEDDING_DIM` | `64` | dimension of deterministic hash embeddings |
-| `MVP_CONFIG_SEED` | random at first start | reproducible seeded defaults for tunable weights/thresholds |
-| `SEAN_BOOTSTRAP_KEY` | generated | optional fixed bootstrap admin key (for automated installs) |
-| `SEAN_API_KEY` | — | Agent key for `-stdio` MCP mode |
+| `SEARCH_BACKEND` | `lancedb` | `lancedb` primary; `embedded` is a dev-only in-process fallback |
+| `SEAN_WORKER_MODE` | `embedded` | `embedded` starts the Python worker; `external` only health-checks |
+| `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | worker host:port |
+| `SEAN_PYTHON` | `python` | Python executable |
+| `SEAN_PYTHONPATH` | `python` | directory containing `sean_worker` |
+| `EMBEDDING_DIM` | `64` | vector dimension; must match the embedding model |
+| `LANCEDB_PATH` | `<data>/lancedb` | LanceDB storage |
+| `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — | OpenAI-compatible embeddings; empty falls back to hash embeddings for dev |
+| `LLM_API_BASE` / `_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat completions for distillation |
+| `MVP_CONFIG_SEED` | random | reproducible seeded defaults |
+| `SEAN_BOOTSTRAP_KEY` | generated | optional fixed bootstrap admin key |
+| `SEAN_API_KEY` | — | agent key for `-stdio` MCP |
+| `SEAN_SCHEDULER_MAX_ATTEMPTS` / `_BASE_BACKOFF` / `_MAX_BACKOFF` / `_SCAN_INTERVAL` | 5 / 1s / 1m / 1s | job retry policy |
 
-`DB_BACKEND=postgres` requires a reachable database. The same portable schema is applied on startup. For SQLite, WAL and foreign keys are enabled.
+`SEARCH_BACKEND=embedded` keeps the previous pure-Go hash/BM25 path only for offline development; production uses the Docling/LanceDB worker.
 
-## Current M1 implementation boundaries
+## Packages
 
-- The Go build uses an in-process hybrid search index backed by SQLite instead of LanceDB, so one binary works on Windows/Linux/macOS without a runtime sidecar. `SearchBackend` is kept as an interface; LanceDB/sqlite-vec/FAISS adapters are deferred.
-- Parsing is pure Go for txt/md/csv/json/html/docx/xlsx/pdf. Image/audio OCR/ASR and legacy Office formats return `ErrUnsupported`; the full Docling layout pipeline is not part of this slice.
-- Distillation is currently deterministic/heuristic and does not call an external LLM yet. Evidence, quality gate, version rows, hashes and audit are implemented.
-- LLM-Wiki publication is represented by knowledge/version rows and chunks in the database. A bare-Git mirror is not written yet.
-- The Go service currently runs the import and turn-event workers in-process; a full APScheduler/LangGraph-compatible workflow engine is future work.
-- Activation propagation, configurable parameters, three-layer-ready storage model (DB edges now; memory graph is rebuilt per query) and hash-based embedding are implemented.
+- `cmd/sean` — executable (HTTP + MCP + stdio) and worker lifecycle
+- `internal/auth` — API keys, Argon2id, Casbin roles/scopes, sessions
+- `internal/store` — portable schema and SQL persistence (SQLite/PostgreSQL)
+- `internal/service` — ingestion, retrieval, activation, distillation, quality gate, wiki publish
+- `internal/bridge`, `internal/backend` — worker HTTP client and backend abstractions
+- `internal/embedding`, `internal/llm` — embedding and LLM providers
+- `internal/wiki` — Git-backed node store
+- `internal/scheduler` — persistent retry executor and workflow state machine
+- `internal/worker` — Python sidecar process management
+- `internal/search`, `internal/activation` — embedded fallback scoring and SNN core
+- `internal/ingest` — dev-only fallback parsers
+- `internal/api`, `internal/web` — HTTP/MCP routes and embedded admin UI
+- `python/sean_worker` — Docling + LanceDB worker
 
 ## Development
 
 ```powershell
 go test ./...
 go vet ./...
-go build -trimpath -ldflags "-s -w" -o sean.exe ./cmd/sean
+.\.venv\Scripts\python.exe python/tests/smoke_test.py
 ```
 
-Package map:
+## Current boundaries
 
-- `cmd/sean` — executable (HTTP server or MCP stdio)
-- `internal/auth` — API keys, Argon2id, Casbin roles/scopes, sessions
-- `internal/store` — portable schema and SQL persistence (SQLite/PostgreSQL)
-- `internal/service` — ingestion orchestration, retrieval, activation, quality gate, turn events, proposals
-- `internal/search` / `internal/activation` — dependency-free hybrid scoring and spreading-activation core
-- `internal/ingest` — document parsing and chunking
-- `internal/api` — HTTP routes, admin API, MCP tools and embedded UI
-- `internal/web` — offline admin HTML/CSS/JS
+- Distillation uses the configured LLM when `LLM_API_BASE` is set; otherwise a deterministic extraction is used.
+- The quality gate enforces required fields, evidence, confidence, secret detection and expiry, plus a review decision ticket path; full multi-domain exception rules and auto-rollback heuristics are still being expanded.
+- SNN self-reinforcement guard is configurable but not yet enforced at retrieval time.
+- PostgreSQL shares the portable schema (`BLOB` is rewritten to `BYTEA`); a live PostgreSQL integration test is not yet part of CI.
+- The scheduler does not yet requeue jobs left `running` after an abrupt process exit.
 
 ## License
 

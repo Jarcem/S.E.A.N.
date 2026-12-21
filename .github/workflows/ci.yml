@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  go:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,8 +14,20 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: test -z "$(gofmt -l cmd internal)"
       - name: Vet
         run: go vet ./...
       - name: Test
         run: go test ./...
+
+  python-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install worker dependencies (no torch/docling)
+        run: pip install lancedb fastapi uvicorn pyarrow pydantic
+      - name: Worker smoke test
+        run: python python/tests/smoke_test.py

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -17,8 +19,10 @@ import (
 
 	"github.com/Jarcem/S.E.A.N/internal/api"
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/service"
 	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/S.E.A.N/internal/worker"
 )
 
 const version = "0.1.0"
@@ -45,6 +49,14 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	wp, err := startWorker(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if wp != nil {
+		defer wp.Stop()
+	}
+
 	st, err := store.Open(ctx, cfg)
 	if err != nil {
 		return err
@@ -54,6 +66,29 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	jobs, err := scheduler.NewStore(ctx, st)
+	if err != nil {
+		return err
+	}
+	svc.AttachScheduler(jobs)
+	exec := scheduler.NewExecutor(jobs, scheduler.ConfigFromEnv())
+	exec.Register("source_import", func(ctx context.Context, payload json.RawMessage) error {
+		var p service.ImportJobPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return err
+		}
+		return svc.ProcessImportJob(ctx, p.JobID)
+	})
+	exec.Register("distillation", func(ctx context.Context, payload json.RawMessage) error {
+		var p service.DistillTaskPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return err
+		}
+		return svc.ProcessDistillationTask(ctx, p.TaskID)
+	})
+	exec.Start(ctx)
+	defer exec.Stop()
+
 	srv, err := api.New(ctx, svc, st, cfg)
 	if err != nil {
 		return err
@@ -94,4 +129,24 @@ func run() error {
 		}
 		return err
 	}
+}
+func startWorker(ctx context.Context, cfg config.Config) (*worker.Process, error) {
+	if cfg.SearchBackend != "lancedb" {
+		return nil, nil
+	}
+	pyPath := cfg.PythonPath
+	if !filepath.IsAbs(pyPath) {
+		if p, err := filepath.Abs(pyPath); err == nil {
+			pyPath = p
+		}
+	}
+	p, err := worker.Start(worker.Config{PythonCommand: cfg.PythonCommand, PythonPath: pyPath, Addr: cfg.WorkerAddr, DataDir: cfg.DataDir, EmbeddingDim: cfg.EmbeddingDim, Mode: cfg.WorkerMode})
+	if err != nil {
+		return nil, err
+	}
+	if err := p.WaitReady(ctx); err != nil {
+		return nil, err
+	}
+	log.Printf("sean: docling/lancedb worker ready at %s", cfg.WorkerAddr)
+	return p, nil
 }

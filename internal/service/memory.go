@@ -281,6 +281,10 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: 0, Content: k.Summary, ContentHash: sha256Hex([]byte(k.Summary)), Embedding: vec, ACLPolicyID: k.ACLPolicyID}
 	decision := EvaluateQualityGate(k, []domain.Evidence{ev}, s.MVP.ConfidencePublish)
+	if decision.Passed && !s.gate.allow() {
+		decision.Passed = false
+		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
+	}
 	if decision.Passed {
 		k.Status = "active"
 	}
@@ -289,6 +293,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	if k.Status == "active" {
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
+			s.rollbackPublish(ctx, k.ID)
 			return s.failDistill(ctx, task, err)
 		}
 	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+task.APIKeyID); err != nil {
@@ -297,8 +302,10 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 	if k.Status == "active" {
 		if err := s.publishWiki(ctx, k); err != nil {
+			s.rollbackPublish(ctx, k.ID)
 			return s.failDistill(ctx, task, err)
 		}
+		s.gate.record(true, s.MVP.CircuitBreakerPct)
 	}
 	_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "distilled")
 	task.Status = "done"
@@ -379,6 +386,10 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		}
 	}
 	decision := EvaluateQualityGate(k, evs, s.MVP.ConfidencePublish)
+	if decision.Passed && !s.gate.allow() {
+		decision.Passed = false
+		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
+	}
 	if decision.Passed {
 		k.Status = "active"
 	}
@@ -393,6 +404,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	}
 	if k.Status == "active" {
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
+			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err
 		}
 	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+apiKeyID); err != nil {
@@ -401,8 +413,10 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 	if k.Status == "active" {
 		if err := s.publishWiki(ctx, k); err != nil {
+			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err
 		}
+		s.gate.record(true, s.MVP.CircuitBreakerPct)
 	}
 	_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_propose", "knowledge", id, aclPolicyID, "allow", fmt.Sprintf("status=%s", k.Status))
 	return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: k.Status, Next: "quality_gate"}, nil

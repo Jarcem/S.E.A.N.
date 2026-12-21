@@ -33,6 +33,17 @@ func (s *Service) createReviewTicket(ctx context.Context, k domain.Knowledge, de
 	return s.St.CreateDecisionTicket(ctx, domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "quality_gate", Reason: strings.Join(decision.Reasons, "; "), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()})
 }
 
+// rollbackPublish reverts a failed auto-publish attempt: the knowledge returns to
+// provisional, its LanceDB rows are removed, and the circuit breaker records the
+// failure so repeated publish faults open the circuit.
+func (s *Service) rollbackPublish(ctx context.Context, knowledgeID string) {
+	_, _ = s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "provisional")
+	if s.Search != nil {
+		_ = s.Search.DeleteKnowledge(ctx, []string{knowledgeID})
+	}
+	s.gate.record(false, s.MVP.CircuitBreakerPct)
+}
+
 // CorrectKnowledge applies a correction to an existing knowledge item, bumps its
 // version, re-runs the quality gate, updates its LanceDB chunk and writes a new
 // LLM-Wiki commit (version chain) when it stays active.
@@ -129,6 +140,7 @@ func (s *Service) DecideKnowledge(ctx context.Context, knowledgeID, ticketID, de
 		if err := s.publishWiki(ctx, k); err != nil {
 			return err
 		}
+		s.gate.record(true, s.MVP.CircuitBreakerPct)
 	}
 	if ticketID != "" {
 		if _, _, err := s.St.DecideDecisionTicket(ctx, ticketID, decision+"d", actor, note); err != nil {

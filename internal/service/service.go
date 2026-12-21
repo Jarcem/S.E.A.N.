@@ -32,6 +32,7 @@ type Service struct {
 	Search   backend.SearchBackend
 	Sched    *scheduler.Store
 	acache   activationCache
+	gate     gateCircuit
 }
 
 // ImportJobPayload is the scheduler payload for a source-import job.

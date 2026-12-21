@@ -15,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
 var (
@@ -125,7 +126,24 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("migrate (%s): %w", firstLine(stmt), err)
 		}
 	}
+	if _, err := s.exec(ctx, "INSERT INTO schema_migrations(version,applied_at) VALUES(?,?) ON CONFLICT(version) DO NOTHING", "1", domain.Now()); err != nil {
+		return fmt.Errorf("record schema version: %w", err)
+	}
 	return nil
+}
+
+// SchemaVersion returns the latest applied schema migration version, or "0"
+// when none has been recorded yet.
+func (s *Store) SchemaVersion(ctx context.Context) (string, error) {
+	var v string
+	err := s.queryRow(ctx, "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1").Scan(&v)
+	if err != nil {
+		if strings.Contains(err.Error(), "no rows") {
+			return "0", nil
+		}
+		return "0", err
+	}
+	return v, nil
 }
 
 // rewriteDDL applies backend-specific DDL adjustments before execution.

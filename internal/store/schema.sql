@@ -221,4 +221,9 @@ CREATE TABLE IF NOT EXISTS decision_ticket (
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_knowledge ON knowledge_chunk(knowledge_id);
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_activation_edge_src ON activation_edge(src_id);

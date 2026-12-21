@@ -188,7 +188,8 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &apiError{503, "E5031", "database not ready"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"status": "ready", "state": state, "reason": reason, "db_backend": s.St.Backend, "search_backend": s.Cfg.SearchBackend})
+	schemaVersion, _ := s.St.SchemaVersion(r.Context())
+	writeJSON(w, 200, map[string]any{"status": "ready", "state": state, "reason": reason, "db_backend": s.St.Backend, "search_backend": s.Cfg.SearchBackend, "schema_version": schemaVersion})
 }
 
 func (s *Server) authHandler(next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {

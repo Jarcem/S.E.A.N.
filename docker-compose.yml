@@ -1,0 +1,17 @@
+services:
+  sean:
+    build: .
+    container_name: sean
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+      - ./cache:/cache
+    environment:
+      SEAN_DATA_DIR: /data
+      SEAN_CACHE_DIR: /cache
+      SEARCH_BACKEND: lancedb
+      DB_BACKEND: sqlite
+      SEAN_WORKER_MODE: embedded
+      SEAN_ADDR: ":8000"
+    restart: unless-stopped

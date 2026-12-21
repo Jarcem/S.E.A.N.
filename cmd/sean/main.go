@@ -91,6 +91,22 @@ func run() error {
 		}
 		return svc.ProcessDistillationTask(ctx, p.TaskID)
 	})
+	reconcileInterval := 5 * time.Minute
+	if v := os.Getenv("SEAN_RECONCILE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			reconcileInterval = d
+		}
+	}
+	enqueueReconcile := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "reconcile", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(reconcileInterval)})
+	}
+	exec.Register("reconcile", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.ReconcileIndex(ctx); err != nil {
+			return err
+		}
+		return enqueueReconcile()
+	})
+	_ = enqueueReconcile()
 	exec.Start(ctx)
 	defer exec.Stop()
 

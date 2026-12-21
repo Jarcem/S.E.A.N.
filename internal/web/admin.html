@@ -65,6 +65,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"></path></svg>
           <span>运行监控</span>
         </a>
+        <a class="nav-link" href="#agent-guide" data-tab="agent-guide">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+          <span>Agent 接入</span>
+        </a>
         <a class="nav-link" href="#sources" data-tab="sources">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"></path><path d="m8 8 4-4 4 4"></path><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path></svg>
           <span>资料导入</span>
@@ -113,6 +117,232 @@
           <div id="monitor-root">
             <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载运行监控…</span></div>
           </div>
+        </section>
+
+        <!-- 0.5 Agent 接入（纯静态教程） -->
+        <section class="tab-panel" data-panel="agent-guide" id="panel-agent-guide" aria-labelledby="agent-guide-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">开发者指南</p>
+              <h1 id="agent-guide-title">Agent 接入</h1>
+              <p class="muted">把 Agent 接到 SEAN 的共享记忆上：先创建专用 API Key，再选择 Streamable HTTP、stdio 或 DSH 接入方式；也可以直接调用 HTTP 接口。</p>
+            </div>
+            <div class="guide-host-badge">
+              <span class="muted small">当前服务地址</span>
+              <code class="guide-host"><span data-host>127.0.0.1:8000</span></code>
+            </div>
+          </div>
+
+          <nav class="guide-toc" aria-label="本页内容">
+            <span class="guide-toc-label">本页内容</span>
+            <button type="button" class="guide-jump" data-guide-target="guide-overview">概述</button>
+            <button type="button" class="guide-jump" data-guide-target="guide-key">1 · 创建 API Key</button>
+            <button type="button" class="guide-jump" data-guide-target="guide-http">2 · Streamable HTTP</button>
+            <button type="button" class="guide-jump" data-guide-target="guide-stdio">3 · stdio</button>
+            <button type="button" class="guide-jump" data-guide-target="guide-dsh">4 · DSH</button>
+            <button type="button" class="guide-jump" data-guide-target="guide-api">5 · HTTP 接口</button>
+            <button type="button" class="guide-jump" data-guide-target="guide-troubleshoot">排错</button>
+          </nav>
+
+          <section class="card" id="guide-overview" aria-labelledby="guide-overview-title">
+            <div class="card-head">
+              <h2 id="guide-overview-title">概述：Agent 通过 MCP 使用 SEAN</h2>
+              <span class="badge badge-primary">M1</span>
+            </div>
+            <p class="guide-lead">SEAN 通过 <strong>MCP（Model Context Protocol）</strong> 把共享记忆能力暴露给外部 Agent。M1 中可用的 MCP 工具如下：</p>
+            <div class="guide-tool-grid">
+              <div class="guide-tool">
+                <div class="guide-tool-head"><code>search_knowledge</code><span class="badge badge-ok">可用</span></div>
+                <p>在授权范围内做混合检索（向量 + BM25 + 可选 SNN 激活），返回知识、摘要与证据。支持 <code>query</code>、<code>project_id</code>、<code>knowledge_domain</code>、<code>top_k</code>、<code>include_evidence</code> 等参数。</p>
+              </div>
+              <div class="guide-tool">
+                <div class="guide-tool-head"><code>propose_knowledge</code><span class="badge badge-ok">可用</span></div>
+                <p>提交结构化知识候选：<code>title</code>、<code>summary</code>、<code>project_id</code>、<code>knowledge_domain</code>、<code>source_type</code>、<code>evidence</code> 等；服务端进入质量门与复核流程。</p>
+              </div>
+              <div class="guide-tool guide-tool-muted">
+                <div class="guide-tool-head"><code>search_code</code><span class="badge badge-neutral">M2</span></div>
+                <p>代码检索属于 M2 能力，M1 调用会返回错误码 <code>E3001</code>（未启用）。</p>
+              </div>
+              <div class="guide-tool guide-tool-muted">
+                <div class="guide-tool-head"><code>analyze_change_impact</code><span class="badge badge-neutral">M2</span></div>
+                <p>变更影响分析属于 M2 能力，M1 调用同样返回 <code>E3001</code>。</p>
+              </div>
+            </div>
+            <div class="guide-callout">
+              <strong>开始前准备：</strong>一个 Agent 专用的 API Key（角色 <code>rd-agent</code>）、一个目标 ACL 策略，以及已导入的资料或知识。创建 Key 的步骤见下方第 1 步。
+            </div>
+            <p class="field-hint">在 DSH 中，工具会带 serverName 前缀，例如 <code>mcp__sean__search_knowledge</code>、<code>mcp__sean__propose_knowledge</code>；其他 MCP 客户端通常以原名 <code>search_knowledge</code> / <code>propose_knowledge</code> 显示。</p>
+          </section>
+
+          <section class="card" id="guide-key" aria-labelledby="guide-key-title">
+            <div class="card-head">
+              <h2 id="guide-key-title">第 1 步：创建 Agent 专用 API Key</h2>
+              <a class="text-link guide-link" href="#api-keys">打开「API Key」页 →</a>
+            </div>
+            <ol class="guide-steps-list">
+              <li><strong>打开「API Key」页</strong>（左侧导航），在「创建 API Key」表单中填写名称（例如 <code>rd-agent-01</code>）与归属人 / 团队。</li>
+              <li><strong>角色选 <code>rd-agent</code></strong>；不要给 Agent 授予 <code>admin</code>。管理员 Key 只用于部署初始化与登录管理面板。</li>
+              <li><strong>选择 ACL 策略</strong>：与 Agent 要读写的资料 / 知识域保持一致；没有合适策略时，先到 <a class="text-link" href="#acls">权限策略</a> 创建。</li>
+              <li><strong>Scopes</strong>：建议 <code>*</code>（不额外收窄，仅受角色与 ACL 约束），或最小工具集 <code>search_knowledge, propose_knowledge</code>。面板复选框中对应 <code>search</code>、<code>read</code>、<code>propose</code> 等动作；后端同时接受工具名与动作名。</li>
+              <li><strong>创建并保存明文</strong>：<code>api_key</code> 明文只在创建响应中出现一次，页面关闭后无法再次查看；请立刻存入密钥管理。</li>
+            </ol>
+            <div class="guide-callout guide-callout-warn">
+              <strong>不要用 bootstrap 管理 Key 接入 Agent。</strong>它是 <code>admin</code> 角色，可管理 IAM、审计与全部 ACL，只应用于首次登录管理面板。建议为每个 Agent 实例 / 团队单独创建 Key，便于审计与吊销。
+            </div>
+            <ul class="tips">
+              <li>创建成功的明文只在页面顶部黄色提示框中展示一次；关闭或离开页面后不可再查看。</li>
+              <li>吊销 Key 会让使用它的客户端及其已建立的 Web 会话立即失效，操作不可撤销。</li>
+              <li>下面所有示例中的 <code>&lt;AGENT_KEY&gt;</code> 都替换为这里创建的 Agent Key，不要使用管理 Key。</li>
+            </ul>
+          </section>
+
+          <section class="card" id="guide-http" aria-labelledby="guide-http-title">
+            <div class="card-head">
+              <h2 id="guide-http-title">接入方式 A：Streamable HTTP（推荐）</h2>
+              <span class="badge badge-info">远程 / 本机均可</span>
+            </div>
+            <p class="guide-lead">SEAN 在同一个 HTTP 服务上暴露 MCP 端点 <code>POST /mcp</code>。客户端需携带 Agent API Key，并同时接受 JSON 与 SSE 响应：</p>
+            <pre class="code-block">URL:    http://<span data-host>127.0.0.1:8000</span>/mcp
+Header: Authorization: Bearer &lt;AGENT_KEY&gt;
+Header: Accept: application/json, text/event-stream</pre>
+            <h3 class="guide-subhead">Claude Code CLI</h3>
+            <pre class="code-block">claude mcp add --transport http sean http://<span data-host>127.0.0.1:8000</span>/mcp \
+  --header "Authorization: Bearer &lt;AGENT_KEY&gt;"</pre>
+            <p class="field-hint">在项目目录中可追加 <code>--scope project</code>；在 PowerShell 中请写成一行，或用反引号续行。</p>
+            <h3 class="guide-subhead">项目级 <code>.mcp.json</code></h3>
+            <pre class="code-block">{
+  "mcpServers": {
+    "sean": {
+      "type": "http",
+      "url": "http://<span data-host>127.0.0.1:8000</span>/mcp",
+      "headers": {
+        "Authorization": "Bearer &lt;AGENT_KEY&gt;"
+      }
+    }
+  }
+}</pre>
+            <ul class="tips">
+              <li>地址为面板当前服务地址（已按 <code>location.host</code> 自动填充）；若通过 HTTPS 反向代理访问，请把示例中的 <code>http://</code> 换成 <code>https://</code>；若 MCP 与面板不在同一地址，请替换为实际服务地址。</li>
+              <li>不要把含明文 Key 的 <code>.mcp.json</code> 提交到 Git；可改为在本地忽略的文件中配置，或用客户端支持的环境变量插值。</li>
+              <li>配置完成后，在 Claude Code 中用 <code>/mcp</code> 查看连接状态，再让 Agent 调用 <code>search_knowledge</code> 验证。</li>
+            </ul>
+          </section>
+
+          <section class="card" id="guide-stdio" aria-labelledby="guide-stdio-title">
+            <div class="card-head">
+              <h2 id="guide-stdio-title">接入方式 B：stdio（本机子进程）</h2>
+              <span class="badge badge-neutral">仅本机</span>
+            </div>
+            <p class="guide-lead">MCP 客户端直接拉起 <code>sean.exe -stdio</code>，通过标准输入输出通信。该模式不启动 HTTP 监听；需与 SEAN 服务共享同一份数据目录与运行配置。MCP 客户端配置（以 Claude Code 的 <code>.mcp.json</code> 为例）：</p>
+            <pre class="code-block">{
+  "mcpServers": {
+    "sean": {
+      "command": "D:\\GitWorks\\SEAN\\sean.exe",
+      "args": ["-stdio"],
+      "env": {
+        "SEAN_API_KEY": "&lt;AGENT_KEY&gt;",
+        "SEAN_DATA_DIR": "D:\\GitWorks\\SEAN\\data",
+        "SEAN_CACHE_DIR": "D:\\SEAN\\runtime\\cache",
+        "SEAN_PYTHONPATH": "D:\\GitWorks\\SEAN\\python",
+        "SEAN_WORKER_MODE": "external"
+      }
+    }
+  }
+}</pre>
+            <ul class="tips">
+              <li><code>-stdio</code> 模式通过 <code>SEAN_API_KEY</code> 鉴权；这里填第 1 步创建的 Agent Key。</li>
+              <li><code>SEAN_WORKER_MODE=external</code> 表示复用已运行的 Python Worker（只做健康检查、不自动拉起）；请确认 Worker 地址与数据目录一致。</li>
+              <li>以上为示例路径，请按实际部署位置替换；JSON 字符串中的 Windows 反斜杠必须写成 <code>\\</code>。</li>
+              <li>stdio 与 HTTP 模式共用同一 SQLite / PostgreSQL 业务库与数据目录；不要让多个进程指向不一致的数据目录。</li>
+            </ul>
+          </section>
+
+          <section class="card" id="guide-dsh" aria-labelledby="guide-dsh-title">
+            <div class="card-head">
+              <h2 id="guide-dsh-title">接入方式 C：DeepSeek Harness（DSH）</h2>
+              <span class="badge badge-primary">@deepseek-ai/dsh-mcp-client</span>
+            </div>
+            <p class="guide-lead">在 DSH 中使用已内置的 <code>@deepseek-ai/dsh-mcp-client</code> 连接 SEAN。下面是一段配置型 bundle 的 Cordis patch（YAML），也可写入当前 profile 的对应配置：</p>
+            <pre class="code-block">- id: sean-mcp
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: sean
+    transport: streamable-http
+    url: http://<span data-host>127.0.0.1:8000</span>/mcp
+    headers:
+      Authorization: Bearer &lt;AGENT_KEY&gt;
+    failOnStartupError: true</pre>
+            <ul class="tips">
+              <li><code>serverName: sean</code> 是工具命名空间：连接成功后工具以 <code>mcp__sean__search_knowledge</code>、<code>mcp__sean__propose_knowledge</code> 形式出现在工具列表中。</li>
+              <li><code>transport: streamable-http</code> 直接请求上面的 HTTP 端点；<code>url</code> 要写完整地址，不要写成相对路径 <code>/mcp</code>。</li>
+              <li><code>failOnStartupError: true</code>：首次连接或工具同步失败时让插件激活失败，尽早暴露 Key / URL 配置问题；若希望启动时容错，可改为 <code>false</code>。</li>
+              <li><code>headers.Authorization</code> 含密钥：建议用 Loader 的 <code>!!js</code> 从环境变量注入，不要把明文 Key 提交到仓库，例如 <code>Authorization: !!js '"Bearer " + process.env.SEAN_AGENT_KEY'</code>。</li>
+              <li>若坚持使用 stdio 传输，可用 <code>transport: stdio</code> 并配置 <code>command</code> / <code>args: ['-stdio']</code> / <code>env</code>（字段同上面的 stdio JSON 示例）。</li>
+            </ul>
+            <p class="field-hint">DSH 侧的工具命名与授权：模型通过 <code>mcp__sean__*</code> 调用；权限仍由 SEAN 按 API Key 的角色、ACL 策略与 scopes 校验。</p>
+          </section>
+
+          <section class="card" id="guide-api" aria-labelledby="guide-api-title">
+            <div class="card-head">
+              <h2 id="guide-api-title">非 MCP HTTP 接口（Bearer 调用）</h2>
+              <span class="badge badge-neutral">直接调用</span>
+            </div>
+            <p class="guide-lead">MCP 之外，Agent 也可以直接带 <code>Authorization: Bearer &lt;AGENT_KEY&gt;</code> 调用业务 HTTP 接口；权限、ACL 与 scopes 的校验与 MCP 相同。</p>
+            <ul class="guide-api-list">
+              <li><code>POST /api/events/turn-concluded</code><span>每轮结论事件入口：提交 <code>session_id</code>、<code>turn_seq</code>、<code>conclusion_digest</code>，以及 <code>content</code> 或 <code>content_ref</code> 之一；服务端异步入队提炼与质量门，返回 <code>202</code> 与 <code>event_id</code>。</span></li>
+              <li><code>POST /api/sources/import</code><span>上传资料（<code>multipart/form-data</code>，文件字段 <code>files</code>）或登记 <code>source_url</code>；带 <code>project_id</code>、<code>knowledge_domain</code>、<code>acl_policy_id</code>。返回 <code>job_id</code>，用 <code>GET /api/sources/imports/{id}</code> 查询状态。</span></li>
+              <li><code>GET /api/knowledge?limit=50</code><span>列出授权范围内的知识条目（管理视图）；Agent Key 同样受 ACL 过滤。</span></li>
+              <li><code>POST /api/knowledge</code><span>提交知识候选：<code>title</code>、<code>summary</code>、<code>project_id</code>、<code>knowledge_domain</code>、<code>source_type</code> 等，走 propose / 质量门流程。</span></li>
+              <li><code>GET /api/knowledge/{id}</code> · <code>POST /api/sources/{id}/reindex</code> · <code>GET /api/sources/imports/{id}</code><span>知识详情（含 chunks / evidence）、重新索引、导入任务状态等辅助查询接口。</span></li>
+            </ul>
+            <h3 class="guide-subhead">示例：每轮结论事件</h3>
+            <pre class="code-block">curl -X POST "http://<span data-host>127.0.0.1:8000</span>/api/events/turn-concluded" \
+  -H "Authorization: Bearer &lt;AGENT_KEY&gt;" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "session_id": "sess-001",
+    "turn_seq": 3,
+    "conclusion_digest": "导入去重逻辑修正",
+    "content": "去重键应为 source + content_hash；失败任务不得发布部分索引。",
+    "project_id": "project-alpha",
+    "knowledge_domain": "rd-notes"
+  }'</pre>
+            <h3 class="guide-subhead">示例：提交知识候选</h3>
+            <pre class="code-block">curl -X POST "http://<span data-host>127.0.0.1:8000</span>/api/knowledge" \
+  -H "Authorization: Bearer &lt;AGENT_KEY&gt;" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "&lt;知识标题&gt;",
+    "summary": "&lt;知识摘要；summary 必填&gt;",
+    "project_id": "project-alpha",
+    "knowledge_domain": "rd-notes",
+    "source_type": "manual"
+  }'</pre>
+            <p class="field-hint">下载资料时也可用 <code>multipart/form-data</code> 的 <code>-F "files=@path/to/file.md" -F "project_id=project-alpha" -F "knowledge_domain=rd-notes" -F "acl_policy_id=&lt;ACL_ID&gt;"</code> 提交。以上 curl 为 bash 写法；PowerShell 可用 <code>curl.exe</code> 或 <code>Invoke-RestMethod</code>。</p>
+          </section>
+
+          <section class="card" id="guide-troubleshoot" aria-labelledby="guide-troubleshoot-title">
+            <div class="card-head">
+              <h2 id="guide-troubleshoot-title">接入自检与常见错误</h2>
+              <span class="badge badge-neutral">Troubleshooting</span>
+            </div>
+            <ul class="guide-checklist">
+              <li>API Key 角色为 <code>rd-agent</code>，ACL 策略覆盖目标知识域</li>
+              <li>请求头带 <code>Authorization: Bearer &lt;AGENT_KEY&gt;</code></li>
+              <li><code>/mcp</code> 请求带 <code>Accept: application/json, text/event-stream</code></li>
+              <li>DSH 的 <code>serverName: sean</code> 未与其他 MCP server 重名</li>
+              <li>stdio 模式启用 <code>SEAN_API_KEY</code> 且数据目录与服务端一致</li>
+              <li>不把 Key 写进仓库、日志或聊天记录；泄漏后立即吊销并新建</li>
+            </ul>
+            <ul class="tips">
+              <li><code>401 E4011</code>：未鉴权——Key 缺失、无效、已吊销或已过期；检查 Bearer 头与 Key 是否被复制完整。</li>
+              <li><code>403 E4031</code>：无权限——Key 的角色 / scopes / ACL 策略不允许该资源或动作；检查角色与 ACL 选择。</li>
+              <li><code>400 E4001</code>：参数校验失败——例如 <code>summary</code> 为空、<code>turn_seq</code> 不大于 0、缺少 <code>conclusion_digest</code>。</li>
+              <li><code>409 E4091</code>：幂等冲突——同一 <code>session_id + turn_seq</code> 提交了不同内容。</li>
+              <li><code>E3001</code>：M2 未启用能力——<code>search_code</code>、<code>analyze_change_impact</code> 在 M1 固定返回此错误。</li>
+              <li><code>503</code>：服务尚未就绪——稍后重试，或检查 <code>/ready</code> 与健康检查结果。</li>
+            </ul>
+          </section>
         </section>
 
         <!-- 1. 资料导入 -->
@@ -269,6 +499,7 @@
               <h2 id="key-tips-title">使用与安全</h2>
               <ul class="tips">
                 <li>Agent / MCP 客户端使用 <code>Authorization: Bearer &lt;API Key&gt;</code> 调用接口；Web 管理面板使用服务端本地会话 Cookie。</li>
+                <li>首次接入 Agent？查看 <a class="text-link" href="#agent-guide">Agent 接入</a> 教程，获取 Streamable HTTP、stdio 与 DSH 的配置示例。</li>
                 <li>创建响应中的明文<strong>只展示一次</strong>；页面不会把 Key 写入 localStorage、sessionStorage 或 URL。</li>
                 <li>吊销后，使用该 Key 的客户端及其已建立的 Web 会话将立即失效，操作不可撤销。</li>
                 <li>建议按 Agent 实例或团队分别创建 Key，只授予所需的最小角色与 scopes。</li>

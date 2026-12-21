@@ -718,6 +718,49 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .timeline-details { margin-top: 4px; font-size: 12px; }
 .timeline-details .code-block { max-height: 220px; }
 
+/* ---------- Agent 接入教程 ---------- */
+.guide-host-badge { display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:0; }
+.guide-host { display:inline-block; padding: 4px 9px; border:1px solid var(--border); border-radius:8px; background:#fff; color: var(--text-soft); font-size: 12.5px; font-weight:600; box-shadow: var(--shadow-sm); word-break: break-all; }
+.guide-toc { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding: 10px 12px; border:1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.78); box-shadow: var(--shadow-sm); backdrop-filter: blur(6px); }
+.guide-toc-label { margin-right: 4px; font-size: 11.5px; font-weight: 650; letter-spacing: .06em; color: var(--muted); }
+.guide-jump { padding: 5px 10px; border:1px solid var(--border); border-radius: 999px; background:#fff; color: var(--text-soft); font-family: inherit; font-size: 12.5px; font-weight: 600; line-height:1.4; white-space:nowrap; cursor:pointer; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.guide-jump:hover { background: var(--primary-soft); border-color:#93c5fd; color: var(--primary-strong); }
+.guide-lead { margin: 0 0 12px; font-size: 13.5px; line-height: 1.7; color: var(--text-soft); }
+#panel-agent-guide .card { scroll-margin-top: 86px; }
+#panel-agent-guide .tips { margin-top: 12px; }
+.guide-link { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+
+.guide-tool-grid { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 4px; }
+.guide-tool { min-width:0; padding: 11px 13px; border:1px solid var(--border); border-radius: 11px; background: var(--surface-soft); }
+.guide-tool-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom: 5px; }
+.guide-tool-head code { padding: 2px 7px; border-radius: 6px; background:#e8eef7; color: var(--text); font-size: 12.5px; font-weight: 600; word-break: break-all; }
+.guide-tool p { margin:0; font-size: 12.5px; line-height: 1.65; color: var(--text-soft); }
+.guide-tool p code { font-size: 11px; }
+.guide-tool-muted { background:#fff; border-style: dashed; }
+
+.guide-callout { margin: 12px 0 0; padding: 10px 13px; border:1px solid var(--info-border); border-left: 3px solid var(--primary); border-radius: 9px; background: var(--surface-tint); font-size: 13px; line-height: 1.65; color: var(--text-soft); }
+.guide-callout strong { color: var(--text); }
+.guide-callout-warn { border-color: var(--warn-border); border-left-color: #f59e0b; background: #fffbeb; }
+
+.guide-steps-list { margin: 0 0 4px; padding-left: 22px; display:flex; flex-direction:column; gap: 8px; font-size: 13.5px; line-height: 1.7; color: var(--text-soft); }
+.guide-steps-list li::marker { color: var(--primary); font-weight: 700; }
+.guide-steps-list strong { color: var(--text); }
+.guide-steps-list code { word-break: break-word; }
+
+.guide-subhead { margin: 18px 0 8px; font-size: 14px; font-weight: 650; color: var(--text); }
+#panel-agent-guide .code-block { margin: 8px 0 4px; }
+#panel-agent-guide .field-hint { margin-top: 8px; }
+
+.guide-api-list { list-style:none; margin: 0 0 6px; padding: 0; display:flex; flex-direction:column; gap: 8px; }
+.guide-api-list li { display:flex; flex-direction:column; gap: 3px; padding: 9px 12px; border:1px solid var(--border); border-radius: 9px; background: var(--surface-soft); font-size: 12.5px; line-height: 1.65; color: var(--text-soft); }
+.guide-api-list li > code { align-self: flex-start; padding: 1px 6px; border-radius: 5px; background: #eaf2ff; color: var(--primary-strong); font-size: 12px; font-weight: 600; word-break: break-word; }
+.guide-api-list li > span code { font-size: 11px; }
+
+.guide-checklist { list-style:none; margin: 0 0 4px; padding: 0; display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.guide-checklist li { display:flex; align-items:flex-start; gap: 8px; min-width:0; }
+.guide-checklist li::before { content:""; flex:none; width: 14px; height: 14px; margin-top: 3px; border: 1.5px solid var(--border-strong); border-radius: 4px; background:#fff; }
+.guide-checklist code { word-break: break-word; }
+
 /* ---------- 通知 toast ---------- */
 .toasts {
   position: fixed;
@@ -860,6 +903,19 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .gate-value { font-size: 15px; }
   .timeline-time { margin-left: 0; flex-basis: 100%; }
   .param-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 800px) {
+  .guide-tool-grid, .guide-checklist { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .guide-host-badge { align-items: flex-start; }
+  .guide-toc { gap: 5px; padding: 8px 10px; }
+  .guide-toc-label { flex-basis: 100%; }
+  .guide-jump { padding: 4px 8px; font-size: 12px; }
+  #panel-agent-guide .card { scroll-margin-top: 72px; }
+  .guide-steps-list { padding-left: 18px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,7 +12,7 @@
   // ===========================================================================
   // 常量与状态
   // ===========================================================================
-  var TABS = ['monitor', 'sources', 'api-keys', 'acls', 'knowledge', 'review', 'config', 'audit'];
+  var TABS = ['monitor', 'agent-guide', 'sources', 'api-keys', 'acls', 'knowledge', 'review', 'config', 'audit'];
   var JOB_STATUSES = { queued: 1, parsing: 1, chunking: 1, indexing: 1, ready: 1, failed: 1 };
   var TERMINAL_JOB = { ready: 1, failed: 1 };
   var POLL_INTERVAL_MS = 1500;
@@ -3075,6 +3075,32 @@
   }
 
   // ===========================================================================
+  // Agent 接入教程（纯静态，无后端请求）
+  // ===========================================================================
+  function fillHostMarkers() {
+    var host = '';
+    try { host = String(window.location.host || '').trim(); } catch (e) { host = ''; }
+    if (!host) return;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-host]'), function (node) {
+      node.textContent = host;
+    });
+  }
+
+  function bindGuideJumps() {
+    var reduceMotion = false;
+    try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { reduceMotion = false; }
+    Array.prototype.forEach.call(document.querySelectorAll('[data-guide-target]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-guide-target');
+        var target = id ? document.getElementById(id) : null;
+        if (!target || typeof target.scrollIntoView !== 'function') return;
+        try { target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }); }
+        catch (e) { target.scrollIntoView(); }
+      });
+    });
+  }
+
+  // ===========================================================================
   // 事件绑定与启动
   // ===========================================================================
   var LOADERS = {
@@ -3139,7 +3165,9 @@
   }
 
   function init() {
+    fillHostMarkers();
     bindEvents();
+    bindGuideJumps();
     fillAclSelect($('import-acl'));
     fillAclSelect($('key-acl'));
     syncScopeIdState();

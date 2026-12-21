@@ -140,7 +140,7 @@ func startWorker(ctx context.Context, cfg config.Config) (*worker.Process, error
 			pyPath = p
 		}
 	}
-	p, err := worker.Start(worker.Config{PythonCommand: cfg.PythonCommand, PythonPath: pyPath, Addr: cfg.WorkerAddr, DataDir: cfg.DataDir, EmbeddingDim: cfg.EmbeddingDim, Mode: cfg.WorkerMode})
+	p, err := worker.Start(worker.Config{PythonCommand: cfg.PythonCommand, PythonPath: pyPath, Addr: cfg.WorkerAddr, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, EmbeddingDim: cfg.EmbeddingDim, Mode: cfg.WorkerMode})
 	if err != nil {
 		return nil, err
 	}

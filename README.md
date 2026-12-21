@@ -31,6 +31,31 @@ python -m venv .venv
 go build -trimpath -ldflags "-s -w" -o sean.exe ./cmd/sean
 ```
 
+## 本机 D 盘环境（Windows）
+
+本机工具链、数据库与各类缓存统一放在 `D:\SEAN\runtime`：
+
+| 组件 | 位置 |
+|---|---|
+| Go 1.27.3 | `D:\SEAN\runtime\go\go` |
+| Python 3.11 | `D:\SEAN\runtime\python\cpython-3.11.13-windows-x86_64-none` |
+| PostgreSQL 16.4 | `D:\SEAN\runtime\postgres\pgsql`，数据目录 `D:\SEAN\runtime\postgres\data` |
+| 各类缓存 | `D:\SEAN\runtime\cache`（uv/pip/HF/torch/transformers/go-build/gomod） |
+| 应用数据 | `D:\GitWorks\SEAN\data`（SQLite、`lancedb/`、快照） |
+
+快速载入会话环境变量：`. .\scripts\env-d.ps1`。PostgreSQL 生命周期：`.\scripts\postgres-d.ps1 start|stop|status|init`。
+
+本机 PostgreSQL 已初始化：`initdb -D D:\SEAN\runtime\postgres\data -U postgres -E UTF8 --locale=C`，端口 `5432`，业务库 `sean`。用 PostgreSQL 运行 SEAN：
+
+```powershell
+$env:DB_BACKEND = "postgres"
+$env:POSTGRES_DSN = "postgres://postgres@127.0.0.1:5432/sean?sslmode=disable"
+$env:SEAN_DATA_DIR = "D:\GitWorks\SEAN\data"
+.\sean.exe
+```
+
+首次执行 `.\scripts\postgres-d.ps1 start` 后可用 `psql` 检查业务表；Go/Python/LanceDB/torch 等缓存已通过 `SEAN_CACHE_DIR` 及进程级环境变量固定到 D 盘。
+
 ## Quick start
 
 ```powershell

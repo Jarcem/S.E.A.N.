@@ -30,6 +30,7 @@ type Config struct {
 	WorkerAddr      string
 	PythonCommand   string
 	PythonPath      string
+	CacheDir        string
 	ConfigSeed      int64
 	BootstrapKey    string
 	LogLevel        string
@@ -77,6 +78,12 @@ func Load() Config {
 			sqlitePath = p
 		}
 	}
+	cacheDir := env("SEAN_CACHE_DIR", filepath.Join(dataDir, "cache"))
+	if !filepath.IsAbs(cacheDir) {
+		if p, err := filepath.Abs(cacheDir); err == nil {
+			cacheDir = p
+		}
+	}
 	seedStr := strings.TrimSpace(os.Getenv("MVP_CONFIG_SEED"))
 	var seed int64
 	if seedStr != "" {
@@ -104,6 +111,7 @@ func Load() Config {
 		WorkerAddr:      env("SEAN_WORKER_ADDR", "127.0.0.1:8765"),
 		PythonCommand:   env("SEAN_PYTHON", "python"),
 		PythonPath:      env("SEAN_PYTHONPATH", "python"),
+		CacheDir:        cacheDir,
 		ConfigSeed:      seed,
 		BootstrapKey:    strings.TrimSpace(os.Getenv("SEAN_BOOTSTRAP_KEY")),
 		LogLevel:        env("SEAN_LOG_LEVEL", "info"),

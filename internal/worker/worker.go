@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ type Config struct {
 	PythonPath    string
 	Addr          string
 	DataDir       string
+	CacheDir      string
 	EmbeddingDim  int
 	Mode          string // "embedded" starts the child process; "external" only health-checks.
 }
@@ -61,6 +63,16 @@ func Start(cfg Config) (*Process, error) {
 		"SEAN_WORKER_ADDR="+cfg.Addr,
 		"EMBEDDING_DIM="+strconv.Itoa(cfg.EmbeddingDim),
 	)
+	if cfg.CacheDir != "" {
+		env = append(env,
+			"HF_HOME="+filepath.Join(cfg.CacheDir, "huggingface"),
+			"HF_HUB_CACHE="+filepath.Join(cfg.CacheDir, "huggingface", "hub"),
+			"TRANSFORMERS_CACHE="+filepath.Join(cfg.CacheDir, "huggingface", "transformers"),
+			"TORCH_HOME="+filepath.Join(cfg.CacheDir, "torch"),
+			"PIP_CACHE_DIR="+filepath.Join(cfg.CacheDir, "pip"),
+			"UV_CACHE_DIR="+filepath.Join(cfg.CacheDir, "uv"),
+		)
+	}
 	cmd.Env = env
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr

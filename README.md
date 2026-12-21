@@ -1,77 +1,403 @@
+<p align="center">
+  <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
+  <a href="#architecture"><strong>Architecture</strong></a> &middot;
+  <a href="#attach-agents-mcp"><strong>MCP Agents</strong></a> &middot;
+  <a href="#http-api"><strong>HTTP API</strong></a> &middot;
+  <a href="#roadmap"><strong>Development Progress</strong></a> &middot;
+  <a href="#contributing"><strong>Contributing Rules</strong></a> &middot;
+  <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
+</p>
+
+<br/>
+
 # SEAN — Spiking Emergence Associative Network
 
-SEAN is an agent-facing shared-memory service. The M1 implementation uses a Go HTTP/MCP service plus a local Python worker that runs **Docling** for document parsing and **LanceDB** for hybrid retrieval.
+An open-source shared-memory service for agents: each turn's conclusion can become evidence-backed, permission-scoped, versioned knowledge that another agent can find again.
 
-Current capabilities:
+**Agents live everywhere. Memory lives in one place.**
 
-- API-key + Casbin authorization, Web admin sessions, ACL policies and key lifecycle
-- Docling parsing of PDF/Office/images/audio, with page/segment locators kept as evidence
-- LanceDB hybrid retrieval (vector + full-text) with server-side ACL prefiltering
-- optional OpenAI-compatible embedding and LLM distillation providers
-- Git-backed LLM-Wiki node store with version history and rollback
-- per-turn conclusion events, distillation, quality gate and knowledge publication
-- persistent job scheduler with retry/backoff and a workflow state machine
-- MCP `search_knowledge` and `propose_knowledge` over Streamable HTTP (`/mcp`) or stdio (`-stdio`)
-- offline embedded admin console at `/admin/`, including a live operations monitor overview (service/lifecycle health, MCP counters, knowledge and pipeline distributions, SNN activation traces, circuit breaker, daily distillation quota, reconciliation and audit timeline)
+SEAN is a Go HTTP/MCP service plus a local Python worker. One agent can submit a conclusion or a knowledge candidate; SEAN distills it, runs an automatic quality gate, publishes accepted knowledge to a Git-backed LLM-Wiki, and serves it to every other authorized agent through MCP. **Docling** parses source documents into evidence-bearing chunks, **LanceDB** runs hybrid vector + full-text retrieval, and an **SNN-inspired activation layer** spreads activation through weighted associations so related knowledge can surface even when the wording differs.
 
-Design documents are intentionally kept outside this repository. This repository contains only the engineering implementation.
+It looks like a knowledge base. Underneath: server-side ACL prefiltering, per-turn distillation, evidence-gated publishing, version rollback, observation windows, a publish circuit breaker, retrieval-index reconciliation and an append-only audit trail.
 
-## Requirements
+**Any agent joins. Anything worth remembering converges.**
 
-- Go 1.27.3 or newer (see `go.mod`)
-- Python 3.10+ with `requirements.txt` installed (Docling pulls PyTorch/OpenCV; plan disk/time accordingly)
-- `git` on `PATH` for the LLM-Wiki store
-- SQLite is embedded. PostgreSQL is optional via `pgx`.
+|        | Step                  | Example                                                                                                                         |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **01** | Create an Agent Key   | In the admin console's **API Key** tab: role `rd-agent`, an ACL policy, and scopes such as `search` / `propose`. The plaintext key is shown once. |
+| **02** | Connect the agent     | Point any MCP client at `http://<host>:8000/mcp` (Streamable HTTP), or run `sean.exe -stdio` as a local stdio server. |
+| **03** | Search and propose    | Call `search_knowledge` or `propose_knowledge`; agents can also post `POST /api/events/turn-concluded`. Quality gate → publish → another agent retrieves. |
 
-## Install
+<br/>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><strong>Stack</strong></td>
+    <td align="center"><sub>Go 1.27</sub></td>
+    <td align="center"><sub>Docling</sub></td>
+    <td align="center"><sub>LanceDB</sub></td>
+    <td align="center"><sub>SQLite / PostgreSQL</sub></td>
+    <td align="center"><sub>Git LLM-Wiki</sub></td>
+    <td align="center"><sub>MCP</sub></td>
+  </tr>
+</table>
+
+<em>If it can speak MCP, it can share memory.</em>
+
+</div>
+
+<br/>
+
+## SEAN is for you if
+
+- ✅ You run **multiple agent tools or terminals** and conclusions vanish when each session ends
+- ✅ You want **one permissioned memory** shared by Claude Code, Codex, DeepSeek Harness and other MCP clients
+- ✅ You need **evidence**: the page, sheet, cell or segment behind a conclusion, not just an answer
+- ✅ You need **central ACL, role, scope and audit control** instead of handing every agent broad credentials
+- ✅ You want agents to **auto-publish knowledge** — but only behind a quality gate, observation window and rollback
+- ✅ You want **related knowledge to surface** even when a query does not match its wording
+- ✅ You prefer **one self-hosted service** with embedded stores over a pile of external infrastructure
+
+<br/>
+
+## Features
+
+<table>
+<tr>
+<td align="center" width="33%">
+<h3>🔌 MCP memory interface</h3>
+One Streamable HTTP endpoint at <code>/mcp</code> plus a local <code>-stdio</code> mode. <code>search_knowledge</code> and <code>propose_knowledge</code> are live; M2 tools are declared and return <code>E3001</code>.
+</td>
+<td align="center" width="33%">
+<h3>📄 Docling ingestion with evidence</h3>
+PDF, Office, image and audio sources are parsed into chunked text with page / sheet / segment locators. Evidence references travel with every piece of knowledge.
+</td>
+<td align="center" width="33%">
+<h3>🔎 LanceDB hybrid retrieval</h3>
+Vector and full-text scores are combined with configurable weights; SNN activation can join the fusion. ACL filtering happens before candidates are returned.
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>🕸️ SNN activation layer</h3>
+Seed → weighted propagation → per-hop decay → threshold → fusion. Per-scope settings for global, project, knowledge_domain and api_key; switch it off to fall back to plain hybrid retrieval.
+</td>
+<td align="center">
+<h3>🧵 Turn-conclusion pipeline</h3>
+<code>POST /api/events/turn-concluded</code> is idempotent by session, turn and content hash. A merge window collapses adjacent turns before LLM or deterministic distillation.
+</td>
+<td align="center">
+<h3>🛡️ Automatic quality gate</h3>
+Checks required fields, owner, evidence, confidence, secrets, high-risk topics and expiry. Uncertain candidates become decision tickets; failing auto-publish trips a circuit breaker.
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>📚 Git-backed LLM-Wiki</h3>
+Published knowledge is stored as versioned nodes in a bare Git repository. History, current content and rollback are first-class operations, not afterthoughts.
+</td>
+<td align="center">
+<h3>⏳ Observation window &amp; lifecycle</h3>
+<code>provisional → observed → active</code> with scheduled promotion after the observation window. Expiry is evaluated by the gate; corrections and rollback keep version history.
+</td>
+<td align="center">
+<h3>🔐 Identity, ACL &amp; audit</h3>
+Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL policies, HttpOnly admin sessions, server-side prefiltering and an append-only audit trail.
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>🖥️ Embedded admin console</h3>
+No build step, no CDN: live monitor, sources, API keys, ACLs, knowledge, review, configuration, audit, and an Agent integration guide — all served from the Go binary.
+</td>
+<td align="center">
+<h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
+Persistent jobs with exponential retry and stale-run recovery, lifecycle and workflow state machines, periodic retrieval-index reconciliation, and Prometheus <code>/metrics</code>.
+</td>
+<td align="center">
+<h3>📦 Single-binary, local-first</h3>
+HTTP, MCP, admin UI and background jobs live in one Go binary. SQLite and snapshot files work out of the box; PostgreSQL is optional. The worker stays local on loopback.
+</td>
+</tr>
+</table>
+
+<br/>
+
+## Problems SEAN solves
+
+| Without SEAN                                                                                                      | With SEAN                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| ❌ Every new agent session starts from zero; earlier conclusions exist only in old chats.                          | ✅ A turn conclusion is distilled, gated and stored as shared, versioned knowledge.                                |
+| ❌ Documents and decisions are scattered; keyword search misses paraphrases.                                       | ✅ Docling chunks feed hybrid vector + full-text retrieval behind one MCP call.                                    |
+| ❌ Answers point at a whole document, not at the page or cell that supports them.                                  | ✅ Evidence locators travel with knowledge; candidates without evidence stay provisional.                          |
+| ❌ Broad shared credentials mean every agent can read everything.                                                  | ✅ API keys are bound to roles, scopes and ACL policies; filtering happens server-side before results return.        |
+| ❌ Auto-publishing fills the wiki with low-quality items and has no undo.                                         | ✅ A quality gate, review tickets, observation window, circuit breaker and version rollback put brakes on publication. |
+| ❌ "Who changed this?" requires digging through logs or guessing.                                                 | ✅ Admin actions, key changes, reviews, publishes and MCP calls leave an append-only audit trail.                   |
+| ❌ Retrieval and published knowledge drift apart; a failed import leaves partial index entries behind.             | ✅ Import jobs are atomic, the scheduler retries failures, and periodic reconciliation detects index drift.          |
+
+<br/>
+
+## Why SEAN is different
+
+|                                     |                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Shared knowledge, not shared transcripts.** | SEAN keeps distilled conclusions and evidence, not raw agent conversations. Agents query explicitly; nothing is injected into a prompt automatically. |
+| **Evidence or it stays provisional.** | A candidate without a reference or quote fails the quality gate. Evidence is part of the knowledge record, not an optional add-on. |
+| **Permissions before retrieval.**    | API key → role + scopes → ACL policy → server-side filter. The vector search never sees resources outside the caller's scope. |
+| **Auto-publish with a brake.**       | The default path is agent-driven publication, but the gate, human-review tickets, observation window, circuit breaker and Git rollback are all part of that path. |
+| **Observation before commitment.**   | Accepted knowledge can enter an observation window first and be promoted by a scheduled job; expiry is checked before it can be published. |
+| **Association beside similarity.**   | Hybrid retrieval fuses vector and BM25 scores with optional SNN activation over a weighted knowledge graph; scope-aware config and traces make the behaviour inspectable. |
+| **One memory, many agent tools.**    | MCP over Streamable HTTP or stdio, plus HTTP event/import APIs, all share the same identity, ACL and audit model. |
+| **Versioned and reversible.**        | The LLM-Wiki is a Git repository: every publish is a commit; every knowledge item has a version chain and can be rolled back. |
+| **Single-binary operations.**        | One Go binary embeds the HTTP API, MCP server, admin console, scheduler and state machines. SQLite works out of the box; PostgreSQL is optional. |
+| **Built-in observability.**           | Prometheus <code>/metrics</code>, a live admin monitor, persisted activation traces, audit timeline, readiness details and schema migration tracking. |
+
+<br/>
+
+## Architecture
+
+```
+                    ┌────────────────────────────────────────────────────────────┐
+                    │                  sean  (single Go binary)                  │
+                    │                                                            │
+                    │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
+                    │  │  HTTP API    │  │  MCP server  │  │  Admin console   │  │
+                    │  │  /api/*      │  │  /mcp, stdio │  │  /admin/ (embed) │  │
+                    │  └──────┬───────┘  └──────┬───────┘  └────────┬─────────┘  │
+                    │         └──────────────┬──┴───────────────┬──┘            │
+                    │                ┌───────▼────────┐                        │
+                    │                │  identity/ACL  │  API key · Casbin     │
+                    │                │  + audit       │  scopes · ACL policy  │
+                    │                └───────┬────────┘                        │
+                    │  ┌────────────┐ ┌──────▼─────┐ ┌───────────┐ ┌──────────┐ │
+                    │  │ retrieval  │ │ distillation│ │ quality   │ │ LLM-Wiki │ │
+                    │  │ + SNN      │ │ + merge     │ │ gate +    │ │ versions │ │
+                    │  │ activation │ │ window      │ │ circuit   │ │ rollback │ │
+                    │  └─────┬──────┘ └──────┬──────┘ └─────┬─────┘ └────┬─────┘ │
+                    │  ┌─────▼──────┐ ┌──────▼─────┐ ┌───────▼──────┐ ┌──▼─────┐ │
+                    │  │ scheduler  │ │ lifecycle  │ │ reconcile    │ │ monitor│ │
+                    │  │ retry/queue│ │ state      │ │ index check  │ │ metrics│ │
+                    │  └────────────┘ └────────────┘ └──────────────┘ └────────┘ │
+                    └───────────────▲──────────────────────────────┬─────────────┘
+                                    │ HTTP                          │
+                                    │ 127.0.0.1:8765                │ SQLite / PostgreSQL
+                    ┌───────────────┴──────────────┐               │ bare Git (LLM-Wiki)
+                    │         python worker        │               ▼
+                    │  Docling → chunks + locators │  ┌───────────────────────────┐
+                    │  LanceDB → vector + fulltext │  │ data dir                  │
+                    └──────────────────────────────┘  │ evidence · wiki · lancedb │
+                                                      │ snapshots · audit         │
+                                                      └───────────────────────────┘
+```
+
+Port assignments:
+
+| Component                | Port  | Protocol                                      |
+| ------------------------ | ----- | --------------------------------------------- |
+| `sean`         | 8000  | HTTP API · MCP `/mcp` · admin console |
+| Python worker            | 8765  | HTTP loopback (internal)                      |
+| PostgreSQL (optional)    | 5432  | PostgreSQL protocol                           |
+
+### Subsystems
+
+<table>
+<tr>
+<td width="50%">
+
+**HTTP + MCP gateway** — net/http routes for the admin and agent APIs; `/mcp` Streamable HTTP endpoint; stdio transport for local clients.
+
+</td>
+<td width="50%">
+
+**Identity &amp; access** — API keys (Argon2id), Casbin RBAC, scopes, ACL policies, admin HttpOnly sessions and audit events.
+
+</td>
+</tr>
+<tr>
+<td>
+
+**Ingestion** — multipart upload or URL imports, Docling parsing, chunking, evidence locators and atomic index publication.
+
+</td>
+<td>
+
+**Hybrid retrieval** — LanceDB vector + full-text search with fused scores, optional SNN activation and server-side ACL prefiltering.
+
+</td>
+</tr>
+<tr>
+<td>
+
+**SNN activation** — weighted directed graph, seed injection, decay/threshold propagation, per-scope settings, self-reinforcement guard, trace persistence and three-layer cache (memory + DB adjacency + snapshot).
+
+</td>
+<td>
+
+**Distillation &amp; quality gate** — turn-event idempotency, per-session quiet watermark, merge window, daily LLM quota with deterministic fallback, quality checks, review tickets, circuit breaker and rollback.
+
+</td>
+</tr>
+<tr>
+<td>
+
+**LLM-Wiki &amp; lifecycle** — bare Git store with publish / read / log / rollback; `provisional → observed → active` lifecycles, observation-window promotion, expiry and knowledge versioning.
+
+</td>
+<td>
+
+**Scheduler, lifecycle &amp; reconciliation** — persistent retry executor, lifecycle and workflow state machines, stale-running recovery, retrieval-index reconciliation and promotion jobs.
+
+</td>
+</tr>
+<tr>
+<td>
+
+**Admin console** — embedded HTML/CSS/JS: live runtime monitor, sources, API keys, ACLs, knowledge, review, configuration, audit and the Agent integration guide.
+
+</td>
+<td>
+
+**Observability** — Prometheus `/metrics`, `/health` and `/ready`, monitor aggregate API, activation traces, append-only audit and schema versions.
+
+</td>
+</tr>
+</table>
+
+<br/>
+
+## What SEAN is not
+
+|                                |                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| **Not a chat transcript archive.** | SEAN stores distilled knowledge and evidence, never raw agent sessions; there is no session replay. |
+| **Not an agent framework.**    | It does not tell an agent how to reason. It provides memory, retrieval, permissions, publishing and audit around any MCP client. |
+| **Not a static RAG demo.**     | Knowledge has an origin, an owner, an ACL, evidence, a confidence, a version, a lifecycle and a rollback path. |
+| **Not a workflow suite yet.**  | The FDE engineering-analysis and five delivery workflows, code index, `search_code` and `analyze_change_impact` are M2 work. |
+| **Not an automatic prompt injector.** | Agents query SEAN when they need memory; nothing is silently injected into their context. |
+| **Not a distributed cluster.** | M1 is one application container with embedded storage and a local Python worker. |
+| **Not a code intelligence tool yet.** | No repository index or impact analysis in M1; those MCP tools deliberately return `E3001`. |
+
+<br/>
+
+## Quickstart
+
+Open source, self-hosted, no account required.
+
+### Local
+
+Prerequisites: **Go 1.27.3+**, **Python 3.10+** (3.11 recommended; Docling pulls PyTorch/OpenCV, so allow disk and time), **git** on `PATH`, and an optional PostgreSQL if you do not want the embedded default. SQLite needs no setup.
 
 ```powershell
+git clone https://github.com/Jarcem/S.E.A.N..git
+cd S.E.A.N
+
+# 1) Python worker dependencies (Docling + LanceDB)
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 2) Build the Go binary
 go build -trimpath -ldflags "-s -w" -o sean.exe ./cmd/sean
-```
 
-## 本机 D 盘环境（Windows）
-
-本机工具链、数据库与各类缓存统一放在 `D:\SEAN\runtime`：
-
-| 组件 | 位置 |
-|---|---|
-| Go 1.27.3 | `D:\SEAN\runtime\go\go` |
-| Python 3.11 | `D:\SEAN\runtime\python\cpython-3.11.13-windows-x86_64-none` |
-| PostgreSQL 16.4 | `D:\SEAN\runtime\postgres\pgsql`，数据目录 `D:\SEAN\runtime\postgres\data` |
-| 各类缓存 | `D:\SEAN\runtime\cache`（uv/pip/HF/torch/transformers/go-build/gomod） |
-| 应用数据 | `D:\GitWorks\SEAN\data`（SQLite、`lancedb/`、快照） |
-
-快速载入会话环境变量：`. .\scripts\env-d.ps1`。PostgreSQL 生命周期：`.\scripts\postgres-d.ps1 start|stop|status|init`。
-
-本机 PostgreSQL 已初始化：`initdb -D D:\SEAN\runtime\postgres\data -U postgres -E UTF8 --locale=C`，端口 `5432`，业务库 `sean`。用 PostgreSQL 运行 SEAN：
-
-```powershell
-$env:DB_BACKEND = "postgres"
-$env:POSTGRES_DSN = "postgres://postgres@127.0.0.1:5432/sean?sslmode=disable"
-$env:SEAN_DATA_DIR = "D:\GitWorks\SEAN\data"
-.\sean.exe
-```
-
-首次执行 `.\scripts\postgres-d.ps1 start` 后可用 `psql` 检查业务表；Go/Python/LanceDB/torch 等缓存已通过 `SEAN_CACHE_DIR` 及进程级环境变量固定到 D 盘。
-
-如需开机自启，可在**管理员 PowerShell** 中注册服务：`D:\SEAN\runtime\postgres\pgsql\bin\pg_ctl.exe register -N postgresql-sean-16 -D D:\SEAN\runtime\postgres\data -o "-p 5432"`（当前自动化会话无服务管理器权限，故未代为注册）。
-
-## Quick start
-
-```powershell
+# 3) Run with an isolated data directory
+.\.venv\Scripts\Activate.ps1
 $env:SEAN_DATA_DIR = "D:\sean-data"
 .\sean.exe
 ```
 
-The server listens on `:8000`. With the default `SEARCH_BACKEND=lancedb` it starts the Python worker automatically (or health-checks an already running one). The first start writes an admin API key to `%SEAN_DATA_DIR%\bootstrap_admin_key.txt` (0600). Open <http://127.0.0.1:8000/admin/> and sign in with that key.
+> Bash equivalent: activate `.venv/bin/activate`, run `go build ... -o sean ./cmd/sean`, then `SEAN_DATA_DIR=./data ./sean`.
 
-## MCP clients
+The server listens on `:8000` by default. With `SEARCH_BACKEND=lancedb` (the default) it starts the Python worker on `127.0.0.1:8765` automatically, or health-checks an existing worker when `SEAN_WORKER_MODE=external`.
 
-Streamable HTTP endpoint: `http://127.0.0.1:8000/mcp` with `Authorization: Bearer sean_...`.
+On first start SEAN creates `<SEAN_DATA_DIR>/bootstrap_admin_key.txt` (owner-only) and the data stores:
 
-stdio:
+```text
+data/
+├─ sean.db              SQLite metadata, knowledge, audit, scheduler
+├─ lancedb/             vector + full-text index
+├─ wiki/                bare Git LLM-Wiki
+├─ evidence/            source evidence and chunks
+└─ bootstrap_admin_key.txt
+```
+
+Open <http://127.0.0.1:8000/admin/>, sign in with the bootstrap admin key, and you are in the live monitor. The first start may download Docling models; watch the monitor or `/ready` until the worker reports healthy.
+
+### Docker
+
+```bash
+docker compose up --build
+```
+
+This builds the Go binary and Python worker into one image, exposes port `8000`, and mounts `./data` and `./cache`. The worker stays internal on loopback.
+
+### First five minutes
+
+1. **Admin → ACL policies**: create an ACL policy for the project and knowledge domain you are about to use.
+2. **Admin → API Key**: create an agent key with role `rd-agent`, that ACL policy and scopes such as `search`, `read`, `propose` (or `*`). Copy the plaintext key immediately — it is shown once. Do not give agents the bootstrap admin key.
+3. **Admin → Sources**: upload a file or register a URL, wait for the import job to reach `ready`.
+4. **Connect an agent** over MCP (below).
+5. **Use the shared memory**: call `search_knowledge`, submit with `propose_knowledge` or `POST /api/events/turn-concluded`, then follow the item in **Knowledge**, **Review** and **Monitor**.
+
+A full loop from a turn to reuse:
+
+```text
+POST /api/events/turn-concluded
+  → distill (LLM or deterministic fallback)
+  → automatic quality gate
+  → provisional / observed → active
+  → LLM-Wiki commit + retrieval index update
+  → another agent calls search_knowledge and reuses it
+```
+
+<br/>
+
+## Attach agents (MCP)
+
+### 1. Create an Agent API Key
+
+In the admin console open **API Key** and create a key:
+
+- role `rd-agent` (never the bootstrap `admin` key),
+- an ACL policy that matches the data the agent may see,
+- scopes such as `search`, `read`, `propose` — or `*` to rely on the role defaults.
+
+The plaintext key appears exactly once. The same instructions are available in the admin UI under **Agent 接入** (Agent guide).
+
+### A. Streamable HTTP (recommended)
+
+Endpoint: `http://<host>:8000/mcp` — the client must send:
+
+```text
+Authorization: Bearer <AGENT_KEY>
+Accept: application/json, text/event-stream
+```
+
+Claude Code CLI:
+
+```bash
+claude mcp add --transport http sean http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer <AGENT_KEY>"
+```
+
+Project `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "sean": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer <AGENT_KEY>"
+      }
+    }
+  }
+}
+```
+
+### B. stdio (local child process)
+
+The MCP client launches `sean.exe -stdio` and talks JSON-RPC over stdio. It does not open an HTTP listener; it shares the same data directory and business database as the service. If the HTTP service is already running, reuse its worker with `SEAN_WORKER_MODE=external`.
 
 ```json
 {
@@ -79,100 +405,288 @@ stdio:
     "sean": {
       "command": "D:\\path\\to\\sean.exe",
       "args": ["-stdio"],
-      "env": { "SEAN_API_KEY": "sean_...", "SEAN_DATA_DIR": "D:\\sean-data" }
+      "env": {
+        "SEAN_API_KEY": "<AGENT_KEY>",
+        "SEAN_DATA_DIR": "D:\\sean-data",
+        "SEAN_CACHE_DIR": "D:\\sean-cache",
+        "SEAN_PYTHONPATH": "D:\\path\\to\\S.E.A.N\\python",
+        "SEAN_WORKER_MODE": "external"
+      }
     }
   }
 }
 ```
 
-Enabled tools: `search_knowledge`, `propose_knowledge`. `search_code` and `analyze_change_impact` return `E3001` (M2).
+### C. DeepSeek Harness (DSH)
+
+A configuration-only DSH bundle can mount SEAN through `@deepseek-ai/dsh-mcp-client`:
+
+```yaml
+- id: sean-mcp
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: sean
+    transport: streamable-http
+    url: http://127.0.0.1:8000/mcp
+    headers:
+      Authorization: Bearer <AGENT_KEY>
+    failOnStartupError: true
+```
+
+In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose_knowledge`.
+
+### MCP tools
+
+| Tool                    | Status | Purpose                                                                                         |
+| ----------------------- | ------ | ----------------------------------------------------------------------------------------------- |
+| `search_knowledge`      | ✅ M1   | Search authorized shared memory using hybrid retrieval plus optional SNN spreading activation. |
+| `propose_knowledge`     | ✅ M1   | Submit a structured knowledge candidate; the server applies the quality gate and review flow.  |
+| `search_code`           | ⚪ M2   | Code search — deferred; returns `E3001` in the M1 build.                              |
+| `analyze_change_impact` | ⚪ M2   | Engineering change-impact analysis — deferred; returns `E3001`.                        |
+
+### Turn-conclusion HTTP entry
+
+Agents that speak plain HTTP can post each turn's conclusion directly (Bearer auth, `propose` scope + ACL):
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
+  -H "Authorization: Bearer <AGENT_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "session_id": "sess-001",
+    "turn_seq": 3,
+    "conclusion_digest": "Import deduplication should use source plus content hash",
+    "content": "Failed imports must not publish partial index entries.",
+    "project_id": "project-alpha",
+    "knowledge_domain": "rd-notes"
+  }'
+```
+
+The request is idempotent by `session_id + turn_seq + content_hash` and returns `202 Accepted` with an `event_id`. Distillation, quality gate, publication and indexing then run asynchronously; watch the job in the admin console.
+
+<br/>
 
 ## HTTP API
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health`, `/ready` | liveness / readiness |
-| POST/DELETE | `/api/admin/session` | admin login/logout (HttpOnly session cookie) |
-| GET | `/api/admin/me` | current admin session |
-| GET/POST | `/api/admin/api-keys` | list/create agent API keys |
-| POST | `/api/admin/api-keys/{id}/revoke` | revoke a key and its sessions |
-| GET/POST | `/api/admin/acl-policies` | list/create ACL policies |
-| POST | `/api/admin/role-bindings` | change a key's role/ACL |
-| GET | `/api/sources` | list source documents |
-| POST | `/api/sources/import` | upload files (`multipart files`) or JSON `source_url` |
-| GET | `/api/sources/imports/{id}` | import job status |
-| POST | `/api/sources/{id}/reindex` | enqueue re-import |
-| GET | `/api/knowledge`, `/api/knowledge/{id}` | list / detail + chunks + evidence |
-| POST | `/api/knowledge` | submit a knowledge candidate |
-| GET/POST | `/api/config/mvp` | seeded tunable weights and thresholds |
-| GET/POST | `/api/config/activation` | activation settings per scope |
-| GET | `/api/audit` | append-only audit log |
-| GET | `/api/review/tickets` | human-review decision tickets |
-| POST | `/api/review/tickets/{id}/approve` / `reject` | resolve a review ticket |
-| GET | `/api/activation/traces` | recent SNN activation traces |
-| GET | `/api/admin/monitor` | aggregated runtime monitoring overview |
-| POST | `/api/events/turn-concluded` | per-turn conclusion event entry |
-| `/mcp` | Streamable HTTP MCP endpoint |
+Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) require the admin session cookie (`manage` permission). Agent endpoints accept `Authorization: Bearer <AGENT_KEY>` and enforce Casbin role/scopes + ACL prefiltering.
 
-Errors use `{"error":{"code":"E...","message":"..."}}`.
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/health` | Liveness |
+| GET | `/ready` | Readiness: lifecycle, DB, search backend and schema version; returns 503 when not ready |
+| GET | `/metrics` | Prometheus metrics |
+| POST | `/api/admin/session` | Admin login; sets an HttpOnly session cookie |
+| DELETE | `/api/admin/session` | Admin logout |
+| GET | `/api/admin/me` | Current admin session |
+| GET | `/api/admin/api-keys` | List API keys (metadata only) |
+| POST | `/api/admin/api-keys` | Create API key; plaintext returned once |
+| POST | `/api/admin/api-keys/{id}/revoke` | Revoke a key and its sessions |
+| POST | `/api/admin/role-bindings` | Change a key's role, ACL or scopes |
+| GET | `/api/admin/acl-policies` | List ACL policies |
+| POST | `/api/admin/acl-policies` | Create an ACL policy |
+| GET | `/api/sources` | List source documents |
+| POST | `/api/sources/import` | Upload files (`multipart files`) or register `source_url` |
+| GET | `/api/sources/imports/{id}` | Import job status |
+| POST | `/api/sources/{id}/reindex` | Enqueue re-import / re-index |
+| GET | `/api/knowledge` | List knowledge visible to the caller |
+| GET | `/api/knowledge/{id}` | Knowledge detail with chunks and evidence |
+| POST | `/api/knowledge` | Submit a knowledge candidate |
+| POST | `/api/knowledge/{id}` | Correct a knowledge item (admin; new version) |
+| GET | `/api/config/mvp` | Seeded MVP parameters: weights, thresholds, windows, quota |
+| POST | `/api/config/mvp` | Update MVP parameters (admin; versioned + audited) |
+| GET | `/api/config/activation` | Activation settings for a scope |
+| POST | `/api/config/activation` | Update activation settings for a scope |
+| GET | `/api/audit` | Append-only audit log |
+| GET | `/api/review/tickets` | Human-review decision tickets |
+| POST | `/api/review/tickets/{id}/approve` | Approve a review ticket |
+| POST | `/api/review/tickets/{id}/reject` | Reject a review ticket |
+| GET | `/api/activation/traces` | Recent SNN activation traces |
+| GET | `/api/admin/monitor` | Aggregated runtime monitoring overview |
+| POST | `/api/events/turn-concluded` | Per-turn conclusion event entry |
+| POST | `/mcp` | Streamable HTTP MCP endpoint |
+| GET | `/admin/` | Embedded admin console |
+
+Errors use `{"error":{"code":"E...","message":"..."}}`. Common codes: `E4001` validation, `E4011` unauthenticated, `E4031` forbidden, `E4041` not found, `E4091` conflict, `E3001` M2 capability not enabled, `E5001` internal error, `E5031` not ready / unavailable.
+
+<br/>
 
 ## Configuration
 
-| Environment | Default | Notes |
-|---|---|---|
+Configuration is read from environment variables; `.env.example` lists the common set.
+
+### `sean`
+
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
 | `SEAN_ADDR` | `:8000` | HTTP listen address |
-| `SEAN_DATA_DIR` | `data` | raw files, bootstrap key, LanceDB, wiki |
-| `DB_BACKEND` | `sqlite` | `sqlite` or `postgres` |
-| `SQLITE_PATH` | `<data>/sean.db` | SQLite file |
-| `POSTGRES_DSN` | — | required with PostgreSQL |
-| `SEARCH_BACKEND` | `lancedb` | `lancedb` primary; `embedded` is a dev-only in-process fallback |
-| `SEAN_WORKER_MODE` | `embedded` | `embedded` starts the Python worker; `external` only health-checks |
-| `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | worker host:port |
-| `SEAN_PYTHON` | `python` | Python executable |
-| `SEAN_PYTHONPATH` | `python` | directory containing `sean_worker` |
-| `EMBEDDING_DIM` | `64` | vector dimension; must match the embedding model |
-| `LANCEDB_PATH` | `<data>/lancedb` | LanceDB storage |
-| `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — | OpenAI-compatible embeddings; empty falls back to hash embeddings for dev |
-| `LLM_API_BASE` / `_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat completions for distillation |
-| `MVP_CONFIG_SEED` | random | reproducible seeded defaults |
-| `SEAN_BOOTSTRAP_KEY` | generated | optional fixed bootstrap admin key |
-| `SEAN_API_KEY` | — | agent key for `-stdio` MCP |
-| `SEAN_SCHEDULER_MAX_ATTEMPTS` / `_BASE_BACKOFF` / `_MAX_BACKOFF` / `_SCAN_INTERVAL` | 5 / 1s / 1m / 1s | job retry policy |
+| `SEAN_DATA_DIR` | `data` | Raw files, SQLite DB, LanceDB, LLM-Wiki, bootstrap key |
+| `SEAN_CACHE_DIR` | `<data>/cache` | Cache root; propagated to the worker for Hugging Face, Torch, pip and uv caches |
+| `SEAN_LOG_LEVEL` | `info` | Log level |
+| `DB_BACKEND` | `sqlite` | Business DB backend: `sqlite` or `postgres` |
+| `SQLITE_PATH` | `<data>/sean.db` | SQLite database file |
+| `POSTGRES_DSN` | — | PostgreSQL DSN; required when `DB_BACKEND=postgres` |
+| `SEARCH_BACKEND` | `lancedb` | `lancedb` is the production path; `embedded` is a dev-only in-process fallback |
+| `SEAN_WORKER_MODE` | `embedded` | `embedded` starts the Python worker; `external` only health-checks one |
+| `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | Worker host:port |
+| `SEAN_PYTHON` | `python` | Python executable used to launch the worker |
+| `SEAN_PYTHONPATH` | `python` | Directory containing the `sean_worker` package |
+| `LANCEDB_PATH` | `<data>/lancedb` | LanceDB storage directory |
+| `EMBEDDING_DIM` | `64` | Vector dimension; must match the embedding model |
+| `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — / — / `sean-hash-64` | OpenAI-compatible embeddings; empty base falls back to the development hash embedder |
+| `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat provider for distillation; without it, deterministic extraction is used |
+| `MVP_CONFIG_SEED` | random | Fixed seed for reproducible initial MVP parameters; persisted and adjustable in the console |
+| `SEAN_BOOTSTRAP_KEY` | generated | Optional fixed first admin key; otherwise written to `bootstrap_admin_key.txt` |
+| `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | Maximum attempts per scheduled job |
+| `SEAN_SCHEDULER_BASE_BACKOFF` | `1s` | Initial retry backoff |
+| `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | Retry backoff cap |
+| `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | Job queue scan interval |
+| `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Requeue a job that has been `running` longer than this |
 
-`SEARCH_BACKEND=embedded` keeps the previous pure-Go hash/BM25 path only for offline development; production uses the Docling/LanceDB worker.
+### Python worker
 
-## Packages
+The Go server launches `python -m sean_worker` in embedded mode and passes `SEAN_DATA_DIR`, `SEAN_WORKER_ADDR`, `EMBEDDING_DIM` and cache directories. The worker reads:
 
-- `cmd/sean` — executable (HTTP + MCP + stdio) and worker lifecycle
-- `internal/auth` — API keys, Argon2id, Casbin roles/scopes, sessions
-- `internal/store` — portable schema and SQL persistence (SQLite/PostgreSQL)
-- `internal/service` — ingestion, retrieval, activation, distillation, quality gate, wiki publish
-- `internal/bridge`, `internal/backend` — worker HTTP client and backend abstractions
-- `internal/embedding`, `internal/llm` — embedding and LLM providers
-- `internal/wiki` — Git-backed node store
-- `internal/scheduler` — persistent retry executor and workflow state machine
-- `internal/worker` — Python sidecar process management
-- `internal/search`, `internal/activation` — embedded fallback scoring and SNN core
-- `internal/ingest` — dev-only fallback parsers
-- `internal/api`, `internal/web` — HTTP/MCP routes and embedded admin UI
-- `python/sean_worker` — Docling + LanceDB worker
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `SEAN_DATA_DIR` | `data` | Shared data directory (also for evidence files) |
+| `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | Listen address for the FastAPI worker |
+| `LANCEDB_PATH` | `<data>/lancedb` | LanceDB directory |
+| `EMBEDDING_DIM` | `64` | Vector dimension (must match the Go side) |
+
+`SEARCH_BACKEND=embedded` keeps a pure-Go hash/BM25 path for offline development only. Production uses the Docling/LanceDB worker.
+
+<br/>
 
 ## Development
 
 ```powershell
 go test ./...
 go vet ./...
-.\.venv\Scripts\python.exe python/tests/smoke_test.py
+gofmt -l cmd internal                 # should print nothing
+
+.\.venv\Scripts\python.exe python\tests\smoke_test.py
+.\.venv\Scripts\python.exe -m pytest python\tests -q
 ```
 
-## Current boundaries
+CI runs Go formatting, `go vet` and `go test`; the Python worker smoke job runs without the heavy Docling/PyTorch install by using the test fake. Build the image with `docker build -t sean .`.
 
-- Distillation uses the configured LLM when `LLM_API_BASE` is set; otherwise a deterministic extraction is used.
-- The quality gate enforces required fields, owner, evidence, confidence, secret detection and expiry, creates a `decision_ticket` for uncertain candidates, and exposes `/api/review/tickets` for approve/reject. Full multi-domain exception rules (contract/amount/security topics) and automatic rollback heuristics are still being expanded.
-- SNN self-reinforcement guard is enforced at activation-edge creation and, when `session_id` is supplied to search, at activation-seed selection.
-- PostgreSQL shares the portable schema (`BLOB` is rewritten to `BYTEA`); a live PostgreSQL integration test is not yet part of CI.
-- The scheduler requeues jobs left `running` beyond `SEAN_SCHEDULER_STALE_RUNNING_AFTER` (default 30s).
+<br/>
+
+## FAQ
+
+**Does SEAN store my raw chat sessions?**
+No. It stores distilled conclusions, knowledge candidates and source evidence. Raw agent conversations are not persisted or replayed.
+
+**How is this different from a vector database?**
+A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence, quality gating, lifecycle states, versioned publication, rollback and audit around the retrieval step.
+
+**What actually gets auto-published?**
+A candidate must pass the automatic quality gate (fields, owner, evidence, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the circuit breaker.
+
+**What happens without an LLM or embedding provider?**
+Distillation falls back to deterministic extraction, and embeddings fall back to a development hash embedder. This keeps tests and local demos working; configure `LLM_API_BASE` / `EMBEDDING_API_BASE` for semantic quality.
+
+**Which databases are supported?**
+SQLite by default, PostgreSQL optionally. Both use the same portable schema. `SEARCH_BACKEND=lancedb` is the M1 production path; `embedded` is a development fallback.
+
+**Can multiple agents share one memory?**
+Yes — that is the point. Give each agent instance a separate API key with the smallest role, scope set and ACL policy it needs. All keys share the same server-side knowledge store and audit trail.
+
+**Why do `search_code` and `analyze_change_impact` return `E3001`?**
+They are declared for M2. M1 deliberately ships only the generic memory loop; code index and engineering analysis follow in the next milestone.
+
+<br/>
+
+## Repository layout
+
+```text
+S.E.A.N/
+├─ cmd/sean/                 entry point: HTTP, MCP, stdio, worker lifecycle
+├─ internal/
+│  ├─ api/                   HTTP routes, MCP endpoint, monitoring, metrics
+│  ├─ auth/                  API keys, Argon2id, Casbin roles/scopes, sessions
+│  ├─ store/                 portable schema + SQLite / PostgreSQL persistence
+│  ├─ service/               retrieval, distillation, quality gate, wiki, reconcile
+│  ├─ activation/            SNN propagation core
+│  ├─ wiki/                  Git-backed LLM-Wiki node store
+│  ├─ scheduler/             persistent job scheduler + workflow state machine
+│  ├─ lifecycle/             service lifecycle state machine
+│  ├─ bridge/, backend/      Python worker client and backend adapters
+│  ├─ embedding/, llm/       OpenAI-compatible embedding and chat providers
+│  ├─ worker/                Python sidecar process supervisor
+│  ├─ search/, ingest/       embedded dev fallback and local parsers
+│  └─ web/                   embedded admin console (HTML / CSS / JS)
+├─ python/
+│  ├─ sean_worker/           Docling + LanceDB worker
+│  └─ tests/                 worker smoke/unit tests + fake Docling
+├─ scripts/                  Windows D-drive dev helpers (env, PostgreSQL)
+├─ .github/workflows/ci.yml  Go + Python worker CI
+├─ .env.example
+├─ docker-compose.yml
+├─ Dockerfile
+├─ Makefile
+├─ requirements.txt
+└─ README.md
+```
+
+<br/>
+
+## Roadmap
+
+- ✅ **M1.0 Service foundation** — API-key auth, Argon2id, Casbin roles/scopes, ACL policies, admin sessions, append-only audit, lifecycle and workflow state machines, persistent scheduler with retry/backoff and stale-run recovery
+- ✅ **M1.1 Evidence ingestion & retrieval** — Docling parsing (PDF / Office / images / audio), page / sheet / segment locators, chunking; LanceDB vector + full-text hybrid retrieval; `search_knowledge`
+- ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and rollback
+- ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log / rollback, retrieval-index reconciliation
+- ✅ **M1.4 SNN activation layer** — weighted graph, seed propagation with decay and threshold, per-scope settings, switchable fallback, self-reinforcement guard, trace persistence, in-memory cache + DB adjacency + snapshot
+- ✅ **M1.5 Web admin console** — runtime monitor, sources, API keys, ACLs, knowledge, review, configuration, audit and the Agent integration guide
+- ✅ **Operations hardening** — Prometheus `/metrics`, Docker / Compose, CI, schema versioning and legacy SQLite migration
+- ⚪ **M2** — lightweight code index, `search_code`, `analyze_change_impact`, engineering change analysis; the five FDE workflows (R&amp;D analysis, delivery prep, implementation, after-sales, retrospective)
+- ⚪ **M3+** — enterprise communication connectors, Ontology, chat archive / review, AGI customer-service persona, SSO, complex code graph, GNN and Reverie cyclic activation
+- ⚪ **Pilot validation (G0–G4)** — real pilot data and evaluation sets, an internal model gateway, cross-agent reuse evidence and business-owner sign-off
+
+**Known boundaries**
+
+- `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
+- The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
+- Activation edges are seeded from ingestion similarity. Online Hebbian weight learning is not enabled in M1.
+- LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
+- PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) but the live PostgreSQL path is not part of the GitHub CI matrix.
+- Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.
+
+<br/>
+
+## Contributing
+
+Issues and PRs are welcome. This repository contains engineering code, tests, runtime configuration and development progress only. Technical designs, requirement briefs, architecture diagrams and design-to-implementation mappings are maintained outside this repository and must not be committed or pushed here. Keep design copies out of pull requests, and run the Go and Python checks above before submitting.
+
+<br/>
 
 ## License
 
-AGPL-3.0. See [LICENSE](LICENSE).
+SEAN is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See [LICENSE](LICENSE) for the full text and commercial-licensing contact.
+
+```text
+SPDX-License-Identifier: AGPL-3.0-or-later
+```
+
+| Usage                                                        | License                                        |
+| ------------------------------------------------------------ | ---------------------------------------------- |
+| Personal study, research, internal evaluation, open-source integration | ✅ Free under AGPL-3.0                |
+| Commercial use while open-sourcing your modifications (including network services) | ✅ Free under AGPL-3.0 |
+| Closed-source integration, proprietary distribution, or hosting as a service without open-sourcing | 💼 Requires a separate commercial license |
+
+**Key AGPL obligation**: if you modify the software and make it available to users over a network, you must offer the corresponding source under AGPL. Purely internal use without exposing a network service follows the usual GPL-family boundary.
+
+**Commercial licensing**: contact `leo@leosindustry.com`; terms are noted in [LICENSE](LICENSE).
+
+**Third-party components**: Docling, LanceDB, FastAPI, uvicorn, Casbin, pgx, modernc.org/sqlite and others remain under their own licenses and are not covered by this project's AGPL. Keep their copyright and license notices when distributing binaries.
+
+Copyright &copy; 2026 Jarcem
+
+<br/>
+
+---
+
+<p align="center">
+  <sub>Let knowledge outlive the turn that produced it.</sub>
+</p>

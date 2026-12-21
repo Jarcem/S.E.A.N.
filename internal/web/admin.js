@@ -2825,8 +2825,13 @@
     var pctText = (Math.round(pct * 10) / 10) + '%';
     var tone = pct >= 90 ? 'danger' : (pct >= 70 ? 'warn' : 'info');
     var date = s(budget.date);
+    var budgetLink = el('a', { class: 'text-link monitor-card-link' }, '调整上限');
+    budgetLink.href = '#config';
+    var budgetHeadRight = el('span', { class: 'toolbar' },
+      date ? el('span', { class: 'chip' }, date) : null,
+      budgetLink);
     var card = el('section', { class: 'card', id: 'monitor-budget', 'aria-label': '每日提炼次数' },
-      el('div', { class: 'card-head' }, el('h2', null, '每日提炼次数'), date ? el('span', { class: 'chip' }, date) : null));
+      el('div', { class: 'card-head' }, el('h2', null, '每日提炼次数'), budgetHeadRight));
     if (limit <= 0) {
       card.appendChild(el('p', { class: 'empty' }, '尚未设置每日提炼次数上限（0 表示不限制）。'));
       return card;
@@ -2842,7 +2847,7 @@
     card.appendChild(el('div', { class: 'budget-meta' },
       el('span', null, '已用 ' + monitorCountText(used) + ' 次'),
       el('span', null, '剩余 ' + monitorCountText(remaining) + ' 次')));
-    card.appendChild(el('p', { class: 'field-hint' }, '仅统计实际调用 LLM 的提炼次数；达到上限后回退为本地确定性提炼，按 UTC 日统计。'));
+    card.appendChild(el('p', { class: 'field-hint' }, '仅统计实际调用 LLM 的提炼次数；达到上限后回退为本地确定性提炼，按 UTC 日统计。可在「配置」页动态调整上限，保存后即时生效。'));
     return card;
   }
 

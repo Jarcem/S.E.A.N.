@@ -2577,9 +2577,9 @@
 
   // ---------- 状态条 ----------
   function monitorFact(label, value) {
-    return el('div', { class: 'monitor-fact' },
-      el('dt', null, label),
-      el('dd', null, value === undefined || value === null || value === '' ? '—' : value));
+    return el('div', { class: 'meta-item' },
+      el('span', { class: 'meta-label' }, label),
+      el('div', { class: 'meta-value' }, value === undefined || value === null || value === '' ? '—' : value));
   }
 
   function renderMonitorStatus(m) {
@@ -2588,14 +2588,8 @@
     var stateKey = stateRaw.toUpperCase();
     var stateTone = MONITOR_STATE_TONE[stateKey] || 'neutral';
     var stateDesc = MONITOR_STATE_DESC[stateKey] || '';
-    var stateBlock = el('div', { class: 'monitor-state-block' },
-      el('span', { class: 'monitor-status-label' }, '服务状态'),
-      el('div', { class: 'monitor-state-row' },
-        el('span', { class: 'monitor-state-dot tone-' + stateTone, 'aria-hidden': 'true' }),
-        el('span', { class: 'monitor-state-value' }, stateRaw || '—'),
-        stateDesc ? el('span', { class: 'monitor-state-desc' }, stateDesc) : null));
-    var reason = s(svc.reason).trim();
-    if (reason) stateBlock.appendChild(el('p', { class: 'monitor-state-reason' }, '原因：' + reason));
+    var stateText = stateRaw || '—';
+    if (stateDesc) stateText += ' · ' + stateDesc;
 
     var uptimeRaw = svc.uptime_seconds;
     if (uptimeRaw === undefined || uptimeRaw === null || uptimeRaw === '') {
@@ -2610,7 +2604,7 @@
     else if (svc.worker_ok === false) workerNode = badge('异常', 'danger');
     else workerNode = badge('未上报', 'neutral', '服务端未返回 worker_ok（可能未启用独立 Worker）');
 
-    var facts = el('dl', { class: 'monitor-facts' },
+    var facts = el('div', { class: 'meta-grid' },
       monitorFact('数据库', s(svc.db_backend) || '—'),
       monitorFact('检索后端', s(svc.search_backend) || '—'),
       monitorFact('Schema 版本', svc.schema_version !== undefined && svc.schema_version !== null ? 'v' + s(svc.schema_version) : '—'),
@@ -2618,10 +2612,14 @@
       monitorFact('Worker 健康', workerNode),
       monitorFact('服务版本', s(svc.version) || '—'));
 
-    var status = el('section', { class: 'monitor-status', id: 'monitor-status', 'aria-label': '服务状态' }, stateBlock, facts);
+    var card = el('section', { class: 'card', id: 'monitor-status', 'aria-label': '服务状态' },
+      el('div', { class: 'card-head' }, el('h2', null, '服务状态'), badge(stateText, stateTone)),
+      facts);
+    var reason = s(svc.reason).trim();
+    if (reason) card.appendChild(el('p', { class: 'field-hint' }, '状态说明：' + reason));
     var workerError = s(svc.worker_error).trim();
-    if (workerError) status.appendChild(el('p', { class: 'monitor-worker-error', role: 'alert' }, 'Worker 错误：' + workerError));
-    return status;
+    if (workerError) card.appendChild(el('p', { class: 'monitor-worker-error', role: 'alert' }, 'Worker 错误：' + workerError));
+    return card;
   }
 
   // ---------- KPI ----------
@@ -2744,7 +2742,7 @@
     }
     var queueCard = el('section', { class: 'card', id: 'monitor-queue-bars', 'aria-label': '任务与队列分布' }, queueChildren);
 
-    return el('div', { class: 'monitor-dist-grid' }, knowledgeCard, queueCard);
+    return el('div', { class: 'grid-2' }, knowledgeCard, queueCard);
   }
 
   // ---------- SNN 激活层 ----------
@@ -2986,17 +2984,18 @@
       renderLoadError(root, '运行监控响应为空或格式无法识别。', function () { loadMonitor(); });
       return;
     }
-    var grid = el('div', { class: 'kpi-grid', id: 'monitor-kpis' }, renderMonitorKpis(m));
-    var ops = el('div', { class: 'monitor-ops-grid' },
-      renderMonitorActivation(m),
-      el('div', { class: 'monitor-stack' },
-        renderMonitorGate(m), renderMonitorBudget(m), renderMonitorReconcile(m)));
+    var kpiSection = el('section', { class: 'card', id: 'monitor-metrics', 'aria-label': '关键指标' },
+      el('div', { class: 'card-head' },
+        el('h2', null, '关键指标'),
+        el('span', { class: 'muted small' }, '进程内计数器，服务重启后归零')),
+      el('div', { class: 'kpi-grid', id: 'monitor-kpis' }, renderMonitorKpis(m)));
     root.setAttribute('aria-busy', 'false');
     root.replaceChildren(
       renderMonitorStatus(m),
-      grid,
+      kpiSection,
       renderMonitorDistributions(m),
-      ops,
+      el('div', { class: 'grid-2' }, renderMonitorActivation(m), renderMonitorGate(m)),
+      el('div', { class: 'grid-2' }, renderMonitorBudget(m), renderMonitorReconcile(m)),
       renderMonitorTraces(m),
       renderMonitorAudit(m));
   }

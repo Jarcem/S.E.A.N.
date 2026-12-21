@@ -86,6 +86,7 @@ type QualityDecision struct {
 }
 
 var secretLike = regexp.MustCompile(`(?i)(api[_-]?key|access[_-]?token|secret|password|passwd|authorization)\s*[:=]\s*[^\s]{8,}`)
+var highRiskTopics = regexp.MustCompile(`(?i)(合同|报价|quotation|价格|pricing|金额|amount|预算|budget|财务|financial|付款|payment|安全漏洞|security vulnerability|cve-|个人信息|personal data|pii|身份证|手机号|bank account)`)
 
 // EvaluateQualityGate is the M1 automatic quality gate. It is intentionally
 // conservative: anything uncertain stays provisional and is not auto-published.
@@ -127,6 +128,9 @@ func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold flo
 	}
 	if secretLike.MatchString(k.Title + "\n" + k.Summary) {
 		add("possible secret/credential content must be human-reviewed")
+	}
+	if highRiskTopics.MatchString(k.Title + "\n" + k.Summary) {
+		add("high-risk topic (contract/price/finance/security/PII) must be human-reviewed")
 	}
 	if k.ValidTo != nil {
 		if t, err := time.Parse(time.RFC3339Nano, *k.ValidTo); err == nil && t.Before(time.Now().UTC()) {

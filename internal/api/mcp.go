@@ -19,6 +19,7 @@ type mcpSearchKnowledgeArgs struct {
 	ProjectID         string `json:"project_id,omitempty"`
 	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
 	PostID            string `json:"post_id,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
@@ -30,7 +31,7 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		if !s.can(p, "knowledge/*", "search", "search_knowledge") {
 			return nil, nil, errors.New("E4031: no permission to search knowledge")
 		}
-		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled}, s.allowedACLIDs(p))
+		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled}, s.allowedACLIDs(p))
 		if err != nil {
 			return nil, nil, err
 		}

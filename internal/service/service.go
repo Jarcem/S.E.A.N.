@@ -196,6 +196,11 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			if i >= 20 {
 				break
 			}
+			if acfg.SelfReinforcementGuard && opts.SessionID != "" {
+				if kk, err := s.St.GetKnowledge(ctx, id); err == nil && kk.SourceSessionID != "" && kk.SourceSessionID == opts.SessionID {
+					continue
+				}
+			}
 			seeds = append(seeds, activationSeed{ID: id, Activation: 1.0})
 		}
 		lit := propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := best[id]; return ok })
@@ -281,6 +286,11 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		for i, r := range base {
 			if i >= 20 {
 				break
+			}
+			if acfg.SelfReinforcementGuard && opts.SessionID != "" {
+				if v, ok := byID[r.KnowledgeID]; ok && v.Knowledge.SourceSessionID != "" && v.Knowledge.SourceSessionID == opts.SessionID {
+					continue
+				}
 			}
 			seeds = append(seeds, activationSeed{ID: r.KnowledgeID, Activation: 1.0})
 		}

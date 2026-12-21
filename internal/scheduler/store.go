@@ -214,6 +214,20 @@ func (s *Store) MarkFailed(ctx context.Context, id, lastErr string) error {
 	return nil
 }
 
+// RequeueStaleRunning returns jobs stuck in running for longer than olderThan
+// back to pending with an immediate next_run_at, so a job abandoned by an
+// abrupt process exit can be retried. It returns the number requeued.
+func (s *Store) RequeueStaleRunning(ctx context.Context, olderThan time.Duration, now time.Time) (int, error) {
+	cutoff := now.Add(-olderThan)
+	res, err := s.exec(ctx, "UPDATE scheduler_job SET status='pending', last_error=?, next_run_at=?, updated_at=? WHERE status='running' AND updated_at <= ?",
+		"scheduler: requeued stale running job", formatTime(now), formatTime(now), formatTime(cutoff))
+	if err != nil {
+		return 0, fmt.Errorf("scheduler: requeue stale running: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // ListRunnable returns pending jobs whose next_run_at is at or before now,
 // ordered by next_run_at then id.
 func (s *Store) ListRunnable(ctx context.Context, now time.Time) ([]Job, error) {

@@ -66,6 +66,9 @@ type Config struct {
 	MaxBackoff time.Duration
 	// ScanInterval is how often the executor polls for runnable jobs. Default 1s.
 	ScanInterval time.Duration
+	// StaleRunningAfter is how long a job may remain running before it is
+	// requeued as pending after an abrupt process exit. Default 30s.
+	StaleRunningAfter time.Duration
 	// Now returns the current time; injectable for tests. Defaults to time.Now.
 	Now func() time.Time
 }
@@ -170,6 +173,11 @@ func (e *Executor) Run(ctx context.Context) error {
 	t := time.NewTicker(e.cfg.ScanInterval)
 	defer t.Stop()
 	for {
+		if n, err := e.store.RequeueStaleRunning(ctx, e.cfg.StaleRunningAfter, e.now()); err != nil {
+			e.logf("scheduler: requeue stale: %v", err)
+		} else if n > 0 {
+			e.logf("scheduler: requeued %d stale running job(s)", n)
+		}
 		if _, err := e.ProcessOnce(ctx); err != nil {
 			e.logf("scheduler: scan: %v", err)
 		}

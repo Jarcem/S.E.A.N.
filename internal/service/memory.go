@@ -256,6 +256,13 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, []domain.Evidence{ev}, "key:"+task.APIKeyID); err != nil {
 		return s.failDistill(ctx, task, err)
 	}
+	if k.Status == "active" {
+		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
+			return s.failDistill(ctx, task, err)
+		}
+	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+task.APIKeyID); err != nil {
+		return s.failDistill(ctx, task, err)
+	}
 	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 	if k.Status == "active" {
 		if err := s.publishWiki(ctx, k); err != nil {
@@ -351,6 +358,13 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	}
 	ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: id, ChunkIndex: 0, Content: k.Summary, ContentHash: sha256Hex([]byte(k.Summary)), Embedding: vec, ACLPolicyID: aclPolicyID}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, evs, "key:"+apiKeyID); err != nil {
+		return ProposeResult{}, err
+	}
+	if k.Status == "active" {
+		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
+			return ProposeResult{}, err
+		}
+	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+apiKeyID); err != nil {
 		return ProposeResult{}, err
 	}
 	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})

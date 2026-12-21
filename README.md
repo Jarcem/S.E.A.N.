@@ -137,10 +137,10 @@ go vet ./...
 ## Current boundaries
 
 - Distillation uses the configured LLM when `LLM_API_BASE` is set; otherwise a deterministic extraction is used.
-- The quality gate enforces required fields, evidence, confidence, secret detection and expiry, plus a review decision ticket path; full multi-domain exception rules and auto-rollback heuristics are still being expanded.
-- SNN self-reinforcement guard is configurable but not yet enforced at retrieval time.
+- The quality gate enforces required fields, owner, evidence, confidence, secret detection and expiry, creates a `decision_ticket` for uncertain candidates, and exposes `/api/review/tickets` for approve/reject. Full multi-domain exception rules (contract/amount/security topics) and automatic rollback heuristics are still being expanded.
+- SNN self-reinforcement guard is enforced at activation-edge creation and, when `session_id` is supplied to search, at activation-seed selection.
 - PostgreSQL shares the portable schema (`BLOB` is rewritten to `BYTEA`); a live PostgreSQL integration test is not yet part of CI.
-- The scheduler does not yet requeue jobs left `running` after an abrupt process exit.
+- The scheduler requeues jobs left `running` beyond `SEAN_SCHEDULER_STALE_RUNNING_AFTER` (default 30s).
 
 ## License
 

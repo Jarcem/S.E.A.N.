@@ -169,3 +169,18 @@ type AuditPage struct {
 	Items []AuditEvent `json:"items"`
 	Next  string       `json:"next_cursor,omitempty"`
 }
+
+// DecisionTicket is a human-review request created when the automatic quality
+// gate cannot publish a knowledge candidate on its own.
+type DecisionTicket struct {
+	ID          string `json:"id"`
+	KnowledgeID string `json:"knowledge_id"`
+	Kind        string `json:"kind"`
+	Reason      string `json:"reason"`
+	Status      string `json:"status"`
+	CreatedBy   string `json:"created_by,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	DecidedAt   string `json:"decided_at,omitempty"`
+	DecidedBy   string `json:"decided_by,omitempty"`
+	Note        string `json:"note,omitempty"`
+}

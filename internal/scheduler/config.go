@@ -9,10 +9,11 @@ import (
 // DefaultConfig returns the executor's documented defaults.
 func DefaultConfig() Config {
 	return Config{
-		MaxAttempts:  5,
-		BaseBackoff:  time.Second,
-		MaxBackoff:   time.Minute,
-		ScanInterval: time.Second,
+		MaxAttempts:       5,
+		BaseBackoff:       time.Second,
+		MaxBackoff:        time.Minute,
+		ScanInterval:      time.Second,
+		StaleRunningAfter: 30 * time.Second,
 	}
 }
 
@@ -31,6 +32,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ScanInterval <= 0 {
 		c.ScanInterval = time.Second
+	}
+	if c.StaleRunningAfter <= 0 {
+		c.StaleRunningAfter = 30 * time.Second
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -80,6 +84,11 @@ func ConfigFromEnv() Config {
 	if v := os.Getenv("SEAN_SCHEDULER_SCAN_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			c.ScanInterval = d
+		}
+	}
+	if v := os.Getenv("SEAN_SCHEDULER_STALE_RUNNING_AFTER"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.StaleRunningAfter = d
 		}
 	}
 	return c

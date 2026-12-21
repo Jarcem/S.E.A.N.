@@ -200,6 +200,19 @@ CREATE INDEX IF NOT EXISTS idx_source_document_hash ON source_document(content_h
 CREATE INDEX IF NOT EXISTS idx_import_job_source ON source_import_job(source_document_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_knowledge_acl_status ON knowledge(acl_policy_id, status);
 CREATE INDEX IF NOT EXISTS idx_knowledge_project_domain ON knowledge(project_id, knowledge_domain);
+CREATE TABLE IF NOT EXISTS decision_ticket (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'quality_gate',
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  decided_by TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_knowledge ON knowledge_chunk(knowledge_id);
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
 CREATE INDEX IF NOT EXISTS idx_activation_edge_src ON activation_edge(src_id);

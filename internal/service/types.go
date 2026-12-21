@@ -8,6 +8,7 @@ type SearchOptions struct {
 	ProjectID         string `json:"project_id,omitempty"`
 	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
 	PostID            string `json:"post_id,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`

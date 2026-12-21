@@ -369,5 +369,6 @@ func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chun
 		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: k.ID, DstID: c.id, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
 		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: c.id, DstID: k.ID, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
 	}
+	s.invalidateActivation()
 	return nil
 }

@@ -31,6 +31,7 @@ type Service struct {
 	Parse    backend.ParseBackend
 	Search   backend.SearchBackend
 	Sched    *scheduler.Store
+	acache   activationCache
 }
 
 // ImportJobPayload is the scheduler payload for a source-import job.
@@ -100,6 +101,7 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 	if _, err := st.EnsureActivationConfig(ctx, "global", "global"); err != nil {
 		return nil, err
 	}
+	s.loadActivationSnapshot()
 	return s, nil
 }
 
@@ -186,11 +188,10 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	}
 	act := map[string]float64{}
 	if activationOn {
-		edges, err := s.St.ListActivationEdges(ctx)
+		g, err := s.activationGraph(ctx)
 		if err != nil {
 			return nil, err
 		}
-		g := buildActivationGraph(edges)
 		seeds := make([]activationSeed, 0, min(len(order), 20))
 		for i, id := range order {
 			if i >= 20 {
@@ -277,11 +278,10 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 	}
 	act := map[string]float64{}
 	if activationOn {
-		edges, err := s.St.ListActivationEdges(ctx)
+		g, err := s.activationGraph(ctx)
 		if err != nil {
 			return nil, err
 		}
-		g := buildActivationGraph(edges)
 		seeds := make([]activationSeed, 0, min(len(base), 20))
 		for i, r := range base {
 			if i >= 20 {

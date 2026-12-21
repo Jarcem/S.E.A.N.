@@ -58,13 +58,10 @@ func TestWorkflowTerminalStatesDoNotMove(t *testing.T) {
 }
 
 func TestWorkflowCancellationPaths(t *testing.T) {
-	nonTerminal := []WorkflowState{
-		WorkflowCreated, WorkflowValidating, WorkflowInitializing,
-		WorkflowReady, WorkflowRunning, WorkflowCompleting,
-	}
-	for _, from := range nonTerminal {
+	direct := []WorkflowState{WorkflowCreated, WorkflowValidating, WorkflowInitializing, WorkflowReady}
+	for _, from := range direct {
 		if !CanTransition(from, WorkflowCancelled) {
-			t.Fatalf("%s should be cancellable", from)
+			t.Fatalf("%s should be directly cancellable", from)
 		}
 		w := Workflow{State: from, Version: 1}
 		if err := w.Transition(WorkflowCancelled, "cancelled"); err != nil {
@@ -72,6 +69,22 @@ func TestWorkflowCancellationPaths(t *testing.T) {
 		}
 		if w.Version != 2 || w.Reason != "cancelled" {
 			t.Fatalf("%s cancel did not record reason/version: %+v", from, w)
+		}
+	}
+	viaCancelling := []WorkflowState{WorkflowRunning, WorkflowWaiting, WorkflowSuspended, WorkflowResuming, WorkflowCompleting}
+	for _, from := range viaCancelling {
+		if !CanTransition(from, WorkflowCancelling) {
+			t.Fatalf("%s should move to CANCELLING", from)
+		}
+		w := Workflow{State: from, Version: 1}
+		if err := w.Transition(WorkflowCancelling, "cancelling"); err != nil {
+			t.Fatalf("%s -> CANCELLING: %v", from, err)
+		}
+		if err := w.Transition(WorkflowCancelled, "cancelled"); err != nil {
+			t.Fatalf("CANCELLING -> CANCELLED: %v", err)
+		}
+		if w.Version != 3 {
+			t.Fatalf("%s cancel version = %d, want 3", from, w.Version)
 		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/auth"
 	"github.com/Jarcem/S.E.A.N/internal/config"
 	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/lifecycle"
 	"github.com/Jarcem/S.E.A.N/internal/service"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
@@ -30,6 +31,7 @@ type Server struct {
 	Auth              *auth.Enforcer
 	Sessions          *auth.SessionStore
 	Mux               *http.ServeMux
+	Lifecycle         *lifecycle.Lifecycle
 	BootstrapAdminKey string // only kept in memory for tests/first-run tooling, never serialized
 }
 
@@ -168,11 +170,22 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "0.1.0"})
 }
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	state := "READY"
+	reason := ""
+	if s.Lifecycle != nil {
+		st, rsn, _, _ := s.Lifecycle.Snapshot()
+		state = string(st)
+		reason = rsn
+		if !st.Ready() {
+			writeJSON(w, 503, map[string]any{"status": "not_ready", "state": state, "reason": reason})
+			return
+		}
+	}
 	if err := s.St.DB.PingContext(r.Context()); err != nil {
 		writeError(w, &apiError{503, "E5031", "database not ready"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"status": "ready", "db_backend": s.St.Backend, "search_backend": s.Cfg.SearchBackend})
+	writeJSON(w, 200, map[string]any{"status": "ready", "state": state, "reason": reason, "db_backend": s.St.Backend, "search_backend": s.Cfg.SearchBackend})
 }
 
 func (s *Server) authHandler(next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {

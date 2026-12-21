@@ -19,6 +19,10 @@ const (
 	WorkflowReady        WorkflowState = "READY"
 	WorkflowRunning      WorkflowState = "RUNNING"
 	WorkflowCompleting   WorkflowState = "COMPLETING"
+	WorkflowWaiting      WorkflowState = "WAITING"
+	WorkflowResuming     WorkflowState = "RESUMING"
+	WorkflowSuspended    WorkflowState = "SUSPENDED"
+	WorkflowCancelling   WorkflowState = "CANCELLING"
 	WorkflowSucceeded    WorkflowState = "SUCCEEDED"
 	WorkflowFailed       WorkflowState = "FAILED"
 	WorkflowCancelled    WorkflowState = "CANCELLED"
@@ -29,8 +33,12 @@ var workflowTransitions = map[WorkflowState]map[WorkflowState]bool{
 	WorkflowValidating:   {WorkflowInitializing: true, WorkflowFailed: true, WorkflowCancelled: true},
 	WorkflowInitializing: {WorkflowReady: true, WorkflowFailed: true, WorkflowCancelled: true},
 	WorkflowReady:        {WorkflowRunning: true, WorkflowFailed: true, WorkflowCancelled: true},
-	WorkflowRunning:      {WorkflowCompleting: true, WorkflowFailed: true, WorkflowCancelled: true},
-	WorkflowCompleting:   {WorkflowSucceeded: true, WorkflowFailed: true, WorkflowCancelled: true},
+	WorkflowRunning:      {WorkflowCompleting: true, WorkflowWaiting: true, WorkflowSuspended: true, WorkflowCancelling: true, WorkflowFailed: true},
+	WorkflowCompleting:   {WorkflowSucceeded: true, WorkflowFailed: true, WorkflowCancelling: true},
+	WorkflowWaiting:      {WorkflowRunning: true, WorkflowSuspended: true, WorkflowCancelling: true, WorkflowFailed: true},
+	WorkflowResuming:     {WorkflowRunning: true, WorkflowFailed: true, WorkflowCancelling: true},
+	WorkflowSuspended:    {WorkflowResuming: true, WorkflowCancelling: true, WorkflowFailed: true},
+	WorkflowCancelling:   {WorkflowCancelled: true, WorkflowFailed: true},
 	WorkflowSucceeded:    {},
 	WorkflowFailed:       {},
 	WorkflowCancelled:    {},
@@ -38,7 +46,8 @@ var workflowTransitions = map[WorkflowState]map[WorkflowState]bool{
 
 var allWorkflowStates = []WorkflowState{
 	WorkflowCreated, WorkflowValidating, WorkflowInitializing, WorkflowReady,
-	WorkflowRunning, WorkflowCompleting, WorkflowSucceeded, WorkflowFailed, WorkflowCancelled,
+	WorkflowRunning, WorkflowCompleting, WorkflowWaiting, WorkflowResuming, WorkflowSuspended, WorkflowCancelling,
+	WorkflowSucceeded, WorkflowFailed, WorkflowCancelled,
 }
 
 // Valid reports whether s is a known workflow state.

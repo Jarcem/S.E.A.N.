@@ -19,6 +19,7 @@ import (
 
 	"github.com/Jarcem/S.E.A.N/internal/api"
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/lifecycle"
 	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/service"
 	"github.com/Jarcem/S.E.A.N/internal/store"
@@ -42,10 +43,14 @@ func run() error {
 		return nil
 	}
 
+	lc := lifecycle.New()
+	_ = lc.Set(lifecycle.StateValidating, "config loaded")
 	cfg := config.Load()
 	if err := cfg.Validate(); err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
+	_ = lc.Set(lifecycle.StateInitializing, "config valid")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -91,8 +96,11 @@ func run() error {
 
 	srv, err := api.New(ctx, svc, st, cfg)
 	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
+	srv.Lifecycle = lc
+	_ = lc.Set(lifecycle.StateReady, "server initialized")
 
 	if *stdio {
 		raw := os.Getenv("SEAN_API_KEY")
@@ -119,9 +127,12 @@ func run() error {
 	}()
 	select {
 	case <-ctx.Done():
+		_ = lc.Set(lifecycle.StateDraining, "shutdown requested")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		_ = lc.Set(lifecycle.StateStopping, "shutting down")
 		_ = h.Shutdown(shutdownCtx)
+		_ = lc.Set(lifecycle.StateStopped, "stopped")
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {

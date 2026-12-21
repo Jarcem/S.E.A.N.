@@ -77,6 +77,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-1.6-1.4-3.7-2-6-2H4v14h2c2.3 0 4.4.6 6 2 1.6-1.4 3.7-2 6-2h2V4h-2c-2.3 0-4.4.6-6 2z"></path><path d="M12 6v14"></path></svg>
           <span>知识</span>
         </a>
+        <a class="nav-link" href="#review" data-tab="review">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+          <span>知识复核</span>
+        </a>
         <a class="nav-link" href="#config" data-tab="config">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10"></path><path d="M18 6h2"></path><circle cx="16" cy="6" r="2"></circle><path d="M4 12h2"></path><path d="M10 12h10"></path><circle cx="8" cy="12" r="2"></circle><path d="M4 18h10"></path><path d="M18 18h2"></path><circle cx="16" cy="18" r="2"></circle></svg>
           <span>配置</span>
@@ -377,6 +381,47 @@
               </div>
               <div id="knowledge-detail">
                 <p class="empty">从左侧列表选择知识条目，查看摘要、分块与原始证据。</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- 4.5 知识复核 -->
+        <section class="tab-panel" data-panel="review" id="panel-review" aria-labelledby="review-title" hidden>
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">质量门</p>
+              <h1 id="review-title">知识复核</h1>
+              <p class="muted">审阅待决策的知识候选工单：查看候选标题、摘要与证据，并决定通过或拒绝。</p>
+            </div>
+            <div class="toolbar">
+              <label class="inline-field" for="review-status">状态</label>
+              <select id="review-status">
+                <option value="open" selected>待处理</option>
+                <option value="all">全部</option>
+              </select>
+              <button class="btn btn-secondary" id="review-refresh" type="button">刷新列表</button>
+            </div>
+          </div>
+
+          <div class="knowledge-layout">
+            <section class="card" aria-labelledby="review-list-title">
+              <div class="card-head">
+                <h2 id="review-list-title">复核工单</h2>
+                <span class="muted small" id="review-count"></span>
+              </div>
+              <div id="review-list">
+                <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载复核工单…</span></div>
+              </div>
+            </section>
+
+            <section class="card" id="review-detail-card" aria-labelledby="review-detail-title">
+              <div class="card-head">
+                <h2 id="review-detail-title">工单详情</h2>
+                <button class="btn btn-ghost btn-sm" id="review-detail-close" type="button" hidden>关闭</button>
+              </div>
+              <div id="review-detail">
+                <p class="empty">从左侧选择工单，查看候选知识与证据并做出通过 / 拒绝决定。</p>
               </div>
             </section>
           </div>

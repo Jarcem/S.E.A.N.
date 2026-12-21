@@ -12,7 +12,7 @@
   // ===========================================================================
   // 常量与状态
   // ===========================================================================
-  var TABS = ['sources', 'api-keys', 'acls', 'knowledge', 'config', 'audit'];
+  var TABS = ['sources', 'api-keys', 'acls', 'knowledge', 'review', 'config', 'audit'];
   var JOB_STATUSES = { queued: 1, parsing: 1, chunking: 1, indexing: 1, ready: 1, failed: 1 };
   var TERMINAL_JOB = { ready: 1, failed: 1 };
   var POLL_INTERVAL_MS = 1500;
@@ -22,13 +22,13 @@
     queued: '排队中', parsing: '解析中', chunking: '分块中', indexing: '索引中', ready: '就绪', failed: '失败',
     active: '有效', disabled: '已停用', deleted: '已删除', revoked: '已吊销', expired: '已过期',
     draft: '草稿', proposed: '候选', provisional: '暂定', published: '已发布', approved: '已通过', rejected: '已拒绝',
-    deprecated: '已废弃', pending: '等待中'
+    deprecated: '已废弃', pending: '等待中', open: '待处理'
   };
   var STATUS_TONE = {
     queued: 'warn', parsing: 'info', chunking: 'info', indexing: 'info', ready: 'ok', failed: 'danger',
     active: 'ok', disabled: 'neutral', deleted: 'danger', revoked: 'danger', expired: 'warn',
     draft: 'neutral', proposed: 'info', provisional: 'info', published: 'ok', approved: 'ok', rejected: 'danger',
-    deprecated: 'warn', pending: 'warn'
+    deprecated: 'warn', pending: 'warn', open: 'info'
   };
 
   var MVP_FIELDS = [
@@ -65,7 +65,12 @@
     auditLimit: 100,
     mvp: null,
     mvpRaw: null,
-    activation: null
+    activation: null,
+    reviewTickets: [],
+    reviewStatus: 'open',
+    selectedTicketId: null,
+    reviewDetailRequest: 0,
+    reviewDetail: null
   };
 
   var authEpoch = 0;
@@ -472,6 +477,11 @@
     state.audit = [];
     state.selectedKnowledgeId = null;
     state.knowledgeDetailRequest += 1;
+    state.reviewTickets = [];
+    state.reviewStatus = 'open';
+    state.selectedTicketId = null;
+    state.reviewDetailRequest += 1;
+    state.reviewDetail = null;
     state.aclPolicies = null;
     state.aclLoaded = false;
     state.aclError = '';
@@ -483,7 +493,7 @@
 
     hideOneTimeKey();
 
-    ['sources-list', 'keys-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'audit-list', 'toasts'].forEach(function (id) {
+    ['sources-list', 'keys-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'review-list', 'review-detail', 'audit-list', 'toasts'].forEach(function (id) {
       var node = $(id);
       if (node) node.replaceChildren();
     });
@@ -492,6 +502,8 @@
     if ($('jobs-clear')) $('jobs-clear').hidden = true;
     if ($('knowledge-detail-close')) $('knowledge-detail-close').hidden = true;
     if ($('knowledge-detail')) $('knowledge-detail').appendChild(el('p', { class: 'empty' }, '从左侧列表选择知识条目，查看摘要、分块与原始证据。'));
+    if ($('review-detail-close')) $('review-detail-close').hidden = true;
+    if ($('review-detail')) $('review-detail').appendChild(el('p', { class: 'empty' }, '从左侧选择工单，查看候选知识与证据并做出通过 / 拒绝决定。'));
 
     ['import-form', 'key-form', 'acl-form', 'knowledge-form'].forEach(function (id) {
       var form = $(id);
@@ -524,8 +536,9 @@
     if ($('act-threshold')) $('act-threshold').value = '0.6';
     if ($('act-edge-scale')) $('act-edge-scale').value = '0.4';
     syncScopeIdState();
+    if ($('review-status')) $('review-status').value = 'open';
 
-    ['sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'audit-refresh',
+    ['sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'review-refresh', 'audit-refresh',
       'import-submit', 'key-submit', 'acl-submit', 'knowledge-submit',
       'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
       var b = $(id);
@@ -1581,43 +1594,7 @@
     return { knowledge: knowledge, chunks: chunks, evidence: evidence };
   }
 
-  function renderKnowledgeDetail(id, data) {
-    var container = $('knowledge-detail');
-    if (!container) return;
-    var parsed = unwrapKnowledgeDetail(data, id);
-    var k = parsed.knowledge;
-    var chunks = parsed.chunks;
-    var evidence = parsed.evidence;
-    var wrap = el('div', { class: 'detail-body' });
-
-    wrap.appendChild(el('div', { class: 'detail-head' }, el('h3', { class: 'detail-title' }, knowledgeTitleOf(k))));
-
-    var badges = el('div', { class: 'badge-row' });
-    var kStatus = pick(k, 'status', 'state');
-    if (kStatus) badges.appendChild(statusBadge(kStatus));
-    var kSource = pick(k, 'source_type');
-    if (kSource) badges.appendChild(badge(s(kSource), 'neutral'));
-    var kId = pick(k, 'id', 'knowledge_id');
-    if (kId !== undefined) badges.appendChild(el('span', { class: 'chip' }, '#' + s(kId)));
-    wrap.appendChild(badges);
-
-    var meta = el('div', { class: 'meta-grid' });
-    function metaItem(label, value) {
-      var textVal = value === undefined || value === null || value === '' ? '—' : value;
-      meta.appendChild(el('div', { class: 'meta-item' },
-        el('span', { class: 'meta-label' }, label),
-        el('div', { class: 'meta-value' }, textVal)));
-    }
-    metaItem('项目', s(pick(k, 'project_id', 'project')) || '—');
-    metaItem('知识域', s(pick(k, 'knowledge_domain', 'domain')) || '—');
-    metaItem('置信度', formatConfidence(pick(k, 'confidence', 'confidence_score')));
-    metaItem('ACL 策略', policyLabel(pick(k, 'acl_policy_id', 'acl')));
-    metaItem('节点 ID', s(pick(k, 'node_id')) || '—');
-    metaItem('版本', pick(k, 'version') !== undefined ? 'v' + s(pick(k, 'version')) : '—');
-    metaItem('创建时间', formatTime(pick(k, 'created_at', 'createdAt')));
-    metaItem('更新时间', formatTime(pick(k, 'updated_at', 'updatedAt')));
-    wrap.appendChild(meta);
-
+  function appendKnowledgeBody(wrap, k, chunks, evidence) {
     var summary = s(pick(k, 'summary', 'description'));
     wrap.appendChild(el('div', { class: 'summary-block' + (summary ? '' : ' is-empty') }, summary || '（无摘要）'));
 
@@ -1665,6 +1642,46 @@
       });
     }
     wrap.appendChild(evSection);
+  }
+
+  function renderKnowledgeDetail(id, data) {
+    var container = $('knowledge-detail');
+    if (!container) return;
+    var parsed = unwrapKnowledgeDetail(data, id);
+    var k = parsed.knowledge;
+    var chunks = parsed.chunks;
+    var evidence = parsed.evidence;
+    var wrap = el('div', { class: 'detail-body' });
+
+    wrap.appendChild(el('div', { class: 'detail-head' }, el('h3', { class: 'detail-title' }, knowledgeTitleOf(k))));
+
+    var badges = el('div', { class: 'badge-row' });
+    var kStatus = pick(k, 'status', 'state');
+    if (kStatus) badges.appendChild(statusBadge(kStatus));
+    var kSource = pick(k, 'source_type');
+    if (kSource) badges.appendChild(badge(s(kSource), 'neutral'));
+    var kId = pick(k, 'id', 'knowledge_id');
+    if (kId !== undefined) badges.appendChild(el('span', { class: 'chip' }, '#' + s(kId)));
+    wrap.appendChild(badges);
+
+    var meta = el('div', { class: 'meta-grid' });
+    function metaItem(label, value) {
+      var textVal = value === undefined || value === null || value === '' ? '—' : value;
+      meta.appendChild(el('div', { class: 'meta-item' },
+        el('span', { class: 'meta-label' }, label),
+        el('div', { class: 'meta-value' }, textVal)));
+    }
+    metaItem('项目', s(pick(k, 'project_id', 'project')) || '—');
+    metaItem('知识域', s(pick(k, 'knowledge_domain', 'domain')) || '—');
+    metaItem('置信度', formatConfidence(pick(k, 'confidence', 'confidence_score')));
+    metaItem('ACL 策略', policyLabel(pick(k, 'acl_policy_id', 'acl')));
+    metaItem('节点 ID', s(pick(k, 'node_id')) || '—');
+    metaItem('版本', pick(k, 'version') !== undefined ? 'v' + s(pick(k, 'version')) : '—');
+    metaItem('创建时间', formatTime(pick(k, 'created_at', 'createdAt')));
+    metaItem('更新时间', formatTime(pick(k, 'updated_at', 'updatedAt')));
+    wrap.appendChild(meta);
+
+    appendKnowledgeBody(wrap, k, chunks, evidence);
 
     var raw = el('details', { class: 'raw-details' });
     raw.appendChild(el('summary', null, '查看原始 JSON 响应'));
@@ -1746,6 +1763,290 @@
       if (epoch === authEpoch) setButtonBusy($('knowledge-submit'), false, '', '提交候选');
     }
   }
+  // ===========================================================================
+  // 知识复核
+  // ===========================================================================
+  function ticketIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'id', 'ticket_id');
+    return v === undefined ? '' : String(v);
+  }
+
+  function ticketKnowledgeIdOf(item) {
+    if (!isObj(item)) return '';
+    var v = pick(item, 'knowledge_id', 'knowledgeId');
+    return v === undefined ? '' : String(v);
+  }
+
+  function ticketStatusOf(item) {
+    if (!isObj(item)) return '';
+    return s(pick(item, 'status', 'state')).trim().toLowerCase();
+  }
+
+  function ticketDecidable(item) {
+    if (!isObj(item)) return false;
+    var st = ticketStatusOf(item);
+    return st !== 'approved' && st !== 'rejected' && st !== 'closed' && st !== 'decided' && st !== 'dismissed';
+  }
+
+  function renderReview() {
+    var container = $('review-list');
+    if (!container) return;
+    var items = state.reviewTickets || [];
+    var count = $('review-count');
+    var isOpen = state.reviewStatus === 'open';
+    if (count) count.textContent = items.length ? '共 ' + items.length + ' 个工单' : '';
+    container.setAttribute('aria-busy', 'false');
+    if (!items.length) {
+      container.replaceChildren(emptyBox(
+        isOpen ? '没有待处理的复核工单。' : '没有复核工单。',
+        isOpen ? '当前没有待决策的知识候选，可切换到「全部」查看历史工单。' : '切换到「待处理」查看尚未决策的工单。'));
+      return;
+    }
+    var rows = items.map(function (item) {
+      var id = ticketIdOf(item);
+      var kid = ticketKnowledgeIdOf(item);
+      var reason = s(pick(item, 'reason', 'message', 'description'));
+      var kind = s(pick(item, 'kind', 'type'));
+      var status = s(pick(item, 'status', 'state'));
+      var selected = state.selectedTicketId !== null && String(state.selectedTicketId) === id;
+
+      var kidBtn = el('button', { class: 'link-btn title-btn', type: 'button' }, '#' + (kid || '—'));
+      if (id) kidBtn.addEventListener('click', function () { openReviewTicket(id); });
+      else kidBtn.disabled = true;
+      var kidWrap = el('div', { class: 'cell-body' },
+        kidBtn,
+        el('div', { class: 'cell-sub mono' }, '工单 ' + (id ? shortId(id) : '—')));
+
+      var reasonWrap = el('div', { class: 'cell-body' },
+        el('div', { class: 'cell-main' }, reason || '（无复核原因）'));
+      if (kind) reasonWrap.appendChild(el('div', { class: 'cell-sub' }, '类型：' + kind));
+
+      var statusWrap = el('div', { class: 'cell-body' }, el('div', { class: 'badge-row' }, statusBadge(status)));
+
+      var viewBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '查看详情');
+      if (!id) viewBtn.disabled = true;
+      viewBtn.addEventListener('click', function () { openReviewTicket(id); });
+      var actionWrap = el('div', { class: 'cell-body' }, el('div', { class: 'actions' }, viewBtn));
+
+      return {
+        className: selected ? 'is-selected' : '',
+        cells: [
+          el('td', { 'data-label': '知识' }, kidWrap),
+          el('td', { 'data-label': '复核原因' }, reasonWrap),
+          el('td', { 'data-label': '状态' }, statusWrap),
+          cell('创建时间', formatTime(pick(item, 'created_at', 'createdAt'))),
+          el('td', { 'data-label': '操作' }, actionWrap)
+        ]
+      };
+    });
+    container.replaceChildren(buildTable(['知识', '复核原因', '状态', '创建时间', '操作'], rows));
+  }
+
+  async function loadReview() {
+    if (state.loading.review) return;
+    state.loading.review = true;
+    var epoch = authEpoch;
+    var btn = $('review-refresh');
+    setButtonBusy(btn, true, '刷新中…', '刷新列表');
+    var status = state.reviewStatus || 'open';
+    if (!state.loaded.review) renderLoading($('review-list'), '正在加载复核工单…');
+    try {
+      var data = await api('/api/review/tickets?status=' + encodeURIComponent(status) + '&limit=100');
+      if (epoch !== authEpoch) return;
+      var items = [];
+      if (Array.isArray(data)) items = data;
+      else if (isObj(data)) items = asArray(pick(data, 'items', 'tickets', 'data', 'results'));
+      state.reviewTickets = items;
+      state.loaded.review = true;
+      renderReview();
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('review-list'), (err && err.message) || '复核工单加载失败', loadReview);
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '刷新列表');
+      state.loading.review = false;
+    }
+  }
+
+  function renderReviewDetail(id, ticket, knowledge, chunks, evidence) {
+    var container = $('review-detail');
+    if (!container) return;
+    var wrap = el('div', { class: 'detail-body' });
+
+    wrap.appendChild(el('div', { class: 'detail-head' },
+      el('h3', { class: 'detail-title' }, '工单 ' + (id ? shortId(id) : '—'))));
+
+    var kid = ticket ? ticketKnowledgeIdOf(ticket) : '';
+    var badges = el('div', { class: 'badge-row' });
+    if (ticket) badges.appendChild(statusBadge(pick(ticket, 'status', 'state')));
+    if (ticket) {
+      var kind = s(pick(ticket, 'kind', 'type'));
+      if (kind) badges.appendChild(badge(kind, 'neutral'));
+    }
+    if (kid) badges.appendChild(el('span', { class: 'chip' }, '知识 #' + kid));
+    wrap.appendChild(badges);
+
+    var meta = el('div', { class: 'meta-grid' });
+    function metaItem(label, value) {
+      var textVal = value === undefined || value === null || value === '' ? '—' : value;
+      meta.appendChild(el('div', { class: 'meta-item' },
+        el('span', { class: 'meta-label' }, label),
+        el('div', { class: 'meta-value' }, textVal)));
+    }
+    metaItem('知识 ID', kid || '—');
+    metaItem('创建者', s(pick(ticket, 'created_by', 'creator')) || '—');
+    metaItem('创建时间', formatTime(pick(ticket, 'created_at', 'createdAt')));
+    metaItem('决策时间', formatTime(pick(ticket, 'decided_at', 'decidedAt')));
+    metaItem('决策者', s(pick(ticket, 'decided_by', 'decider')) || '—');
+    wrap.appendChild(meta);
+
+    var reason = s(pick(ticket, 'reason', 'message', 'description'));
+    var reasonSection = el('section', { class: 'subsection' });
+    reasonSection.appendChild(el('h3', null, '复核原因'));
+    reasonSection.appendChild(el('div', { class: 'summary-block' + (reason ? '' : ' is-empty') }, reason || '（无复核原因）'));
+    wrap.appendChild(reasonSection);
+
+    var note = s(pick(ticket, 'note'));
+    if (note) {
+      var noteSection = el('section', { class: 'subsection' });
+      noteSection.appendChild(el('h3', null, '决策备注'));
+      noteSection.appendChild(el('div', { class: 'summary-block' }, note));
+      wrap.appendChild(noteSection);
+    }
+
+    var candSection = el('section', { class: 'subsection' });
+    candSection.appendChild(el('h3', null, '候选知识'));
+    if (knowledge) {
+      appendKnowledgeBody(candSection, knowledge, chunks, evidence);
+    } else {
+      candSection.appendChild(el('p', { class: 'empty' }, kid ? '无法加载候选知识（可能已被删除或不可见）。' : '该工单缺少 knowledge_id，无法加载候选知识。'));
+    }
+    wrap.appendChild(candSection);
+
+    if (ticketDecidable(ticket)) {
+      var form = el('form', { class: 'form review-decision-form' });
+      form.setAttribute('novalidate', '');
+      var field = el('div', { class: 'field' });
+      field.appendChild(el('label', { class: 'field-label', for: 'review-note' }, '决策备注（可选）'));
+      field.appendChild(el('textarea', { id: 'review-note', rows: '2', placeholder: '可选：记录通过 / 拒绝的理由，将随决策写入工单。' }));
+      form.appendChild(field);
+      var actions = el('div', { class: 'form-actions' });
+      var approveBtn = el('button', { class: 'btn btn-primary', type: 'button', id: 'review-approve' }, '通过');
+      var rejectBtn = el('button', { class: 'btn btn-danger-ghost', type: 'button', id: 'review-reject' }, '拒绝');
+      approveBtn.addEventListener('click', function () { decideReview('approve'); });
+      rejectBtn.addEventListener('click', function () { decideReview('reject'); });
+      actions.appendChild(approveBtn);
+      actions.appendChild(rejectBtn);
+      form.appendChild(actions);
+      wrap.appendChild(el('section', { class: 'subsection' },
+        el('h3', null, '决策'),
+        form));
+    }
+
+    container.replaceChildren(wrap);
+  }
+
+  async function openReviewTicket(id) {
+    if (!id) return;
+    var key = String(id);
+    var epoch = authEpoch;
+    state.selectedTicketId = key;
+    state.reviewDetailRequest += 1;
+    var requestNo = state.reviewDetailRequest;
+    var ticket = (state.reviewTickets || []).filter(function (x) { return ticketIdOf(x) === key; })[0] || null;
+    renderReview();
+    var wrap = $('review-detail');
+    if ($('review-detail-close')) $('review-detail-close').hidden = false;
+    if (wrap) wrap.replaceChildren(loadingBox('正在加载工单与候选知识…'));
+    var card = $('review-detail-card');
+    if (card && typeof card.scrollIntoView === 'function') {
+      var stacked = window.matchMedia && window.matchMedia('(max-width: 1220px)').matches;
+      try { card.scrollIntoView({ behavior: 'smooth', block: stacked ? 'start' : 'nearest' }); }
+      catch (e) { card.scrollIntoView(); }
+    }
+    try {
+      var kid = ticket ? ticketKnowledgeIdOf(ticket) : '';
+      var knowledge = null;
+      var chunks = [];
+      var evidence = [];
+      if (kid) {
+        var kdata = await api('/api/knowledge/' + encodeURIComponent(kid));
+        if (epoch !== authEpoch || requestNo !== state.reviewDetailRequest) return;
+        var parsed = unwrapKnowledgeDetail(kdata, kid);
+        knowledge = parsed.knowledge;
+        chunks = parsed.chunks;
+        evidence = parsed.evidence;
+      }
+      if (epoch !== authEpoch || requestNo !== state.reviewDetailRequest) return;
+      state.reviewDetail = { id: key, ticket: ticket, knowledge: knowledge, chunks: chunks, evidence: evidence };
+      renderReviewDetail(key, ticket, knowledge, chunks, evidence);
+    } catch (err) {
+      if (epoch !== authEpoch || requestNo !== state.reviewDetailRequest) return;
+      if (err && err.status === 401) return;
+      if (wrap) wrap.replaceChildren(errorBox('加载工单详情失败：' + ((err && err.message) || '未知错误'), function () { openReviewTicket(key); }));
+    }
+  }
+
+  function closeReviewDetail() {
+    state.selectedTicketId = null;
+    state.reviewDetailRequest += 1;
+    state.reviewDetail = null;
+    var rd = $('review-detail');
+    if (rd) rd.replaceChildren(el('p', { class: 'empty' }, '从左侧选择工单，查看候选知识与证据并做出通过 / 拒绝决定。'));
+    if ($('review-detail-close')) $('review-detail-close').hidden = true;
+    renderReview();
+  }
+
+  function onReviewStatusChange() {
+    var sel = $('review-status');
+    var v = sel ? sel.value : 'open';
+    state.reviewStatus = v === 'all' ? 'all' : 'open';
+    state.loaded.review = false;
+    state.selectedTicketId = null;
+    state.reviewDetailRequest += 1;
+    state.reviewDetail = null;
+    var rd = $('review-detail');
+    if (rd) rd.replaceChildren(el('p', { class: 'empty' }, '从左侧选择工单，查看候选知识与证据并做出通过 / 拒绝决定。'));
+    if ($('review-detail-close')) $('review-detail-close').hidden = true;
+    loadReview();
+  }
+
+  async function decideReview(decision) {
+    var id = state.selectedTicketId;
+    if (!id) return;
+    var detail = state.reviewDetail;
+    if (!detail || String(detail.id) !== String(id)) return;
+    var noteInput = $('review-note');
+    var note = noteInput ? noteInput.value.trim() : '';
+    var epoch = authEpoch;
+    var approveBtn = $('review-approve');
+    var rejectBtn = $('review-reject');
+    setButtonBusy(approveBtn, true, '处理中…', '通过');
+    if (rejectBtn) rejectBtn.disabled = true;
+    try {
+      await api('/api/review/tickets/' + encodeURIComponent(id) + '/' + decision, { method: 'POST', json: { note: note } });
+      if (epoch !== authEpoch) return;
+      toast('工单已' + (decision === 'approve' ? '通过' : '拒绝') + '。', 'success');
+      if (detail.ticket) {
+        detail.ticket.status = decision === 'approve' ? 'approved' : 'rejected';
+        if (note) detail.ticket.note = note;
+        detail.ticket.decided_at = new Date().toISOString();
+      }
+      await loadReview();
+      if (epoch === authEpoch && state.selectedTicketId === String(id)) {
+        renderReviewDetail(detail.id, detail.ticket, detail.knowledge, detail.chunks, detail.evidence);
+      }
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) toast('决策提交失败：' + ((err && err.message) || '未知错误'), 'error');
+    } finally {
+      if (epoch === authEpoch) {
+        setButtonBusy(approveBtn, false, '', '通过');
+        if (rejectBtn) rejectBtn.disabled = false;
+      }
+    }
+  }
+
 
   // ===========================================================================
   // 配置：MVP 参数
@@ -2179,6 +2480,7 @@
     'api-keys': loadKeys,
     acls: loadAcls,
     knowledge: loadKnowledge,
+    review: loadReview,
     config: loadConfigTab,
     audit: loadAudit
   };
@@ -2202,6 +2504,10 @@
     $('knowledge-refresh').addEventListener('click', function () { loadKnowledge(); });
     $('knowledge-form').addEventListener('submit', onKnowledgeCreate);
     $('knowledge-detail-close').addEventListener('click', closeKnowledgeDetail);
+
+    $('review-refresh').addEventListener('click', function () { loadReview(); });
+    $('review-status').addEventListener('change', onReviewStatusChange);
+    $('review-detail-close').addEventListener('click', closeReviewDetail);
 
     $('mvp-form').addEventListener('submit', onMvpSubmit);
     $('mvp-reload').addEventListener('click', function () { loadMvpConfig(); });

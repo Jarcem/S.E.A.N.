@@ -603,6 +603,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 }
 
 /* ---------- 审计详情 ---------- */
+/* ---------- 知识复核决策 ---------- */
+.review-decision-form { margin-top: 6px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+
 .audit-details summary { cursor: pointer; color: var(--primary-strong); font-weight: 600; font-size: 12.5px; }
 .audit-details .code-block { max-width: min(460px, 60vw); max-height: 260px; }
 .table td[data-label="时间"] .cell-body { min-width: 140px; white-space: nowrap; }

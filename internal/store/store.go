@@ -115,11 +115,7 @@ func (s *Store) queryRow(ctx context.Context, query string, args ...any) *sql.Ro
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	ddl := schemaSQL
-	if s.Backend == "postgres" {
-		// The shared schema uses SQLite BLOB; PostgreSQL needs BYTEA.
-		ddl = strings.ReplaceAll(ddl, "BLOB", "BYTEA")
-	}
+	ddl := rewriteDDL(s.Backend, schemaSQL)
 	for _, stmt := range strings.Split(ddl, ";") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt == "" {
@@ -130,6 +126,15 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// rewriteDDL applies backend-specific DDL adjustments before execution.
+func rewriteDDL(backend, ddl string) string {
+	if backend == "postgres" {
+		// The shared schema uses SQLite BLOB; PostgreSQL needs BYTEA.
+		return strings.ReplaceAll(ddl, "BLOB", "BYTEA")
+	}
+	return ddl
 }
 
 func firstLine(s string) string {

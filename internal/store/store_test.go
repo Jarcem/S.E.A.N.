@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Jarcem/S.E.A.N/internal/config"
@@ -77,6 +78,20 @@ func TestStoreKnowledgeAndSearchRows(t *testing.T) {
 	}
 	if other, err := s.ListSearchableChunks(ctx, []string{"other-acl"}, "", ""); err != nil || len(other) != 0 {
 		t.Fatalf("ACL filter leaked rows: %v %v", other, err)
+	}
+}
+
+func TestPostgresDDLRewrite(t *testing.T) {
+	pg := rewriteDDL("postgres", schemaSQL)
+	if strings.Contains(pg, "BLOB") {
+		t.Fatal("postgres DDL must not contain BLOB")
+	}
+	if !strings.Contains(pg, "BYTEA") {
+		t.Fatal("postgres DDL must rewrite BLOB to BYTEA")
+	}
+	sqlite := rewriteDDL("sqlite", schemaSQL)
+	if !strings.Contains(sqlite, "BLOB") {
+		t.Fatal("sqlite DDL must keep BLOB")
 	}
 }
 

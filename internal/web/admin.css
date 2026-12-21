@@ -264,6 +264,7 @@ fieldset.field { min-width: 0; }
 .field-label code { font-weight: 500; font-size: 11px; color: #64748b; }
 .field-hint { font-size: 12px; line-height: 1.55; color: var(--muted); }
 .field-hint code { font-size: 11px; }
+.switch-hint { margin-top: -8px; line-height: 1.6; }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .field-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 

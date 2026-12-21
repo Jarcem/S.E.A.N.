@@ -1943,6 +1943,7 @@
       var field = el('div', { class: 'field' });
       field.appendChild(el('label', { class: 'field-label', for: 'review-note' }, '决策备注（可选）'));
       field.appendChild(el('textarea', { id: 'review-note', rows: '2', placeholder: '可选：记录通过 / 拒绝的理由，将随决策写入工单。' }));
+      field.appendChild(el('span', { class: 'field-hint' }, '决策备注为可选；会随决策写入工单并记录到审计日志。'));
       form.appendChild(field);
       var actions = el('div', { class: 'form-actions' });
       var approveBtn = el('button', { class: 'btn btn-primary', type: 'button', id: 'review-approve' }, '通过');

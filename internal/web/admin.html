@@ -138,15 +138,18 @@
                 <div class="field">
                   <label class="field-label" for="import-url">来源 URL（可选）</label>
                   <input id="import-url" name="source_url" type="url" inputmode="url" placeholder="https://example.com/document" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">可选：填写 http/https 链接，由服务端下载并交给 Docling 解析；与上传文件至少提供一项，同时提供时以文件为准。</span>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label class="field-label" for="import-project">项目 ID <em aria-hidden="true">*</em></label>
                     <input id="import-project" name="project_id" type="text" placeholder="project-alpha" autocomplete="off" spellcheck="false" required>
+                    <span class="field-hint">项目的业务标识，用于知识归属与检索过滤，例如 project-alpha。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="import-domain">知识域 <em aria-hidden="true">*</em></label>
                     <input id="import-domain" name="knowledge_domain" type="text" placeholder="rd-notes" autocomplete="off" spellcheck="false" required>
+                    <span class="field-hint">知识域标识（例如 rd-notes），用于检索过滤及激活参数的 domain 级覆盖。</span>
                   </div>
                 </div>
                 <div class="field">
@@ -215,10 +218,12 @@
                   <div class="field">
                     <label class="field-label" for="key-name">名称 <em aria-hidden="true">*</em></label>
                     <input id="key-name" name="name" type="text" placeholder="例如 rd-agent-01" autocomplete="off" spellcheck="false" required>
+                    <span class="field-hint">便于识别的名称，建议按 Agent 实例或团队命名，例如 rd-agent-01；会显示在审计与 Key 列表中。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="key-owner">归属人 / 团队</label>
                     <input id="key-owner" name="owner" type="text" placeholder="例如 研发一组" autocomplete="off">
+                    <span class="field-hint">归属人或团队（选填），用于审计与权限归属，例如 研发一组。</span>
                   </div>
                 </div>
                 <div class="field-row">
@@ -231,10 +236,12 @@
                       <option value="maintenance-bot">maintenance-bot · 维护机器人</option>
                       <option value="admin">admin · 管理员</option>
                     </select>
+                    <span class="field-hint">角色决定 Key 的默认动作权限；admin / manage 可管理 IAM 与审计，请遵循最小权限。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="key-acl">ACL 策略 <em aria-hidden="true">*</em></label>
                     <select id="key-acl" name="acl_policy_id" required></select>
+                    <span class="field-hint">该 Key 的默认 ACL 策略，决定可访问的知识范围与生效的激活层配置。</span>
                   </div>
                 </div>
                 <fieldset class="field">
@@ -304,6 +311,7 @@
                 <div class="field">
                   <label class="field-label" for="acl-description">描述</label>
                   <textarea id="acl-description" name="description" rows="3" placeholder="说明该策略覆盖哪些资料、知识与角色。"></textarea>
+                    <span class="field-hint">选填：说明该策略覆盖的资料、知识域与团队范围，便于后续管理。</span>
                 </div>
                 <p class="form-error" id="acl-error" role="alert" hidden></p>
                 <div class="form-actions">
@@ -352,6 +360,7 @@
                 <div class="field">
                   <label class="field-label" for="knowledge-title-input">标题 <em aria-hidden="true">*</em></label>
                   <input id="knowledge-title-input" name="title" type="text" placeholder="一句话概括这条知识" autocomplete="off" required>
+                    <span class="field-hint">一句话题名或结论，最多 200 字符，用于列表展示与检索。</span>
                 </div>
                 <div class="field">
                   <label class="field-label" for="knowledge-source-type">来源类型</label>
@@ -361,20 +370,24 @@
                     <option value="rag">rag · RAG</option>
                     <option value="hybrid">hybrid · 混合</option>
                   </select>
+                    <span class="field-hint">知识来源分类：manual 人工、wiki、rag 文档解析、hybrid 混合；用于溯源与统计。</span>
                 </div>
               </div>
               <div class="field">
                 <label class="field-label" for="knowledge-summary">摘要 <em aria-hidden="true">*</em></label>
                 <textarea id="knowledge-summary" name="summary" rows="3" placeholder="用几句话说明知识的结论、适用范围与依据。" required></textarea>
+                    <span class="field-hint">知识正文或结论摘要，最多 8000 字符；建议包含适用范围与依据。</span>
               </div>
               <div class="field-row">
                 <div class="field">
                   <label class="field-label" for="knowledge-project">项目 ID</label>
                   <input id="knowledge-project" name="project_id" type="text" placeholder="project-alpha" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">所属项目；留空时由服务端补为 general。</span>
                 </div>
                 <div class="field">
                   <label class="field-label" for="knowledge-domain">知识域</label>
                   <input id="knowledge-domain" name="knowledge_domain" type="text" placeholder="rd-notes" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">所属知识域；留空时由服务端补为 general。</span>
                 </div>
               </div>
               <p class="form-error" id="knowledge-error" role="alert" hidden></p>
@@ -475,22 +488,27 @@
                   <div class="field">
                     <label class="field-label" for="mvp-version">配置版本 <code>version</code></label>
                     <input id="mvp-version" type="number" step="1" readonly>
+                    <span class="field-hint">配置版本号：每次保存 MVP 参数自动 +1；只读。</span>
                   </div>
                 </div>
                 <fieldset class="field">
                   <legend class="field-label">检索权重（三项之和应为 1）</legend>
+                  <span class="field-hint">w1 + w2 + w3 需约等于 1（容差 ±0.01）；分别融合向量、BM25 与 SNN 激活得分。</span>
                   <div class="field-grid-3">
                     <div class="field">
                       <label class="field-label" for="mvp-search-vector">向量 <code>search_vector_weight</code></label>
                       <input id="mvp-search-vector" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">语义向量检索得分权重 w1，范围 [0,1]；越高越偏向语义相近。</span>
                     </div>
                     <div class="field">
                       <label class="field-label" for="mvp-search-bm25">BM25 <code>search_bm25_weight</code></label>
                       <input id="mvp-search-bm25" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">BM25 全文检索得分权重 w2，范围 [0,1]；越高越偏向关键词精确命中。</span>
                     </div>
                     <div class="field">
                       <label class="field-label" for="mvp-search-activation">激活 <code>search_activation_weight</code></label>
                       <input id="mvp-search-activation" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">SNN 激活得分权重 w3，范围 [0,1]；越高越偏向关联扩散召回。</span>
                     </div>
                   </div>
                 </fieldset>
@@ -498,26 +516,29 @@
                   <div class="field">
                     <label class="field-label" for="mvp-confidence">发布置信度阈值 <code>confidence_publish_threshold</code></label>
                     <input id="mvp-confidence" type="number" step="0.001" min="0" max="1" inputmode="decimal">
-                    <span class="field-hint">范围 (0, 1]。</span>
+                    <span class="field-hint">自动发布所需最低置信度，范围 (0,1]；低于阈值的新知识进入人工复核。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="mvp-circuit">熔断失败率 <code>circuit_breaker_failure_rate</code></label>
                     <input id="mvp-circuit" type="number" step="0.001" min="0" max="1" inputmode="decimal">
-                    <span class="field-hint">范围 (0, 1]。</span>
+                    <span class="field-hint">自动发布熔断阈值，范围 (0,1]；近期发布失败率达到该值时熔断，强制转人工复核。</span>
                   </div>
                 </div>
                 <div class="field-grid-3">
                   <div class="field">
                     <label class="field-label" for="mvp-observation">观察期（小时） <code>observation_window_hours</code></label>
                     <input id="mvp-observation" type="number" step="1" min="0" inputmode="numeric">
+                    <span class="field-hint">观察期（小时），0 表示关闭；通过质量门的新知识先进入 observed，到期后自动晋升 active 并发布到 Wiki。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="mvp-merge-window">合并窗口（秒） <code>merge_window_seconds</code></label>
                     <input id="mvp-merge-window" type="number" step="1" min="0" inputmode="numeric">
+                    <span class="field-hint">合并窗口（秒），0 表示关闭；同一会话在窗口内到达的相邻轮次会合并成一条知识。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="mvp-budget">每日 Token 预算 <code>daily_token_budget</code></label>
                     <input id="mvp-budget" type="number" step="1" min="0" inputmode="numeric">
+                    <span class="field-hint">每日 LLM 提炼 token 预算，0 表示不限制；超出预算后回退为本地确定性提炼。</span>
                   </div>
                 </div>
                 <p class="form-error" id="mvp-error" role="alert" hidden></p>
@@ -547,38 +568,41 @@
                       <option value="knowledge_domain">knowledge_domain · 知识域</option>
                       <option value="api_key">api_key · API Key</option>
                     </select>
+                    <span class="field-hint">参数作用范围：global 全局、project 项目、knowledge_domain 知识域、api_key API Key；优先级 knowledge_domain > project > global。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="act-scope-id">Scope ID <code>scope_id</code></label>
                     <input id="act-scope-id" type="text" placeholder="global 无需填写" autocomplete="off" spellcheck="false" disabled>
+                    <span class="field-hint">scope_type 对应的对象 ID；global 无需填写，其余填项目 ID、知识域名或 API Key ID。</span>
                   </div>
                 </div>
                 <div class="field-row">
                   <label class="switch" for="act-enabled"><input id="act-enabled" type="checkbox" checked><span>启用激活层 <code>enabled</code></span></label>
                   <label class="switch" for="act-guard"><input id="act-guard" type="checkbox" checked><span>自强化保护 <code>self_reinforcement_guard</code></span></label>
                 </div>
+                <p class="field-hint switch-hint">启用激活层：总开关，关闭后检索退化为纯 LanceDB 混合检索。自强化保护：开启后同会话节点不再建立激活边，检索激活种子也会排除同 session 的知识。</p>
                 <div class="field-row">
                   <div class="field">
                     <label class="field-label" for="act-alpha">逐跳衰减 α <code>alpha</code></label>
                     <input id="act-alpha" type="number" step="0.01" min="0" max="1" value="0.6" inputmode="decimal">
-                    <span class="field-hint">范围 (0, 1]，默认 0.6。</span>
+                    <span class="field-hint">逐跳衰减 α，范围 (0,1]，默认 0.6；每跳传播值乘以 α，越大扩散越强。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="act-max-hops">最大跳数 <code>max_hops</code></label>
                     <input id="act-max-hops" type="number" step="1" min="1" max="6" value="4" inputmode="numeric">
-                    <span class="field-hint">范围 [1, 6]，默认 4。</span>
+                    <span class="field-hint">最大传播跳数，范围 [1,6]，默认 4；越大关联范围越广，计算开销越高。</span>
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label class="field-label" for="act-threshold">激活阈值 τ_a <code>activation_threshold</code></label>
                     <input id="act-threshold" type="number" step="0.01" min="0" max="1" value="0.6" inputmode="decimal">
-                    <span class="field-hint">范围 (0, 1]，默认 0.6。</span>
+                    <span class="field-hint">激活阈值 τ_a，范围 (0,1]，默认 0.6；激活分低于阈值的节点不参与融合排序。</span>
                   </div>
                   <div class="field">
                     <label class="field-label" for="act-edge-scale">边权归一化 c <code>edge_weight_scale</code></label>
                     <input id="act-edge-scale" type="number" step="0.01" min="0" max="1" value="0.4" inputmode="decimal">
-                    <span class="field-hint">范围 [0, 1)，默认 0.4。</span>
+                    <span class="field-hint">边权归一化系数 c，范围 [0,1)，默认 0.4；控制边权对逐跳传播的贡献。</span>
                   </div>
                 </div>
                 <p class="form-error" id="activation-error" role="alert" hidden></p>

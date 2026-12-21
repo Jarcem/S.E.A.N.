@@ -130,4 +130,9 @@ func TestQualityGateBlocksSecretsAndLowConfidence(t *testing.T) {
 	if d := EvaluateQualityGate(k, ev, 0.7); d.Passed {
 		t.Fatal("low confidence must not auto-publish")
 	}
+	k.Confidence = 0.9
+	k.Summary = "合同金额 100 万，报价已确认"
+	if d := EvaluateQualityGate(k, ev, 0.7); d.Passed {
+		t.Fatal("high-risk topic must require human review")
+	}
 }

@@ -281,6 +281,36 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 	return nil
 }
 
+// UpdateKnowledge applies a correction to one knowledge item: it bumps the
+// version, writes the new summary/title/status, and appends a knowledge_version
+// row so the LLM-Wiki chain keeps the full edit history.
+func (s *Store) UpdateKnowledge(ctx context.Context, k domain.Knowledge, createdBy string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	commit := false
+	defer func() {
+		if !commit {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, confidence=?, status=?, version=?, updated_at=? WHERE id=?"),
+		k.Title, k.Summary, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.ID); err != nil {
+		return fmt.Errorf("update knowledge: %w", err)
+	}
+	h := sha256.Sum256([]byte(k.Title + "\n" + k.Summary))
+	if _, err := tx.ExecContext(ctx, s.q("INSERT INTO knowledge_version(id,knowledge_id,version,title,summary,content_hash,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)"),
+		domain.NewID("kv"), k.ID, k.Version, k.Title, k.Summary, hex.EncodeToString(h[:]), k.Status, createdBy, k.UpdatedAt); err != nil {
+		return fmt.Errorf("append knowledge version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	commit = true
+	return nil
+}
+
 func (s *Store) GetEvidenceForKnowledge(ctx context.Context, knowledgeID string) ([]domain.Evidence, error) {
 	rows, err := s.query(ctx, "SELECT id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote FROM evidence WHERE knowledge_id = ? ORDER BY id", knowledgeID)
 	if err != nil {

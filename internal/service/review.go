@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/Jarcem/S.E.A.N/internal/backend"
@@ -30,6 +31,67 @@ func (s *Service) createReviewTicket(ctx context.Context, k domain.Knowledge, de
 		return nil
 	}
 	return s.St.CreateDecisionTicket(ctx, domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "quality_gate", Reason: strings.Join(decision.Reasons, "; "), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()})
+}
+
+// CorrectKnowledge applies a correction to an existing knowledge item, bumps its
+// version, re-runs the quality gate, updates its LanceDB chunk and writes a new
+// LLM-Wiki commit (version chain) when it stays active.
+func (s *Service) CorrectKnowledge(ctx context.Context, knowledgeID, title, summary, actor string) (domain.Knowledge, error) {
+	k, err := s.St.GetKnowledge(ctx, knowledgeID)
+	if err != nil {
+		return domain.Knowledge{}, err
+	}
+	title = strings.TrimSpace(title)
+	summary = strings.TrimSpace(summary)
+	if title == "" || summary == "" {
+		return domain.Knowledge{}, errors.New("title and summary are required")
+	}
+	chunks, err := s.St.GetKnowledgeChunks(ctx, knowledgeID)
+	if err != nil {
+		return domain.Knowledge{}, err
+	}
+	ev, err := s.St.GetEvidenceForKnowledge(ctx, knowledgeID)
+	if err != nil {
+		return domain.Knowledge{}, err
+	}
+	k.Title = truncateRunes(title, 200)
+	k.Summary = truncateRunes(summary, 8000)
+	k.Version++
+	k.UpdatedAt = domain.Now()
+	decision := EvaluateQualityGate(k, ev, s.MVP.ConfidencePublish)
+	if decision.Passed {
+		k.Status = "active"
+	} else {
+		k.Status = "provisional"
+	}
+	if err := s.St.UpdateKnowledge(ctx, k, actor); err != nil {
+		return domain.Knowledge{}, err
+	}
+	// Re-embed the first chunk so retrieval reflects the corrected text.
+	if len(chunks) > 0 {
+		vec64 := s.Embedder.Embed(k.Summary)
+		vec := make([]float32, len(vec64))
+		for i := range vec64 {
+			vec[i] = float32(vec64[i])
+		}
+		chunks[0].Content = k.Summary
+		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
+		chunks[0].Embedding = vec
+		if k.Status == "active" {
+			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
+				return domain.Knowledge{}, err
+			}
+		}
+	}
+	if k.Status == "active" {
+		if err := s.publishWiki(ctx, k); err != nil {
+			return domain.Knowledge{}, err
+		}
+	} else if err := s.createReviewTicket(ctx, k, decision, actor); err != nil {
+		return domain.Knowledge{}, err
+	}
+	_ = s.audit(ctx, actor, "knowledge_correct", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("version=%d", k.Version))
+	return k, nil
 }
 
 // ListReviewTickets returns open (or all) human-review decision tickets.

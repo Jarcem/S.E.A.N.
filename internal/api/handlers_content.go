@@ -246,6 +246,20 @@ func (s *Server) handleGetKnowledge(w http.ResponseWriter, r *http.Request, p au
 	}
 	writeJSON(w, 200, map[string]any{"knowledge": k, "chunks": chunks, "evidence": ev})
 }
+func (s *Server) handleCorrectKnowledge(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var in map[string]string
+	if err := readJSON(r, &in); err != nil {
+		writeError(w, badRequest(err.Error()))
+		return
+	}
+	k, err := s.Svc.CorrectKnowledge(r.Context(), r.PathValue("id"), in["title"], in["summary"], p.Subject())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"knowledge": k})
+}
+
 func (s *Server) handlePropose(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !s.can(p, "knowledge/*", "propose", "propose_knowledge") {
 		writeError(w, forbidden("propose permission required"))

@@ -25,6 +25,9 @@ func testService(t *testing.T) (*Service, *store.Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep distillation tests deterministic: no observation window / merge window.
+	s.MVP.ObservationHours = 0
+	s.MVP.MergeWindowSec = 0
 	acl, err := st.EnsureDefaultACL(context.Background())
 	if err != nil {
 		t.Fatal(err)

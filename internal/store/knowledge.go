@@ -14,14 +14,15 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
-const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at,owner,source_session_id"
+const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at,owner,source_session_id,observation_until"
 const chunkCols = "id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id"
 
 func scanKnowledge(sc rowScanner) (domain.Knowledge, error) {
 	var k domain.Knowledge
-	var vf, vt sql.NullString
-	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID)
+	var vf, vt, obs sql.NullString
+	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &obs)
 	k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
+	k.ObservationUntil = nullStr(obs)
 	return k, err
 }
 
@@ -58,6 +59,36 @@ func (s *Store) GetKnowledge(ctx context.Context, id string) (domain.Knowledge, 
 		return k, ErrNotFound
 	}
 	return k, err
+}
+
+// ListObservationDue returns observed knowledge whose observation window has
+// elapsed (observation_until <= cutoff), ready to be promoted.
+func (s *Store) ListObservationDue(ctx context.Context, cutoff string) ([]domain.Knowledge, error) {
+	rows, err := s.query(ctx, "SELECT "+knowledgeCols+" FROM knowledge WHERE status = 'observed' AND observation_until IS NOT NULL AND observation_until <= ? ORDER BY observation_until, id", cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Knowledge{}
+	for rows.Next() {
+		k, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// PromoteKnowledge finalizes an observed item: status is set and its
+// observation deadline is cleared.
+func (s *Store) PromoteKnowledge(ctx context.Context, id, status string) (bool, error) {
+	res, err := s.exec(ctx, "UPDATE knowledge SET status=?, observation_until=NULL, updated_at=? WHERE id=?", status, domain.Now(), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) GetKnowledgeByNode(ctx context.Context, nodeID string) (domain.Knowledge, error) {
@@ -209,13 +240,14 @@ func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, proje
 		var c domain.KnowledgeChunk
 		var scopes struct{ dummy int }
 		_ = scopes
-		var vf, vt sql.NullString
+		var vf, vt, obs sql.NullString
 		var emb []byte
-		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
+		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &obs, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
 		if err != nil {
 			return nil, err
 		}
 		k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
+		k.ObservationUntil = nullStr(obs)
 		c.Embedding = decodeEmbedding(emb)
 		out = append(out, SearchChunk{Knowledge: k, Chunk: c})
 	}
@@ -253,7 +285,7 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 		}
 	}()
 	q := s.q
-	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt, k.Owner, k.SourceSessionID)
+	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt, k.Owner, k.SourceSessionID, k.ObservationUntil)
 	if err != nil {
 		return fmt.Errorf("insert knowledge: %w", err)
 	}

@@ -4,7 +4,39 @@ import (
 	"context"
 
 	"github.com/Jarcem/S.E.A.N/internal/backend"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
+
+// PromoteObservations finalizes observed knowledge whose observation window has
+// elapsed: it becomes active, is indexed and written to the LLM-Wiki.
+func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
+	due, err := s.St.ListObservationDue(ctx, domain.Now())
+	if err != nil {
+		return 0, err
+	}
+	promoted := 0
+	for _, k := range due {
+		chunks, err := s.St.GetKnowledgeChunks(ctx, k.ID)
+		if err != nil || len(chunks) == 0 {
+			continue
+		}
+		if _, err := s.St.PromoteKnowledge(ctx, k.ID, "active"); err != nil {
+			return promoted, err
+		}
+		k.Status = "active"
+		if err := s.indexKnowledge(ctx, k, chunks); err != nil {
+			return promoted, err
+		}
+		_ = s.connectKnowledge(ctx, k, chunks)
+		if err := s.publishWiki(ctx, k); err != nil {
+			return promoted, err
+		}
+		s.gate.record(true, s.MVP.CircuitBreakerPct)
+		_ = s.audit(ctx, "system", "knowledge_promoted", "knowledge", k.ID, k.ACLPolicyID, "allow", "observation complete")
+		promoted++
+	}
+	return promoted, nil
+}
 
 // ReconcileIndex is the periodic fallback that re-syncs LanceDB with the
 // authoritative knowledge table. Indexing is idempotent (upsert by chunk id),

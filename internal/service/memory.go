@@ -343,7 +343,14 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
 	}
 	if decision.Passed {
-		k.Status = "active"
+		if s.MVP.ObservationHours > 0 {
+			k.Status = "observed"
+			due := time.Now().UTC().Add(time.Duration(s.MVP.ObservationHours) * time.Hour)
+			dueS := due.Format(time.RFC3339Nano)
+			k.ObservationUntil = &dueS
+		} else {
+			k.Status = "active"
+		}
 	}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, []domain.Evidence{ev}, "key:"+task.APIKeyID); err != nil {
 		return s.failDistill(ctx, task, err)
@@ -353,11 +360,13 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			s.rollbackPublish(ctx, k.ID)
 			return s.failDistill(ctx, task, err)
 		}
+	} else if k.Status == "observed" {
+		// Held in the observation window; promoted later by PromoteObservations.
 	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+task.APIKeyID); err != nil {
 		return s.failDistill(ctx, task, err)
 	}
-	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 	if k.Status == "active" {
+		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 		if err := s.publishWiki(ctx, k); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return s.failDistill(ctx, task, err)
@@ -453,7 +462,14 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
 	}
 	if decision.Passed {
-		k.Status = "active"
+		if s.MVP.ObservationHours > 0 {
+			k.Status = "observed"
+			due := time.Now().UTC().Add(time.Duration(s.MVP.ObservationHours) * time.Hour)
+			dueS := due.Format(time.RFC3339Nano)
+			k.ObservationUntil = &dueS
+		} else {
+			k.Status = "active"
+		}
 	}
 	vec64 := s.Embedder.Embed(k.Summary)
 	vec := make([]float32, len(vec64))
@@ -469,11 +485,13 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err
 		}
+	} else if k.Status == "observed" {
+		// Held in the observation window; promoted later by PromoteObservations.
 	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+apiKeyID); err != nil {
 		return ProposeResult{}, err
 	}
-	_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 	if k.Status == "active" {
+		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 		if err := s.publishWiki(ctx, k); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err

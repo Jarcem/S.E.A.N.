@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS knowledge (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   owner TEXT NOT NULL DEFAULT '',
-  source_session_id TEXT NOT NULL DEFAULT ''
+  source_session_id TEXT NOT NULL DEFAULT '',
+  observation_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS knowledge_version (

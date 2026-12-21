@@ -107,6 +107,22 @@ func run() error {
 		return enqueueReconcile()
 	})
 	_ = enqueueReconcile()
+	promoteInterval := time.Minute
+	if v := os.Getenv("SEAN_PROMOTE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			promoteInterval = d
+		}
+	}
+	enqueuePromote := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "promote_observations", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(promoteInterval)})
+	}
+	exec.Register("promote_observations", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.PromoteObservations(ctx); err != nil {
+			return err
+		}
+		return enqueuePromote()
+	})
+	_ = enqueuePromote()
 	exec.Start(ctx)
 	defer exec.Stop()
 

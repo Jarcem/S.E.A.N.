@@ -203,6 +203,14 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if err != nil {
 		return s.failDistill(ctx, task, err)
 	}
+	if state, ok, err := s.St.GetSessionState(ctx, task.SessionID); err != nil {
+		return s.failDistill(ctx, task, err)
+	} else if ok && task.TurnSeq <= state.LastDistilledTurn {
+		task.Status = "done"
+		task.UpdatedAt = domain.Now()
+		_ = s.St.UpdateDistillationTask(ctx, task)
+		return nil
+	}
 	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
 	if err != nil {
 		return s.failDistill(ctx, task, err)

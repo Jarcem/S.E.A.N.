@@ -130,6 +130,13 @@ type TurnConclusion struct {
 	CreatedAt        string   `json:"created_at"`
 }
 
+// SessionState tracks the distillation watermark for one agent session.
+type SessionState struct {
+	SessionID         string `json:"session_id"`
+	LastDistilledTurn int    `json:"last_distilled_turn"`
+	UpdatedAt         string `json:"updated_at"`
+}
+
 type DistillationTask struct {
 	ID           string `json:"id"`
 	SessionID    string `json:"session_id"`

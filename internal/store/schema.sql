@@ -138,6 +138,12 @@ CREATE TABLE IF NOT EXISTS turn_conclusion (
   UNIQUE(session_id, turn_seq)
 );
 
+CREATE TABLE IF NOT EXISTS session_state (
+  session_id TEXT PRIMARY KEY,
+  last_distilled_turn INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS distillation_task (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,

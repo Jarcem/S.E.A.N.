@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,17 @@ func (s *Server) handleGetImportJob(w http.ResponseWriter, r *http.Request, p au
 func (s *Server) sourceACLAllowed(p auth.Principal, aclID string) bool {
 	return aclID == p.ACLPolicyID || p.Role == "admin"
 }
+
+// allowedUploadExtension restricts uploads to formats the ingest pipeline can
+// actually parse; anything else is rejected before it is read into memory.
+func allowedUploadExtension(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".txt", ".md", ".markdown", ".csv", ".json", ".html", ".htm", ".docx", ".xlsx", ".pdf":
+		return true
+	default:
+		return false
+	}
+}
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !s.can(p, "knowledge/*", "propose", "") {
 		writeError(w, forbidden("propose permission required"))
@@ -94,6 +106,10 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, p auth.Pri
 		for _, fh := range fs {
 			if len(docs) >= 20 {
 				writeError(w, badRequest("too many files (max 20)"))
+				return
+			}
+			if !allowedUploadExtension(fh.Filename) {
+				writeError(w, badRequest("unsupported file type: "+fh.Filename))
 				return
 			}
 			f, e := fh.Open()

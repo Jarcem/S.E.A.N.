@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,6 +34,47 @@ type SourceImportInput struct {
 }
 
 func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// validatePublicSourceURL blocks SSRF: only http(s) to public addresses with no
+// embedded credentials and no non-standard port. It resolves hostnames and
+// rejects any resolved address that is not globally routable.
+func validatePublicSourceURL(ctx context.Context, u *url.URL) error {
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("source_url must use http or https")
+	}
+	if u.User != nil {
+		return errors.New("source_url must not contain userinfo")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return errors.New("source_url has empty host")
+	}
+	if port := u.Port(); port != "" && port != "80" && port != "443" {
+		return fmt.Errorf("source_url port %q is not allowed", port)
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return fmt.Errorf("resolve source_url host: %w", err)
+	}
+	if len(ips) == 0 {
+		return errors.New("source_url host resolved to no addresses")
+	}
+	for _, a := range ips {
+		if !isPublicIP(a.IP) {
+			return fmt.Errorf("source_url resolves to non-public address %s", a.IP)
+		}
+	}
+	return nil
+}
+
+// isPublicIP reports whether ip is globally routable (not loopback, private,
+// link-local, multicast, unspecified or otherwise non-global).
+func isPublicIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsInterfaceLocalMulticast() && !ip.IsMulticast() && !ip.IsUnspecified()
+}
 
 func truncateRunes(s string, n int) string {
 	if n <= 0 || utf8.RuneCountInString(s) <= n {
@@ -145,7 +187,15 @@ func downloadSource(ctx context.Context, rawURL string) ([]byte, string, string,
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, "", "", errors.New("source_url must use http or https")
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	if err := validatePublicSourceURL(ctx, u); err != nil {
+		return nil, "", "", err
+	}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		return validatePublicSourceURL(req.Context(), req.URL)
+	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", "", err

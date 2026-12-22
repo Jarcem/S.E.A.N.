@@ -263,6 +263,7 @@ func run() error {
 		return err
 	}
 	srv.Lifecycle = lc
+	svc.AttachMetrics(srv.Metrics)
 	_ = lc.Set(lifecycle.StateReady, "server initialized")
 
 	if *stdio {

@@ -16,6 +16,7 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/embedding"
 	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/S.E.A.N/internal/metrics"
 	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/search"
 	"github.com/Jarcem/S.E.A.N/internal/store"
@@ -35,6 +36,7 @@ type Service struct {
 	acache    activationCache
 	gate      gateCircuit
 	sessLease sessionLease
+	Metrics   metrics.Collector
 }
 
 // ImportJobPayload is the scheduler payload for a source-import job.
@@ -50,6 +52,10 @@ type DistillTaskPayload struct {
 // AttachScheduler wires a persistent job store so import/distillation work is
 // enqueued through the retry executor instead of ad-hoc goroutines.
 func (s *Service) AttachScheduler(jobs *scheduler.Store) { s.Sched = jobs }
+
+// AttachMetrics wires the HTTP metric registry into the service layer so search and
+// activation metrics can be recorded (R-12).
+func (s *Service) AttachMetrics(c metrics.Collector) { s.Metrics = c }
 
 func (s *Service) enqueue(ctx context.Context, jobType, id string, payload any) error {
 	if s.Sched == nil {
@@ -141,6 +147,7 @@ func (s *Service) audit(ctx context.Context, actor, action, resourceType, resour
 // is used as an explicit development fallback.
 func (s *Service) SearchKnowledge(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
 	query = strings.TrimSpace(query)
+	start := time.Now()
 	if query == "" {
 		return nil, fmt.Errorf("query is required")
 	}
@@ -168,10 +175,28 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 		resp, err = s.searchEmbedded(ctx, query, opts, aclIDs)
 	}
 	if err != nil {
+		if s.Metrics != nil {
+			s.Metrics.IncLabeled("search_error_total", map[string]string{"error_type": "error"})
+		}
 		return nil, err
 	}
 	if resp == nil {
 		resp = &SearchResponse{Results: []SearchItem{}}
+	}
+	if s.Metrics != nil {
+		activation := "off"
+		if resp.ActivationEnabled {
+			activation = "on"
+		}
+		s.Metrics.IncLabeled("search_requests_total", map[string]string{"activation": activation})
+		s.Metrics.ObserveHistogram("search_latency_ms", map[string]string{"activation": activation}, float64(time.Since(start).Milliseconds()))
+		activationOnly := 0
+		for _, it := range resp.Results {
+			if it.ActivationOnly {
+				activationOnly++
+			}
+		}
+		s.Metrics.ObserveHistogram("search_activation_only_items", map[string]string{}, float64(activationOnly))
 	}
 	resp.SearchID = domain.NewID("srch")
 	s.recordSearchEvent(ctx, opts, resp)
@@ -292,6 +317,9 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		for _, n := range lit {
 			act[n.ID] = n.Activation
 			litIDs = append(litIDs, n.ID)
+		}
+		if s.Metrics != nil {
+			s.Metrics.ObserveHistogram("activation_lit_nodes", map[string]string{}, float64(len(litIDs)))
 		}
 	}
 	items := make([]SearchItem, 0, len(order))
@@ -450,6 +478,9 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		for _, n := range lit {
 			act[n.ID] = n.Activation
 			litIDs = append(litIDs, n.ID)
+		}
+		if s.Metrics != nil {
+			s.Metrics.ObserveHistogram("activation_lit_nodes", map[string]string{}, float64(len(litIDs)))
 		}
 	}
 	finalChunks := make([]search.Chunk, len(chunks))

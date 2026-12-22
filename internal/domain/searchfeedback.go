@@ -17,6 +17,9 @@ type SearchEvent struct {
 	APIKeyID            string
 	ProjectID           string
 	KnowledgeDomain     string
+	ExperimentID        string
+	ExperimentArm       string
+	AssignmentSource    string
 	ActivationEnabled   bool
 	ResultCount         int
 	ActivationOnlyCount int

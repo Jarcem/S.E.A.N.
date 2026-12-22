@@ -259,6 +259,9 @@ CREATE TABLE IF NOT EXISTS search_event (
   api_key_id TEXT NOT NULL DEFAULT '',
   project_id TEXT NOT NULL DEFAULT '',
   knowledge_domain TEXT NOT NULL DEFAULT '',
+  experiment_id TEXT NOT NULL DEFAULT '',
+  experiment_arm TEXT NOT NULL DEFAULT '',
+  assignment_source TEXT NOT NULL DEFAULT '',
   activation_enabled INTEGER NOT NULL DEFAULT 0,
   result_count INTEGER NOT NULL DEFAULT 0,
   activation_only_count INTEGER NOT NULL DEFAULT 0,
@@ -268,6 +271,7 @@ CREATE TABLE IF NOT EXISTS search_event (
 
 CREATE INDEX IF NOT EXISTS idx_search_event_created ON search_event(created_at);
 CREATE INDEX IF NOT EXISTS idx_search_event_api_key ON search_event(api_key_id);
+CREATE INDEX IF NOT EXISTS idx_search_event_experiment ON search_event(experiment_id, experiment_arm, created_at);
 
 CREATE TABLE IF NOT EXISTS search_feedback (
   id TEXT PRIMARY KEY,

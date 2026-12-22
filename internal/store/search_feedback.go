@@ -14,8 +14,8 @@ func (s *Store) InsertSearchEvent(ctx context.Context, ev domain.SearchEvent) er
 	if ev.ID == "" {
 		ev.ID = domain.NewID("srch")
 	}
-	_, err := s.exec(ctx, "INSERT INTO search_event(id,session_id,api_key_id,project_id,knowledge_domain,activation_enabled,result_count,activation_only_count,results,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-		ev.ID, ev.SessionID, ev.APIKeyID, ev.ProjectID, ev.KnowledgeDomain, boolInt(ev.ActivationEnabled), ev.ResultCount, ev.ActivationOnlyCount, ev.Results, ev.CreatedAt)
+	_, err := s.exec(ctx, "INSERT INTO search_event(id,session_id,api_key_id,project_id,knowledge_domain,experiment_id,experiment_arm,assignment_source,activation_enabled,result_count,activation_only_count,results,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		ev.ID, ev.SessionID, ev.APIKeyID, ev.ProjectID, ev.KnowledgeDomain, ev.ExperimentID, ev.ExperimentArm, ev.AssignmentSource, boolInt(ev.ActivationEnabled), ev.ResultCount, ev.ActivationOnlyCount, ev.Results, ev.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert search event: %w", err)
 	}
@@ -26,8 +26,8 @@ func (s *Store) InsertSearchEvent(ctx context.Context, ev domain.SearchEvent) er
 func (s *Store) GetSearchEvent(ctx context.Context, id string) (domain.SearchEvent, error) {
 	var ev domain.SearchEvent
 	var enabled int
-	err := s.queryRow(ctx, "SELECT id,session_id,api_key_id,project_id,knowledge_domain,activation_enabled,result_count,activation_only_count,results,created_at FROM search_event WHERE id = ?", id).
-		Scan(&ev.ID, &ev.SessionID, &ev.APIKeyID, &ev.ProjectID, &ev.KnowledgeDomain, &enabled, &ev.ResultCount, &ev.ActivationOnlyCount, &ev.Results, &ev.CreatedAt)
+	err := s.queryRow(ctx, "SELECT id,session_id,api_key_id,project_id,knowledge_domain,experiment_id,experiment_arm,assignment_source,activation_enabled,result_count,activation_only_count,results,created_at FROM search_event WHERE id = ?", id).
+		Scan(&ev.ID, &ev.SessionID, &ev.APIKeyID, &ev.ProjectID, &ev.KnowledgeDomain, &ev.ExperimentID, &ev.ExperimentArm, &ev.AssignmentSource, &enabled, &ev.ResultCount, &ev.ActivationOnlyCount, &ev.Results, &ev.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ev, ErrNotFound
 	}

@@ -10,6 +10,9 @@ type SearchOptions struct {
 	PostID            string `json:"post_id,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
 	APIKeyID          string `json:"-"`
+	ExperimentID      string `json:"-"`
+	ExperimentArm     string `json:"-"`
+	AssignmentSource  string `json:"-"`
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`

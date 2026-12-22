@@ -68,6 +68,9 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"activation_trace", "path", "TEXT NOT NULL DEFAULT '[]'"},
 		{"activation_trace", "duration_ms", "INTEGER NOT NULL DEFAULT 0"},
 		{"activation_trace", "weight_version", "INTEGER NOT NULL DEFAULT 0"},
+		{"search_event", "experiment_id", "TEXT NOT NULL DEFAULT ''"},
+		{"search_event", "experiment_arm", "TEXT NOT NULL DEFAULT ''"},
+		{"search_event", "assignment_source", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {

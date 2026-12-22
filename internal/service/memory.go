@@ -471,6 +471,15 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	if in.Confidence <= 0 {
 		in.Confidence = 0.6
 	}
+	idemKey := ""
+	if in.IdempotencyKey != "" {
+		idemKey = "propose_idem:" + in.IdempotencyKey
+		if existing, ok, err := s.St.GetSetting(ctx, idemKey); err == nil && ok && existing != "" {
+			if k, kerr := s.St.GetKnowledge(ctx, existing); kerr == nil {
+				return ProposeResult{KnowledgeID: k.ID, Status: k.Status}, nil
+			}
+		}
+	}
 	now := domain.Now()
 	id := domain.NewID("k")
 	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, Version: 1, Owner: "key:" + apiKeyID, CreatedAt: now, UpdatedAt: now}
@@ -512,6 +521,9 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: id, ChunkIndex: 0, Content: k.Summary, ContentHash: sha256Hex([]byte(k.Summary)), Embedding: vec, ACLPolicyID: aclPolicyID}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, evs, "key:"+apiKeyID); err != nil {
 		return ProposeResult{}, err
+	}
+	if idemKey != "" {
+		_ = s.St.SetSetting(ctx, idemKey, id)
 	}
 	if k.Status == "active" {
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {

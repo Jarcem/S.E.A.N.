@@ -1,0 +1,33 @@
+name: pg-ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sean
+          POSTGRES_PASSWORD: sean
+          POSTGRES_DB: sean
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sean"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_BACKEND: postgres
+      POSTGRES_DSN: postgres://sean:sean@localhost:5432/sean?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Test PostgreSQL backend
+        run: go test ./internal/store/ -run TestPostgresBackend -count=1

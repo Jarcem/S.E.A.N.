@@ -294,3 +294,20 @@ func (s *Server) handleGetWiki(w http.ResponseWriter, r *http.Request, p auth.Pr
 	}
 	writeJSON(w, http.StatusOK, out)
 }
+
+func (s *Server) handleRollbackWiki(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	nodeID := r.PathValue("id")
+	var in struct {
+		CommitHash string `json:"commit_hash"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	knowledgeID, err := s.Svc.RollbackWikiVersion(r.Context(), nodeID, in.CommitHash, p.Subject())
+	if err != nil {
+		writeError(w, badRequest(err.Error()))
+		return
+	}
+	writeJSON(w, 200, map[string]any{"node_id": nodeID, "commit_hash": in.CommitHash, "knowledge_id": knowledgeID})
+}

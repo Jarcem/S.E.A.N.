@@ -2049,6 +2049,20 @@
     if (sourceType) badges.appendChild(badge(sourceType, 'neutral'));
     wrap.appendChild(badges);
 
+    if (!isHistorical && versions.length >= 2) {
+      var actions = el('div', { style: 'margin: 6px 0 2px;' });
+      var rb = el('button', { class: 'btn btn-danger btn-sm', type: 'button' }, '回滚到上一版');
+      rb.addEventListener('click', function () {
+        if (!window.confirm('确认将该 LLM-Wiki 节点回滚到上一个版本？关联知识将回到 provisional 并退出检索。')) return;
+        rb.disabled = true;
+        api('/api/admin/wiki/' + encodeURIComponent(nodeId) + '/rollback', { method: 'POST', json: { commit_hash: '' } })
+          .then(function () { toast('已回滚到上一版。', 'success'); openContent(nodeId, null); })
+          .catch(function (err) { toast('回滚失败：' + ((err && err.message) || '未知错误'), 'error'); rb.disabled = false; });
+      });
+      actions.appendChild(rb);
+      wrap.appendChild(actions);
+    }
+
     if (isHistorical) {
       var viewCommit = s(pick(data, 'view_commit')) || s(state.contentViewCommit) || '';
       var viewShort = contentShortHash(viewCommit);

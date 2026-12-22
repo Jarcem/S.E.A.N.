@@ -172,6 +172,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/admin/monitor", s.adminHandler(s.handleMonitor))
 	s.Mux.HandleFunc("GET /api/admin/wiki", s.adminHandler(s.handleListWiki))
 	s.Mux.HandleFunc("GET /api/admin/wiki/{id}", s.adminHandler(s.handleGetWiki))
+	s.Mux.HandleFunc("POST /api/admin/wiki/{id}/rollback", s.adminHandler(s.handleRollbackWiki))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/approve", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/reject", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))

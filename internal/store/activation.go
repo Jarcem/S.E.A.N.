@@ -82,7 +82,7 @@ func (s *Store) EnsureActivationConfig(ctx context.Context, scopeType, scopeID s
 		return c, err
 	}
 	now := domain.Now()
-	_, err = s.exec(ctx, "INSERT INTO activation_config("+activationCfgCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", scopeType, scopeID, 1, activation.DefaultAlpha, activation.DefaultMaxHops, activation.DefaultThreshold, activation.DefaultEdgeScale, 1, 0, "{}", 1, "system", now)
+	_, err = s.exec(ctx, "INSERT INTO activation_config("+activationCfgCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", scopeType, scopeID, 1, activation.DefaultAlpha, activation.DefaultMaxHops, activation.DefaultThreshold, activation.DefaultEdgeScale, 1, 1, "{}", 1, "system", now)
 	if err != nil {
 		return c, fmt.Errorf("insert activation config: %w", err)
 	}

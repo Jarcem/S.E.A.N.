@@ -223,7 +223,7 @@ func (s *Server) register() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "0.1.0"})
+	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "1.0.0"})
 }
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	state := "READY"

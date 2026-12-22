@@ -31,9 +31,10 @@ func TestActivationTraceGatingAndHebbianLearning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acfg.TraceEnabled {
-		t.Fatal("trace_enabled must default to false")
+	if !acfg.TraceEnabled {
+		t.Fatal("trace_enabled should default to true (first-release defaults)")
 	}
+	acfg.TraceEnabled = false // this test exercises the trace-disabled path
 	// Lower the threshold for this small fixture so one explicit link can light
 	// a neighbor through the default alpha/edge normalization.
 	acfg.Threshold = 0.3

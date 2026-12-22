@@ -53,6 +53,24 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 
 func round3(v float64) float64 { return float64(int64(v*1000+0.5)) / 1000 }
 
+// DefaultMVPConfig returns the tuned defaults shipped with the first official
+// release (snapshot of the reference deployment configuration).
+func DefaultMVPConfig() MVPConfig {
+	return MVPConfig{
+		Seed:               7525682805043780142,
+		SearchVector:       0.411,
+		SearchBM25:         0.393,
+		SearchActivation:   0.196,
+		ConfidencePublish:  0.6,
+		ObservationHours:   1,
+		MergeWindowSec:     360,
+		DailyDistillLimit:  160,
+		CircuitBreakerPct:  0.5,
+		AutoPublishEnabled: true,
+		M1ConfigVersion:    1,
+	}
+}
+
 func (c MVPConfig) Validate() error {
 	if c.SearchVector < 0 || c.SearchBM25 < 0 || c.SearchActivation < 0 {
 		return fmt.Errorf("search weights must be non-negative")

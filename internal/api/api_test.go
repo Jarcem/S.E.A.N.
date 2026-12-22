@@ -494,14 +494,14 @@ func TestActivationTraceConfigEndpoint(t *testing.T) {
 		return out
 	}
 	cfg := getActivation()
-	if cfg["trace_enabled"] != false {
-		t.Fatalf("trace_enabled should default false: %+v", cfg)
+	if cfg["trace_enabled"] != true {
+		t.Fatalf("trace_enabled should default true (first-release defaults): %+v", cfg)
 	}
-	resp, body := postJSON(t, http.DefaultClient, ts.URL+"/api/config/activation", adminKey, map[string]any{"scope_type": "global", "scope_id": "global", "trace_enabled": true})
+	resp, body := postJSON(t, http.DefaultClient, ts.URL+"/api/config/activation", adminKey, map[string]any{"scope_type": "global", "scope_id": "global", "trace_enabled": false})
 	if resp.StatusCode != 200 {
 		t.Fatalf("set trace_enabled = %d: %s", resp.StatusCode, body)
 	}
-	if cfg = getActivation(); cfg["trace_enabled"] != true {
+	if cfg = getActivation(); cfg["trace_enabled"] != false {
 		t.Fatalf("trace_enabled not persisted: %+v", cfg)
 	}
 }

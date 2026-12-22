@@ -112,7 +112,7 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 			_ = st.SetSetting(ctx, "mvp_config", s.MVP.JSON())
 		}
 	} else {
-		s.MVP = config.GenerateMVPConfig(cfg.ConfigSeed)
+		s.MVP = config.DefaultMVPConfig()
 		if err := st.SetSetting(ctx, "mvp_config", s.MVP.JSON()); err != nil {
 			return nil, err
 		}

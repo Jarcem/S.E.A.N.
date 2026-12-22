@@ -73,3 +73,19 @@ func TestParseMVPConfigAutoPublishDefault(t *testing.T) {
 		t.Fatal("explicit auto_publish_enabled:false should be preserved")
 	}
 }
+
+func TestDefaultMVPConfigIsValid(t *testing.T) {
+	c := DefaultMVPConfig()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("DefaultMVPConfig invalid: %v", err)
+	}
+	if c.SearchVector != 0.411 || c.SearchBM25 != 0.393 || c.SearchActivation != 0.196 {
+		t.Fatalf("unexpected default weights: %+v", c)
+	}
+	if !c.AutoPublishEnabled || c.ConfidencePublish != 0.6 || c.ObservationHours != 1 || c.MergeWindowSec != 360 || c.DailyDistillLimit != 160 || c.CircuitBreakerPct != 0.5 {
+		t.Fatalf("unexpected default values: %+v", c)
+	}
+	if c.JSON() == "" {
+		t.Fatal("empty JSON")
+	}
+}

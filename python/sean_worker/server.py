@@ -29,7 +29,7 @@ log = logging.getLogger("sean_worker")
 
 def build_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or load_settings()
-    app = FastAPI(title="SEAN worker", version="0.1.0", docs_url=None, redoc_url=None)
+    app = FastAPI(title="SEAN worker", version="1.0.0", docs_url=None, redoc_url=None)
 
     store: Optional[VectorStore] = None
     store_error: Optional[str] = None

@@ -69,14 +69,40 @@ func (s *Store) ReplaceSearchFeedback(ctx context.Context, searchID string, rows
 // created at/after since. A search with feedback has one feedback row per
 // returned item, so counts are item-level and task outcomes are search-level.
 func (s *Store) SearchFeedbackAggregate(ctx context.Context, since string) (domain.SearchFeedbackAggregate, error) {
+	return s.searchFeedbackAggregate(ctx, since, nil)
+}
+
+// SearchFeedbackAggregateByActivation splits the same aggregate into on/off
+// activation arms so A/B adoption can be compared directly.
+func (s *Store) SearchFeedbackAggregateByActivation(ctx context.Context, since string) (map[string]domain.SearchFeedbackAggregate, error) {
+	on, err := s.searchFeedbackAggregate(ctx, since, ptrBool(true))
+	if err != nil {
+		return nil, err
+	}
+	off, err := s.searchFeedbackAggregate(ctx, since, ptrBool(false))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]domain.SearchFeedbackAggregate{"on": on, "off": off}, nil
+}
+
+func ptrBool(b bool) *bool { return &b }
+
+func (s *Store) searchFeedbackAggregate(ctx context.Context, since string, arm *bool) (domain.SearchFeedbackAggregate, error) {
 	agg := domain.SearchFeedbackAggregate{TaskOutcomes: map[string]int{}}
-	if err := s.queryRow(ctx, "SELECT COUNT(*) FROM search_event WHERE created_at >= ?", since).Scan(&agg.SearchesTotal); err != nil {
+	filter := ""
+	args := []any{since}
+	if arm != nil {
+		filter = " AND activation_enabled = ?"
+		args = append(args, boolInt(*arm))
+	}
+	if err := s.queryRow(ctx, "SELECT COUNT(*) FROM search_event WHERE created_at >= ?"+filter, args...).Scan(&agg.SearchesTotal); err != nil {
 		return agg, fmt.Errorf("count search events: %w", err)
 	}
-	if err := s.queryRow(ctx, "SELECT COUNT(DISTINCT sf.search_id) FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ?", since).Scan(&agg.FeedbackSearches); err != nil {
+	if err := s.queryRow(ctx, "SELECT COUNT(DISTINCT sf.search_id) FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ?"+filter, args...).Scan(&agg.FeedbackSearches); err != nil {
 		return agg, fmt.Errorf("count feedback searches: %w", err)
 	}
-	const aggQuery = "SELECT COUNT(*)," +
+	aggQuery := "SELECT COUNT(*)," +
 		" COALESCE(SUM(CASE WHEN sf.verdict = 'adopted' THEN 1 ELSE 0 END),0)," +
 		" COALESCE(SUM(CASE WHEN sf.verdict = 'rejected' THEN 1 ELSE 0 END),0)," +
 		" COALESCE(SUM(CASE WHEN sf.verdict = 'unused' THEN 1 ELSE 0 END),0)," +
@@ -84,11 +110,11 @@ func (s *Store) SearchFeedbackAggregate(ctx context.Context, since string) (doma
 		" COALESCE(SUM(CASE WHEN sf.activation_only = 1 AND sf.verdict = 'adopted' THEN 1 ELSE 0 END),0)," +
 		" COALESCE(SUM(CASE WHEN sf.activation_only = 1 AND sf.verdict = 'rejected' THEN 1 ELSE 0 END),0)," +
 		" COALESCE(SUM(CASE WHEN sf.activation_only = 1 AND sf.verdict = 'unused' THEN 1 ELSE 0 END),0)" +
-		" FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ?"
-	if err := s.queryRow(ctx, aggQuery, since).Scan(&agg.ReturnedItems, &agg.Adopted, &agg.Rejected, &agg.Unused, &agg.ActivationOnlyItems, &agg.ActivationOnlyAdopted, &agg.ActivationOnlyRejected, &agg.ActivationOnlyUnused); err != nil {
+		" FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ?" + filter
+	if err := s.queryRow(ctx, aggQuery, args...).Scan(&agg.ReturnedItems, &agg.Adopted, &agg.Rejected, &agg.Unused, &agg.ActivationOnlyItems, &agg.ActivationOnlyAdopted, &agg.ActivationOnlyRejected, &agg.ActivationOnlyUnused); err != nil {
 		return agg, fmt.Errorf("aggregate feedback: %w", err)
 	}
-	rows, err := s.query(ctx, "SELECT sf.task_outcome, COUNT(DISTINCT sf.search_id) FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ? GROUP BY sf.task_outcome", since)
+	rows, err := s.query(ctx, "SELECT sf.task_outcome, COUNT(DISTINCT sf.search_id) FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ?"+filter+" GROUP BY sf.task_outcome", args...)
 	if err != nil {
 		return agg, fmt.Errorf("aggregate task outcomes: %w", err)
 	}

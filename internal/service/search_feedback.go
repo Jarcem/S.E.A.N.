@@ -56,24 +56,41 @@ type SearchFeedbackResult struct {
 // SearchFeedbackSummary is the adoption/noise statistics shown in the admin
 // monitor. Rates are null when their denominator is zero.
 type SearchFeedbackSummary struct {
-	WindowDays                 int            `json:"window_days"`
-	Since                      string         `json:"since"`
-	SearchesTotal              int            `json:"searches_total"`
-	SearchesWithFeedback       int            `json:"searches_with_feedback"`
-	FeedbackCoverageRate       *float64       `json:"feedback_coverage_rate"`
-	ReturnedItems              int            `json:"returned_items"`
-	Adopted                    int            `json:"adopted"`
-	Rejected                   int            `json:"rejected"`
-	Unused                     int            `json:"unused"`
-	AdoptionRate               *float64       `json:"adoption_rate"`
-	RejectionRate              *float64       `json:"rejection_rate"`
-	ActivationOnlyItems        int            `json:"activation_only_items"`
-	ActivationOnlyAdopted      int            `json:"activation_only_adopted"`
-	ActivationOnlyRejected     int            `json:"activation_only_rejected"`
-	ActivationOnlyUnused       int            `json:"activation_only_unused"`
-	ActivationOnlyAdoptionRate *float64       `json:"activation_only_adoption_rate"`
-	NoiseRate                  *float64       `json:"noise_rate"`
-	TaskOutcomes               map[string]int `json:"task_outcomes"`
+	WindowDays                 int                                 `json:"window_days"`
+	Since                      string                              `json:"since"`
+	SearchesTotal              int                                 `json:"searches_total"`
+	SearchesWithFeedback       int                                 `json:"searches_with_feedback"`
+	FeedbackCoverageRate       *float64                            `json:"feedback_coverage_rate"`
+	ReturnedItems              int                                 `json:"returned_items"`
+	Adopted                    int                                 `json:"adopted"`
+	Rejected                   int                                 `json:"rejected"`
+	Unused                     int                                 `json:"unused"`
+	AdoptionRate               *float64                            `json:"adoption_rate"`
+	RejectionRate              *float64                            `json:"rejection_rate"`
+	ActivationOnlyItems        int                                 `json:"activation_only_items"`
+	ActivationOnlyAdopted      int                                 `json:"activation_only_adopted"`
+	ActivationOnlyRejected     int                                 `json:"activation_only_rejected"`
+	ActivationOnlyUnused       int                                 `json:"activation_only_unused"`
+	ActivationOnlyAdoptionRate *float64                            `json:"activation_only_adoption_rate"`
+	NoiseRate                  *float64                            `json:"noise_rate"`
+	TaskOutcomes               map[string]int                      `json:"task_outcomes"`
+	ByActivationEnabled        map[string]SearchFeedbackArmSummary `json:"by_activation_enabled"`
+}
+
+// SearchFeedbackArmSummary is the item-level feedback view for one activation
+// arm (on/off), used for the SNN A/B adoption comparison.
+type SearchFeedbackArmSummary struct {
+	SearchesTotal              int      `json:"searches_total"`
+	SearchesWithFeedback       int      `json:"searches_with_feedback"`
+	ReturnedItems              int      `json:"returned_items"`
+	Adopted                    int      `json:"adopted"`
+	Rejected                   int      `json:"rejected"`
+	Unused                     int      `json:"unused"`
+	AdoptionRate               *float64 `json:"adoption_rate"`
+	ActivationOnlyItems        int      `json:"activation_only_items"`
+	ActivationOnlyAdopted      int      `json:"activation_only_adopted"`
+	ActivationOnlyAdoptionRate *float64 `json:"activation_only_adoption_rate"`
+	NoiseRate                  *float64 `json:"noise_rate"`
 }
 
 func normalizeSearchVerdict(v string) (string, error) {
@@ -255,6 +272,24 @@ func (s *Service) SearchFeedbackSummary(ctx context.Context, days int) (*SearchF
 	}
 	if out.TaskOutcomes == nil {
 		out.TaskOutcomes = map[string]int{}
+	}
+	if byArm, err := s.St.SearchFeedbackAggregateByActivation(ctx, since); err == nil {
+		out.ByActivationEnabled = map[string]SearchFeedbackArmSummary{}
+		for arm, a := range byArm {
+			out.ByActivationEnabled[arm] = SearchFeedbackArmSummary{
+				SearchesTotal:              a.SearchesTotal,
+				SearchesWithFeedback:       a.FeedbackSearches,
+				ReturnedItems:              a.ReturnedItems,
+				Adopted:                    a.Adopted,
+				Rejected:                   a.Rejected,
+				Unused:                     a.Unused,
+				AdoptionRate:               ratioValue(a.Adopted, a.ReturnedItems),
+				ActivationOnlyItems:        a.ActivationOnlyItems,
+				ActivationOnlyAdopted:      a.ActivationOnlyAdopted,
+				ActivationOnlyAdoptionRate: ratioValue(a.ActivationOnlyAdopted, a.ActivationOnlyItems),
+				NoiseRate:                  ratioValue(a.ActivationOnlyItems-a.ActivationOnlyAdopted, a.ActivationOnlyItems),
+			}
+		}
 	}
 	return out, nil
 }

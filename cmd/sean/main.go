@@ -189,6 +189,22 @@ func run() error {
 		return enqueueExpire()
 	})
 	_ = enqueueExpire()
+	wikiReconcileInterval := time.Hour
+	if v := os.Getenv("SEAN_WIKI_RECONCILE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			wikiReconcileInterval = d
+		}
+	}
+	enqueueWikiReconcile := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "wiki_reconcile", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(wikiReconcileInterval)})
+	}
+	exec.Register("wiki_reconcile", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.ReconcileWiki(ctx); err != nil {
+			return err
+		}
+		return enqueueWikiReconcile()
+	})
+	_ = enqueueWikiReconcile()
 	exec.Start(ctx)
 	defer exec.Stop()
 

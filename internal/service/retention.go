@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
@@ -62,4 +65,22 @@ func (s *Service) ExpireKnowledge(ctx context.Context) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// BackupSQLite snapshots the SQLite database into data/backups and returns the
+// absolute path of the snapshot (R-12).
+func (s *Service) BackupSQLite(ctx context.Context) (string, error) {
+	if s.Cfg.DBBackend != "sqlite" {
+		return "", errors.New("backup only supports the sqlite backend")
+	}
+	dir := filepath.Join(s.Cfg.DataDir, "backups")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(dir, "sean-"+time.Now().UTC().Format("20060102T150405Z")+".db")
+	if err := s.St.BackupSQLite(ctx, dest); err != nil {
+		return "", err
+	}
+	_ = s.audit(ctx, "system", "backup", "database", dest, "", "allow", "")
+	return dest, nil
 }

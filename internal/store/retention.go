@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
@@ -71,4 +72,15 @@ func (s *Store) ListExpiredDue(ctx context.Context, cutoff string) ([]domain.Kno
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// BackupSQLite writes a consistent snapshot of the SQLite database to dest using
+// VACUUM INTO. It is only valid for the sqlite backend (R-12 backup).
+func (s *Store) BackupSQLite(ctx context.Context, dest string) error {
+	if s.Backend != "sqlite" {
+		return fmt.Errorf("backup only supports the sqlite backend, got %s", s.Backend)
+	}
+	escaped := strings.ReplaceAll(dest, "'", "''")
+	_, err := s.exec(ctx, "VACUUM INTO '"+escaped+"'")
+	return err
 }

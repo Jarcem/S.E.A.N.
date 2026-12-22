@@ -11,8 +11,41 @@ import (
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/S.E.A.N/internal/search"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
+
+// duplicateSimilarityThreshold is the cosine similarity above which a proposal is
+// treated as a near-duplicate of existing knowledge in the same scope (R-03).
+const duplicateSimilarityThreshold = 0.9
+
+// findNearDuplicate returns an active/provisional knowledge item in the same
+// project/domain whose first chunk embedding is near-identical to the proposal,
+// or nil when no duplicate is found.
+func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, aclID, summary string, vec []float64) (*domain.Knowledge, error) {
+	all, err := s.St.ListKnowledge(ctx, []string{aclID}, projectID, domainName, false)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		k := &all[i]
+		chunks, err := s.St.GetKnowledgeChunks(ctx, k.ID)
+		if err != nil || len(chunks) == 0 {
+			continue
+		}
+		ov := make([]float64, len(chunks[0].Embedding))
+		for j, f := range chunks[0].Embedding {
+			ov[j] = float64(f)
+		}
+		if len(ov) != len(vec) {
+			continue
+		}
+		if search.CosineSimilarity(vec, ov) >= duplicateSimilarityThreshold {
+			return k, nil
+		}
+	}
+	return nil, nil
+}
 
 type TurnEventInput struct {
 	SessionID        string   `json:"session_id"`
@@ -295,6 +328,25 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			}
 		}
 	}
+	// R-09: explicit turn_seq gap policy — skip and audit the missing sequence(s).
+	if len(turns) > 1 {
+		minSeq, maxSeq := turns[0].TurnSeq, turns[0].TurnSeq
+		seen := map[int]bool{}
+		for _, t := range turns {
+			seen[t.TurnSeq] = true
+			if t.TurnSeq < minSeq {
+				minSeq = t.TurnSeq
+			}
+			if t.TurnSeq > maxSeq {
+				maxSeq = t.TurnSeq
+			}
+		}
+		for seq := minSeq; seq <= maxSeq; seq++ {
+			if !seen[seq] {
+				_ = s.audit(ctx, "system", "turn_seq_gap", "turn_conclusion", task.SessionID, "", "allow", fmt.Sprintf("missing turn_seq=%d (skip)", seq))
+			}
+		}
+	}
 	var contents, digests []string
 	for _, t := range turns {
 		c := strings.TrimSpace(t.Content)
@@ -513,6 +565,9 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	vec64 := s.Embedder.Embed(k.Summary)
 	if len(vec64) == 0 {
 		return ProposeResult{}, errors.New("embedding returned an empty vector")
+	}
+	if dup, err := s.findNearDuplicate(ctx, in.ProjectID, in.KnowledgeDomain, aclPolicyID, k.Summary, vec64); err == nil && dup != nil {
+		return ProposeResult{KnowledgeID: dup.ID, Status: dup.Status, Next: "duplicate"}, nil
 	}
 	vec := make([]float32, len(vec64))
 	for i := range vec64 {

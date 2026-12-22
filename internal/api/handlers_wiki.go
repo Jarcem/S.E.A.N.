@@ -311,3 +311,12 @@ func (s *Server) handleRollbackWiki(w http.ResponseWriter, r *http.Request, p au
 	}
 	writeJSON(w, 200, map[string]any{"node_id": nodeID, "commit_hash": in.CommitHash, "knowledge_id": knowledgeID})
 }
+
+func (s *Server) handleReconcileWiki(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	n, err := s.Svc.ReconcileWiki(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"published": n})
+}

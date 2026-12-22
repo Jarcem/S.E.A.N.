@@ -411,6 +411,31 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if knDomain == "" {
 		knDomain = "general"
 	}
+	// Taxonomy Replan: when LLM-assisted distillation is available and enabled, the
+	// LLM re-plans the project/knowledge_domain from the distilled title/summary.
+	var classifyRec *domain.KnowledgeClassification
+	if tcfg, err := s.LoadTaxonomyReplanConfig(ctx); err == nil && tcfg.LLMTaxonomyReplanEnabled && s.LLM != nil {
+		projects, domains, serr := s.taxonomySnapshot(ctx)
+		if serr == nil {
+			if r, cerr := s.classifyTaxonomy(ctx, title, summary, projectID, knDomain, projects, domains); cerr == nil && r.Confidence >= tcfg.MinConfidence {
+				p := strings.TrimSpace(r.ProjectID)
+				d := strings.TrimSpace(r.KnowledgeDomain)
+				if p == "" {
+					p = projectID
+				} else if !containsStr(projects, p) && !r.IsNewProject && !tcfg.AllowNewProject {
+					p = projectID
+				}
+				if d == "" {
+					d = knDomain
+				} else if !containsStr(domains, d) && !r.IsNewKnowledgeDomain && !tcfg.AllowNewKnowledgeDomain {
+					d = knDomain
+				}
+				projectID, knDomain = p, d
+				rec := domain.KnowledgeClassification{ID: domain.NewID("kcx"), KnowledgeID: kID, ProjectID: projectID, KnowledgeDomain: knDomain, Source: "llm", Confidence: r.Confidence, Reason: r.Reason, ChangedBy: "system:distill", CreatedAt: now}
+				classifyRec = &rec
+			}
+		}
+	}
 	owner := strings.TrimSpace(key.Owner)
 	if owner == "" {
 		owner = "key:" + task.APIKeyID
@@ -451,6 +476,9 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, []domain.Evidence{ev}, "key:"+task.APIKeyID); err != nil {
 		return s.failDistill(ctx, task, err)
+	}
+	if classifyRec != nil {
+		_ = s.St.InsertKnowledgeClassification(ctx, *classifyRec)
 	}
 	if k.Status == "active" {
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {

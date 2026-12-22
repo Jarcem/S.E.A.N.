@@ -207,6 +207,19 @@ type ActivationCooccurrence struct {
 
 // KnowledgeConflict records a conflict between a candidate knowledge item and an
 // existing one (R-03 governance). Open conflicts block auto-publish until resolved.
+// KnowledgeClassification records one project/knowledge_domain assignment
+// decision (LLM auto, human correction, or default) for a knowledge item.
+type KnowledgeClassification struct {
+	ID              string  `json:"id"`
+	KnowledgeID     string  `json:"knowledge_id"`
+	ProjectID       string  `json:"project_id"`
+	KnowledgeDomain string  `json:"knowledge_domain"`
+	Source          string  `json:"source"`
+	Confidence      float64 `json:"confidence"`
+	Reason          string  `json:"reason,omitempty"`
+	ChangedBy       string  `json:"changed_by,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+}
 type KnowledgeConflict struct {
 	ID               string `json:"id"`
 	KnowledgeID      string `json:"knowledge_id"`

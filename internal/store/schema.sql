@@ -208,6 +208,18 @@ CREATE INDEX IF NOT EXISTS idx_source_document_hash ON source_document(content_h
 CREATE INDEX IF NOT EXISTS idx_import_job_source ON source_import_job(source_document_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_knowledge_acl_status ON knowledge(acl_policy_id, status);
 CREATE INDEX IF NOT EXISTS idx_knowledge_project_domain ON knowledge(project_id, knowledge_domain);
+CREATE TABLE IF NOT EXISTS knowledge_classification (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'default',
+  confidence REAL NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT '',
+  changed_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_classification_knowledge ON knowledge_classification(knowledge_id, created_at);
 CREATE TABLE IF NOT EXISTS knowledge_conflict (
   id TEXT PRIMARY KEY,
   knowledge_id TEXT NOT NULL,

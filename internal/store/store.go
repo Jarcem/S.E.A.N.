@@ -117,9 +117,18 @@ func (s *Store) queryRow(ctx context.Context, query string, args ...any) *sql.Ro
 
 func (s *Store) Migrate(ctx context.Context) error {
 	ddl := rewriteDDL(s.Backend, schemaSQL)
+	// Indexes may reference columns that were added later and are backfilled by
+	// applyDataMigrations, so create tables first, run column migrations, then
+	// create indexes. This keeps upgrades from older databases working.
+	var indexStmts []string
 	for _, stmt := range strings.Split(ddl, ";") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt == "" {
+			continue
+		}
+		up := strings.ToUpper(stmt)
+		if strings.HasPrefix(up, "CREATE INDEX") || strings.HasPrefix(up, "CREATE UNIQUE INDEX") {
+			indexStmts = append(indexStmts, stmt)
 			continue
 		}
 		if _, err := s.exec(ctx, stmt); err != nil {
@@ -131,6 +140,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 	if err := s.applyDataMigrations(ctx); err != nil {
 		return fmt.Errorf("data migrations: %w", err)
+	}
+	for _, stmt := range indexStmts {
+		if _, err := s.exec(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate index (%s): %w", firstLine(stmt), err)
+		}
 	}
 	if _, err := s.exec(ctx, "INSERT INTO schema_migrations(version,applied_at) VALUES(?,?) ON CONFLICT(version) DO NOTHING", "2", domain.Now()); err != nil {
 		return fmt.Errorf("record schema version 2: %w", err)

@@ -25,6 +25,18 @@ type LitNode struct {
 	Hop int
 }
 
+// PathStep records one accepted propagation contribution for trace output.
+type PathStep struct {
+	From             string  `json:"from"`
+	To               string  `json:"to"`
+	EdgeType         string  `json:"edge_type,omitempty"`
+	Weight           float64 `json:"weight"`
+	NormalizedWeight float64 `json:"normalized_weight"`
+	Before           float64 `json:"before"`
+	After            float64 `json:"after"`
+	Hop              int     `json:"hop"`
+}
+
 // Propagate runs the §5.6 spreading-activation algorithm on the graph and
 // returns every node whose activation is strictly greater than
 // params.Threshold, ordered by activation (descending), then hop (ascending)
@@ -56,8 +68,15 @@ func Propagate(g Graph, seeds []Seed, params Params, allowed func(id string) boo
 // reported to the caller. On an invalid Params it returns (nil, err) where
 // errors.Is(err, ErrInvalidParams) is true.
 func (g Graph) PropagateChecked(seeds []Seed, params Params, allowed func(id string) bool) ([]LitNode, error) {
+	lit, _, err := g.PropagateWithTrace(seeds, params, allowed, false)
+	return lit, err
+}
+
+// PropagateWithTrace runs the same algorithm as Propagate but optionally
+// collects the accepted propagation path for the activation trace.
+func (g Graph) PropagateWithTrace(seeds []Seed, params Params, allowed func(id string) bool, record bool) ([]LitNode, []PathStep, error) {
 	if err := params.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Memoize the permission predicate so one node gets one stable answer
@@ -96,9 +115,10 @@ func (g Graph) PropagateChecked(seeds []Seed, params Params, allowed func(id str
 	}
 
 	if len(activation) == 0 {
-		return []LitNode{}, nil
+		return []LitNode{}, nil, nil
 	}
 
+	var path []PathStep
 	propagated := make(map[string]struct{}, len(activation))
 	for hop := 1; hop <= params.MaxHops; hop++ {
 		// Snapshot the frontier for this hop: every active, not-yet-
@@ -143,15 +163,19 @@ func (g Graph) PropagateChecked(seeds []Seed, params Params, allowed func(id str
 				if w <= 0 {
 					continue
 				}
-				next := activation[v] + au*w*params.Alpha
+				before := activation[v]
+				next := before + au*w*params.Alpha
 				if next > 1 {
 					next = 1
 				}
-				if next > activation[v] {
-					if activation[v] == 0 {
+				if next > before {
+					if before == 0 {
 						firstHop[v] = hop
 					}
 					activation[v] = next
+					if record {
+						path = append(path, PathStep{From: u, To: v, EdgeType: edge.Type, Weight: edge.Weight, NormalizedWeight: w, Before: before, After: next, Hop: hop})
+					}
 				}
 			}
 			propagated[u] = struct{}{}
@@ -173,7 +197,7 @@ func (g Graph) PropagateChecked(seeds []Seed, params Params, allowed func(id str
 		}
 		return lit[i].ID < lit[j].ID
 	})
-	return lit, nil
+	return lit, path, nil
 }
 
 // PropagateChecked is the package-level form of Graph.PropagateChecked.

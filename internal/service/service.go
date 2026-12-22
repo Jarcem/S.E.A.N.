@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jarcem/S.E.A.N/internal/activation"
 	"github.com/Jarcem/S.E.A.N/internal/backend"
 	"github.com/Jarcem/S.E.A.N/internal/config"
 	"github.com/Jarcem/S.E.A.N/internal/domain"
@@ -62,6 +63,11 @@ func (s *Service) enqueue(ctx context.Context, jobType, id string, payload any) 
 }
 
 func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, error) {
+	if applied, err := ApplyStoredModelConfig(ctx, st, cfg); err != nil {
+		return nil, err
+	} else {
+		cfg = applied
+	}
 	emb, err := embedding.NewFromConfig(embedding.Config{APIBase: cfg.EmbeddingAPIURL, APIKey: cfg.EmbeddingAPIKey, Model: cfg.EmbeddingModel, Dim: cfg.EmbeddingDim})
 	if err != nil {
 		return nil, err
@@ -149,6 +155,32 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	return s.searchEmbedded(ctx, query, opts, aclIDs)
 }
 
+func hasStringValue(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// activationAllowed returns the permission mask used for activation expansion.
+// Unlike the initial seed set it is not limited to LanceDB hits: an authorized
+// associated knowledge node may be surfaced by spreading activation even when
+// it was not returned by the lexical/vector top-K query.
+func (s *Service) activationAllowed(ctx context.Context, aclIDs []string) func(string) bool {
+	cache := make(map[string]bool)
+	return func(id string) bool {
+		if v, ok := cache[id]; ok {
+			return v
+		}
+		k, err := s.St.GetKnowledge(ctx, id)
+		ok := err == nil && hasStringValue(aclIDs, k.ACLPolicyID) && (k.Status == "active" || k.Status == "provisional")
+		cache[id] = ok
+		return ok
+	}
+}
+
 func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
 	vec := s.Embedder.Embed(query)
 	candK := opts.TopK
@@ -192,8 +224,16 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if opts.ActivationEnabled != nil {
 		activationOn = *opts.ActivationEnabled
 	}
+	traceRequested := acfg.TraceEnabled
+	if opts.TraceEnabled != nil {
+		traceRequested = *opts.TraceEnabled
+	}
+	traceRequested = traceRequested && activationOn
+	allowedForActivation := s.activationAllowed(ctx, aclIDs)
 	act := map[string]float64{}
 	var seedIDs, litIDs []string
+	pathSteps := make([]activation.PathStep, 0)
+	var propagationDuration time.Duration
 	if activationOn {
 		g, err := s.activationGraph(ctx)
 		if err != nil {
@@ -212,7 +252,17 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			seeds = append(seeds, activationSeed{ID: id, Activation: 1.0})
 			seedIDs = append(seedIDs, id)
 		}
-		lit := propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := best[id]; return ok })
+		var lit []activation.LitNode
+		if traceRequested {
+			started := time.Now()
+			lit, pathSteps, err = g.PropagateWithTrace(seeds, activationParams(acfg), allowedForActivation, true)
+			propagationDuration = time.Since(started)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			lit = propagateActivation(g, seeds, activationParams(acfg), allowedForActivation)
+		}
 		for _, n := range lit {
 			act[n.ID] = n.Activation
 			litIDs = append(litIDs, n.ID)
@@ -238,19 +288,54 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		}
 		items = append(items, item)
 	}
+	if activationOn {
+		seenItems := make(map[string]struct{}, len(items))
+		for _, it := range items {
+			seenItems[it.KnowledgeID] = struct{}{}
+		}
+		for _, id := range litIDs {
+			if _, ok := seenItems[id]; ok {
+				continue
+			}
+			k, err := s.St.GetKnowledge(ctx, id)
+			if err != nil {
+				continue
+			}
+			if !hasStringValue(aclIDs, k.ACLPolicyID) {
+				continue
+			}
+			activationScore := act[id]
+			score := s.MVP.SearchActivation * activationScore
+			if score <= 0 {
+				continue
+			}
+			item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, ActivationScore: activationScore, SourceType: k.SourceType, Confidence: k.Confidence, ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
+			if opts.IncludeEvidence {
+				if ev, err := s.St.GetEvidenceForKnowledge(ctx, id); err == nil {
+					item.Evidence = ev
+				}
+			}
+			items = append(items, item)
+			seenItems[id] = struct{}{}
+		}
+	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Score > items[j].Score })
 	hasMore := len(items) > opts.TopK
 	if len(items) > opts.TopK {
 		items = items[:opts.TopK]
 	}
 	var trace *string
-	if activationOn {
+	if traceRequested {
 		t := domain.NewID("trace")
 		trace = &t
 		params, _ := json.Marshal(activationParams(acfg))
 		seedJSON, _ := json.Marshal(seedIDs)
 		litJSON, _ := json.Marshal(litIDs)
-		_ = s.St.InsertActivationTrace(ctx, domain.ActivationTrace{TraceID: *trace, Query: query, ProjectID: opts.ProjectID, KnowledgeDomain: opts.KnowledgeDomain, SeedIDs: string(seedJSON), LitIDs: string(litJSON), Params: string(params), CreatedAt: domain.Now()})
+		pathJSON, _ := json.Marshal(pathSteps)
+		_ = s.St.InsertActivationTrace(ctx, domain.ActivationTrace{TraceID: *trace, Query: query, ProjectID: opts.ProjectID, KnowledgeDomain: opts.KnowledgeDomain, SeedIDs: string(seedJSON), LitIDs: string(litJSON), Params: string(params), Path: string(pathJSON), DurationMS: propagationDuration.Milliseconds(), WeightVersion: s.activationWeightVersion(ctx), CreatedAt: domain.Now()})
+	}
+	if activationOn {
+		s.recordCooccurrences(ctx, items)
 	}
 	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace}, nil
 }
@@ -289,7 +374,15 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 	if opts.ActivationEnabled != nil {
 		activationOn = *opts.ActivationEnabled
 	}
+	traceRequested := acfg.TraceEnabled
+	if opts.TraceEnabled != nil {
+		traceRequested = *opts.TraceEnabled
+	}
+	traceRequested = traceRequested && activationOn
 	act := map[string]float64{}
+	var seedIDs, litIDs []string
+	pathSteps := make([]activation.PathStep, 0)
+	var propagationDuration time.Duration
 	if activationOn {
 		g, err := s.activationGraph(ctx)
 		if err != nil {
@@ -306,10 +399,22 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 				}
 			}
 			seeds = append(seeds, activationSeed{ID: r.KnowledgeID, Activation: 1.0})
+			seedIDs = append(seedIDs, r.KnowledgeID)
 		}
-		lit := propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := byID[id]; return ok })
+		var lit []activation.LitNode
+		if traceRequested {
+			started := time.Now()
+			lit, pathSteps, err = g.PropagateWithTrace(seeds, activationParams(acfg), func(id string) bool { _, ok := byID[id]; return ok }, true)
+			propagationDuration = time.Since(started)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			lit = propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := byID[id]; return ok })
+		}
 		for _, n := range lit {
 			act[n.ID] = n.Activation
+			litIDs = append(litIDs, n.ID)
 		}
 	}
 	finalChunks := make([]search.Chunk, len(chunks))
@@ -342,5 +447,18 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		}
 		items = append(items, item)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore}, nil
+	var trace *string
+	if traceRequested {
+		t := domain.NewID("trace")
+		trace = &t
+		params, _ := json.Marshal(activationParams(acfg))
+		seedJSON, _ := json.Marshal(seedIDs)
+		litJSON, _ := json.Marshal(litIDs)
+		pathJSON, _ := json.Marshal(pathSteps)
+		_ = s.St.InsertActivationTrace(ctx, domain.ActivationTrace{TraceID: *trace, Query: query, ProjectID: opts.ProjectID, KnowledgeDomain: opts.KnowledgeDomain, SeedIDs: string(seedJSON), LitIDs: string(litJSON), Params: string(params), Path: string(pathJSON), DurationMS: propagationDuration.Milliseconds(), WeightVersion: s.activationWeightVersion(ctx), CreatedAt: domain.Now()})
+	}
+	if activationOn {
+		s.recordCooccurrences(ctx, items)
+	}
+	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace}, nil
 }

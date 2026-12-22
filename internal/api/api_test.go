@@ -301,6 +301,119 @@ func TestMonitorEndpoint(t *testing.T) {
 	}
 }
 
+func TestActivationTraceConfigEndpoint(t *testing.T) {
+	srv, _, _, adminKey := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	getActivation := func() map[string]any {
+		req, _ := http.NewRequest("GET", ts.URL+"/api/config/activation", nil)
+		req.Header.Set("Authorization", "Bearer "+adminKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("get activation = %d: %s", resp.StatusCode, body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	cfg := getActivation()
+	if cfg["trace_enabled"] != false {
+		t.Fatalf("trace_enabled should default false: %+v", cfg)
+	}
+	resp, body := postJSON(t, http.DefaultClient, ts.URL+"/api/config/activation", adminKey, map[string]any{"scope_type": "global", "scope_id": "global", "trace_enabled": true})
+	if resp.StatusCode != 200 {
+		t.Fatalf("set trace_enabled = %d: %s", resp.StatusCode, body)
+	}
+	if cfg = getActivation(); cfg["trace_enabled"] != true {
+		t.Fatalf("trace_enabled not persisted: %+v", cfg)
+	}
+}
+
+func TestModelConfigEndpoint(t *testing.T) {
+	srv, st, _, adminKey := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	getCfg := func() (int, map[string]any, []byte) {
+		req, _ := http.NewRequest("GET", ts.URL+"/api/config/models", nil)
+		req.Header.Set("Authorization", "Bearer "+adminKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(body, &out)
+		return resp.StatusCode, out, body
+	}
+	code, out, body := getCfg()
+	if code != 200 {
+		t.Fatalf("get model config = %d: %s", code, body)
+	}
+	if out["restart_required"] != false || out["embedding_dim"] != float64(32) {
+		t.Fatalf("unexpected initial model config: %+v", out)
+	}
+	active, _ := out["active"].(map[string]any)
+	if active["embedding_provider"] != "hash-fallback" || active["llm_provider"] != "deterministic" {
+		t.Fatalf("unexpected active providers: %+v", active)
+	}
+
+	upd := map[string]any{
+		"embedding_api_base": "http://127.0.0.1:1234/v1", "embedding_api_key": "sk-test-1234",
+		"embedding_model": "text-embedding-nomic-embed-text-v1.5", "embedding_dim": 768,
+		"llm_api_base": "", "llm_api_key": "", "llm_model": "",
+	}
+	resp, postBody := postJSON(t, http.DefaultClient, ts.URL+"/api/config/models", adminKey, upd)
+	if resp.StatusCode != 200 {
+		t.Fatalf("post model config = %d: %s", resp.StatusCode, postBody)
+	}
+	if strings.Contains(string(postBody), "sk-test-1234") {
+		t.Fatalf("API key leaked in response: %s", postBody)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(postBody, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["restart_required"] != true || saved["embedding_dim"] != float64(768) || saved["embedding_api_key_set"] != true || saved["embedding_api_key_hint"] != "••••1234" {
+		t.Fatalf("unexpected saved model config: %+v", saved)
+	}
+	if saved["active"].(map[string]any)["embedding_dim"] != float64(32) {
+		t.Fatalf("active dim should not change before restart: %+v", saved["active"])
+	}
+	// Empty API key means keep the stored key; clear flag removes it.
+	upd2 := map[string]any{"embedding_api_base": "http://127.0.0.1:1234/v1", "embedding_model": "text-embedding-nomic-embed-text-v1.5", "embedding_dim": 768}
+	resp, postBody = postJSON(t, http.DefaultClient, ts.URL+"/api/config/models", adminKey, upd2)
+	if resp.StatusCode != 200 || !strings.Contains(string(postBody), "\"embedding_api_key_set\":true") {
+		t.Fatalf("empty key should preserve stored key: %d %s", resp.StatusCode, postBody)
+	}
+	upd3 := map[string]any{"embedding_api_base": "http://127.0.0.1:1234/v1", "embedding_model": "text-embedding-nomic-embed-text-v1.5", "embedding_dim": 768, "clear_embedding_api_key": true}
+	resp, postBody = postJSON(t, http.DefaultClient, ts.URL+"/api/config/models", adminKey, upd3)
+	if resp.StatusCode != 200 || strings.Contains(string(postBody), "\"embedding_api_key_set\":true") {
+		t.Fatalf("clear key failed: %d %s", resp.StatusCode, postBody)
+	}
+	// A restart reads the saved config back onto the runtime config.
+	cfg, err := service.ApplyStoredModelConfig(context.Background(), st, srv.Cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.EmbeddingDim != 768 || cfg.EmbeddingAPIURL != "http://127.0.0.1:1234/v1" || cfg.EmbeddingModel != "text-embedding-nomic-embed-text-v1.5" {
+		t.Fatalf("stored model config not applied: dim=%d base=%q model=%q", cfg.EmbeddingDim, cfg.EmbeddingAPIURL, cfg.EmbeddingModel)
+	}
+	// Validation failures are reported as E4001.
+	bad := map[string]any{"embedding_dim": 2}
+	resp, postBody = postJSON(t, http.DefaultClient, ts.URL+"/api/config/models", adminKey, bad)
+	if resp.StatusCode != 400 || !strings.Contains(string(postBody), "E4001") {
+		t.Fatalf("invalid dim should be 400: %d %s", resp.StatusCode, postBody)
+	}
+}
+
 func TestWikiContentEndpoints(t *testing.T) {
 	srv, _, _, adminKey := testAPIServer(t)
 	if srv.Svc.Wiki == nil {

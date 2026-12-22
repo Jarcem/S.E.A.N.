@@ -54,21 +54,33 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	st, err := store.Open(ctx, cfg)
+	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
+		return err
+	}
+	defer st.Close()
+
+	// Saved model-provider settings (edited from the Web console) override the
+	// environment defaults before the worker and service are created.
+	cfg, err = service.ApplyStoredModelConfig(ctx, st, cfg)
+	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
+		return err
+	}
+
 	wp, err := startWorker(ctx, cfg)
 	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
 	if wp != nil {
 		defer wp.Stop()
 	}
 
-	st, err := store.Open(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
 	svc, err := service.New(ctx, st, cfg)
 	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
 	jobs, err := scheduler.NewStore(ctx, st)
@@ -123,6 +135,22 @@ func run() error {
 		return enqueuePromote()
 	})
 	_ = enqueuePromote()
+	activationMaintenanceInterval := time.Hour
+	if v := os.Getenv("SEAN_ACTIVATION_MAINTENANCE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			activationMaintenanceInterval = d
+		}
+	}
+	enqueueActivationMaintenance := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "activation_maintenance", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(activationMaintenanceInterval)})
+	}
+	exec.Register("activation_maintenance", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.RunActivationMaintenance(ctx); err != nil {
+			return err
+		}
+		return enqueueActivationMaintenance()
+	})
+	_ = enqueueActivationMaintenance()
 	exec.Start(ctx)
 	defer exec.Stop()
 

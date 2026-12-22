@@ -52,7 +52,7 @@ func TestMigrateAddsObservationColumnToLegacySQLite(t *testing.T) {
 		t.Fatalf("legacy row not preserved: %+v", all)
 	}
 	v, err := st.SchemaVersion(ctx)
-	if err != nil || v != "2" {
+	if err != nil || v != "3" {
 		t.Fatalf("schema version = %q err=%v", v, err)
 	}
 }

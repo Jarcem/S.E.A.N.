@@ -74,6 +74,7 @@
     mvp: null,
     mvpRaw: null,
     activation: null,
+    modelConfig: null,
     reviewTickets: [],
     reviewStatus: 'open',
     selectedTicketId: null,
@@ -511,6 +512,7 @@
     state.mvp = null;
     state.mvpRaw = null;
     state.activation = null;
+    state.modelConfig = null;
     state.monitor = null;
     state.monitorError = '';
 
@@ -538,10 +540,10 @@
       if (form) form.reset();
     });
     clearInvalid(document);
-    ['import-error', 'key-error', 'acl-error', 'knowledge-error', 'mvp-error', 'activation-error', 'login-error'].forEach(function (id) {
+    ['import-error', 'key-error', 'acl-error', 'knowledge-error', 'mvp-error', 'activation-error', 'model-error', 'login-error'].forEach(function (id) {
       showFormError(id, '');
     });
-    ['mvp-note', 'activation-note', 'import-note'].forEach(function (id) {
+    ['mvp-note', 'activation-note', 'model-note', 'import-note'].forEach(function (id) {
       var n = $(id);
       if (n) n.textContent = '';
     });
@@ -559,16 +561,18 @@
     if ($('act-scope-id')) $('act-scope-id').value = '';
     if ($('act-enabled')) $('act-enabled').checked = true;
     if ($('act-guard')) $('act-guard').checked = true;
+    if ($('act-trace-enabled')) $('act-trace-enabled').checked = false;
     if ($('act-alpha')) $('act-alpha').value = '0.6';
     if ($('act-max-hops')) $('act-max-hops').value = '4';
     if ($('act-threshold')) $('act-threshold').value = '0.6';
     if ($('act-edge-scale')) $('act-edge-scale').value = '0.4';
+    resetModelConfigForm();
     syncScopeIdState();
     if ($('review-status')) $('review-status').value = 'open';
 
     ['monitor-refresh', 'sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'content-refresh', 'review-refresh', 'audit-refresh',
       'import-submit', 'key-submit', 'acl-submit', 'knowledge-submit',
-      'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
+      'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'model-submit', 'model-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
       var b = $(id);
       if (b) setButtonBusy(b, false);
     });
@@ -2689,6 +2693,7 @@
     var scopeId = pick(src, 'scope_id', 'scope_key');
     if (scopeId !== undefined) out.scope_id = s(scopeId);
     if (src.enabled !== undefined) out.enabled = !!src.enabled;
+    if (src.trace_enabled !== undefined) out.trace_enabled = !!src.trace_enabled;
     var aliases = {
       alpha: ['alpha'],
       max_hops: ['max_hops', 'n'],
@@ -2715,6 +2720,7 @@
     if ($('act-scope-id')) $('act-scope-id').value = (type !== 'global' && v.scope_id !== undefined) ? String(v.scope_id) : '';
     if ($('act-enabled')) $('act-enabled').checked = v.enabled !== undefined ? !!v.enabled : true;
     if ($('act-guard')) $('act-guard').checked = v.self_reinforcement_guard !== undefined ? !!v.self_reinforcement_guard : true;
+    if ($('act-trace-enabled')) $('act-trace-enabled').checked = v.trace_enabled !== undefined ? !!v.trace_enabled : false;
     if ($('act-alpha')) $('act-alpha').value = v.alpha !== undefined ? String(v.alpha) : '0.6';
     if ($('act-max-hops')) $('act-max-hops').value = v.max_hops !== undefined ? String(v.max_hops) : '4';
     if ($('act-threshold')) $('act-threshold').value = v.activation_threshold !== undefined ? String(v.activation_threshold) : '0.6';
@@ -2811,7 +2817,8 @@
       max_hops: values.max_hops,
       activation_threshold: values.activation_threshold,
       edge_weight_scale: values.edge_weight_scale,
-      self_reinforcement_guard: !!$('act-guard').checked
+      self_reinforcement_guard: !!$('act-guard').checked,
+      trace_enabled: !!$('act-trace-enabled').checked
     };
     var epoch = authEpoch;
     setButtonBusy($('activation-submit'), true, '保存中…', '保存激活层参数');
@@ -2834,9 +2841,175 @@
     }
   }
 
+  // ===========================================================================
+  // 配置：模型配置（Embedding / LLM）
+  // ===========================================================================
+  function modelProviderLabel(kind, provider) {
+    var p = s(provider).trim().toLowerCase();
+    if (kind === 'embedding') {
+      if (p === 'openai-compatible') return 'OpenAI 兼容';
+      if (p === 'hash-fallback') return '哈希回退';
+    } else {
+      if (p === 'openai-compatible') return 'OpenAI 兼容';
+      if (p === 'deterministic') return '确定性';
+    }
+    return p || '未配置';
+  }
+
+  function setModelProviderBadge(id, kind, provider) {
+    var node = $(id);
+    if (!node) return;
+    var p = s(provider).trim().toLowerCase();
+    var label = kind === 'embedding' ? 'Embedding' : 'LLM';
+    node.className = 'badge badge-' + (p === 'openai-compatible' ? 'info' : 'neutral');
+    node.textContent = label + ' · ' + modelProviderLabel(kind, provider);
+    node.setAttribute('title', kind === 'embedding' ? 'Embedding 当前生效来源' : 'LLM 当前生效来源');
+  }
+
+  function setModelKeyState(prefix, isSet, hint) {
+    var keyInput = $('model-' + prefix + '-key');
+    var stateEl = $('model-' + prefix + '-key-state');
+    var clearEl = $('model-' + prefix + '-key-clear');
+    if (keyInput) {
+      keyInput.value = '';
+      keyInput.placeholder = isSet ? '留空保持当前 Key' : '输入 API Key（可选）';
+    }
+    if (stateEl) {
+      stateEl.textContent = isSet
+        ? '已保存 API Key' + (hint ? '（' + hint + '）' : '') + '；页面不回显，留空保持原值，填写新值可替换。'
+        : '当前未保存 Key；留空表示不设置 Key（使用无 Key 端点或回退模式）。';
+    }
+    if (clearEl) {
+      clearEl.checked = false;
+      clearEl.disabled = !isSet;
+      var wrap = clearEl.parentNode;
+      if (wrap && wrap.classList && wrap.classList.contains('model-key-clear')) wrap.hidden = !isSet;
+    }
+  }
+
+  function populateModelConfig(data) {
+    var cfg = isObj(data) ? data : {};
+    var active = isObj(cfg.active) ? cfg.active : {};
+    function setVal(id, v) { var el = $(id); if (el) el.value = v === undefined || v === null ? '' : String(v); }
+    setVal('model-embedding-base', cfg.embedding_api_base);
+    setVal('model-embedding-model', cfg.embedding_model);
+    setVal('model-embedding-dim', cfg.embedding_dim);
+    setVal('model-llm-base', cfg.llm_api_base);
+    setVal('model-llm-model', cfg.llm_model);
+    setModelKeyState('embedding', cfg.embedding_api_key_set === true, s(cfg.embedding_api_key_hint));
+    setModelKeyState('llm', cfg.llm_api_key_set === true, s(cfg.llm_api_key_hint));
+    setModelProviderBadge('model-embedding-provider', 'embedding', active.embedding_provider);
+    setModelProviderBadge('model-llm-provider', 'llm', active.llm_provider);
+
+    var ebase = $('model-active-embedding-base');
+    if (ebase) ebase.textContent = s(active.embedding_api_base) || '未配置（哈希回退）';
+    var emodel = $('model-active-embedding-model');
+    if (emodel) emodel.textContent = s(active.embedding_model) || '未配置（哈希回退）';
+    var edim = $('model-active-embedding-dim');
+    if (edim) edim.textContent = active.embedding_dim !== undefined && active.embedding_dim !== null ? String(active.embedding_dim) : '—';
+    var lbase = $('model-active-llm-base');
+    if (lbase) lbase.textContent = s(active.llm_api_base) || '未配置（确定性）';
+    var lmodel = $('model-active-llm-model');
+    if (lmodel) lmodel.textContent = s(active.llm_model) || '未配置（确定性）';
+
+    var badge = $('model-restart-badge');
+    if (badge) badge.hidden = cfg.restart_required !== true;
+  }
+
+  function resetModelConfigForm() {
+    var form = $('model-form');
+    if (form) form.reset();
+    ['model-embedding-base', 'model-embedding-model', 'model-embedding-dim', 'model-llm-base', 'model-llm-model', 'model-embedding-key', 'model-llm-key'].forEach(function (id) {
+      var n = $(id);
+      if (n) n.value = '';
+    });
+    setModelKeyState('embedding', false, '');
+    setModelKeyState('llm', false, '');
+    var eb = $('model-embedding-provider');
+    if (eb) { eb.className = 'badge badge-neutral'; eb.textContent = 'Embedding：—'; eb.removeAttribute('title'); }
+    var lb = $('model-llm-provider');
+    if (lb) { lb.className = 'badge badge-neutral'; lb.textContent = 'LLM：—'; lb.removeAttribute('title'); }
+    if ($('model-restart-badge')) $('model-restart-badge').hidden = true;
+    ['model-active-embedding-base', 'model-active-embedding-model', 'model-active-embedding-dim', 'model-active-llm-base', 'model-active-llm-model'].forEach(function (id) {
+      var n = $(id);
+      if (n) n.textContent = '—';
+    });
+  }
+
+  async function loadModelConfig() {
+    if (state.loading.models) return false;
+    state.loading.models = true;
+    var epoch = authEpoch;
+    var btn = $('model-reload');
+    setButtonBusy(btn, true, '读取中…', '重新读取');
+    showFormError('model-error', '');
+    try {
+      var data = await api('/api/config/models');
+      if (epoch !== authEpoch) return false;
+      if (!isObj(data)) throw new ApiError('模型配置响应格式无法识别。', 0, 'BAD_RESPONSE', null);
+      state.modelConfig = data;
+      populateModelConfig(data);
+      if ($('model-note')) $('model-note').textContent = '';
+      state.loaded.models = true;
+      return true;
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return false;
+      showFormError('model-error', '读取模型配置失败：' + ((err && err.message) || '未知错误'));
+      return false;
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '重新读取');
+      state.loading.models = false;
+    }
+  }
+
+  async function onModelSubmit(ev) {
+    ev.preventDefault();
+    var form = $('model-form');
+    clearInvalid(form);
+    showFormError('model-error', '');
+    var dimRaw = $('model-embedding-dim').value.trim();
+    var dimVal;
+    if (dimRaw !== '') {
+      var dimNum = Number(dimRaw);
+      if (!isFinite(dimNum) || !Number.isInteger(dimNum) || dimNum < 8 || dimNum > 4096) {
+        failForm('model-error', '向量维度 embedding_dim 必须是 8–4096 的整数。', $('model-embedding-dim'));
+        return;
+      }
+      dimVal = dimNum;
+    }
+    var payload = {
+      embedding_api_base: $('model-embedding-base').value.trim(),
+      embedding_model: $('model-embedding-model').value.trim(),
+      llm_api_base: $('model-llm-base').value.trim(),
+      llm_model: $('model-llm-model').value.trim(),
+      clear_embedding_api_key: !!($('model-embedding-key-clear') && $('model-embedding-key-clear').checked),
+      clear_llm_api_key: !!($('model-llm-key-clear') && $('model-llm-key-clear').checked)
+    };
+    if (dimVal !== undefined) payload.embedding_dim = dimVal;
+    var ekey = $('model-embedding-key').value.trim();
+    if (ekey) payload.embedding_api_key = ekey;
+    var lkey = $('model-llm-key').value.trim();
+    if (lkey) payload.llm_api_key = lkey;
+    var epoch = authEpoch;
+    setButtonBusy($('model-submit'), true, '保存中…', '保存模型配置');
+    try {
+      var res = await api('/api/config/models', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      var saved = isObj(res) ? res : null;
+      if (saved) { state.modelConfig = saved; populateModelConfig(saved); }
+      var restart = !!(saved && saved.restart_required === true);
+      if ($('model-note')) $('model-note').textContent = restart ? '已保存；重启服务后生效' : '已保存并生效';
+      toast(restart ? '模型配置已保存；重启服务后生效。' : '模型配置已保存并生效。', restart ? 'warn' : 'success');
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('model-error', '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('model-submit'), false, '', '保存模型配置');
+    }
+  }
+
   async function loadConfigTab() {
-    var results = await Promise.all([loadMvpConfig(), loadActivationConfig()]);
-    state.loaded.config = !!(results[0] && results[1]);
+    var results = await Promise.all([loadMvpConfig(), loadActivationConfig(), loadModelConfig()]);
+    state.loaded.config = !!(results[0] && results[1] && results[2]);
   }
 
   // ===========================================================================
@@ -3347,6 +3520,11 @@
       var project = s(pick(t, 'project_id'));
       var domain = s(pick(t, 'knowledge_domain'));
       var paramsText = s(pick(t, 'params'));
+      var durationRaw = pick(t, 'duration_ms');
+      var durationNum = Number(durationRaw);
+      var durationText = durationRaw === undefined || durationRaw === null || !isFinite(durationNum) ? '—' : (durationNum >= 1000 ? (durationNum / 1000).toFixed(2) + ' s' : Math.round(durationNum) + ' ms');
+      var weightVersionRaw = pick(t, 'weight_version');
+      var weightVersionText = weightVersionRaw === undefined || weightVersionRaw === null || weightVersionRaw === '' ? '—' : 'v' + s(weightVersionRaw);
       var queryEl = el('div', { class: 'cell-main' }, monitorTruncate(query, 160) || '—');
       if (query) queryEl.setAttribute('title', query);
       var queryWrap = el('div', { class: 'cell-body' }, queryEl);
@@ -3364,6 +3542,9 @@
         el('td', { 'data-label': '查询' }, queryWrap),
         cell('Seeds', monitorCountText(pick(t, 'seed_count'))),
         cell('Lit', monitorCountText(pick(t, 'lit_count'))),
+        cell('路径', monitorCountText(pick(t, 'path_count'))),
+        cell('耗时', durationText),
+        cell('权重', weightVersionText),
         cell('参数', paramsEl)
       ]);
     });
@@ -3371,7 +3552,7 @@
       card.appendChild(emptyBox('暂无激活 traces。', 'traces 数据为空或格式无法识别。'));
       return card;
     }
-    card.appendChild(buildTable(['时间', 'Trace ID', '查询', 'Seeds', 'Lit', '参数'], rows));
+    card.appendChild(buildTable(['时间', 'Trace ID', '查询', 'Seeds', 'Lit', '路径', '耗时', '权重', '参数'], rows));
     return card;
   }
 
@@ -3601,6 +3782,15 @@
     $('activation-form').addEventListener('submit', onActivationSubmit);
     $('activation-reload').addEventListener('click', onActivationReload);
     $('act-scope-type').addEventListener('change', syncScopeIdState);
+
+    $('model-form').addEventListener('submit', onModelSubmit);
+    $('model-reload').addEventListener('click', function () { loadModelConfig(); });
+    ['embedding', 'llm'].forEach(function (prefix) {
+      var keyEl = $('model-' + prefix + '-key');
+      var clearEl = $('model-' + prefix + '-key-clear');
+      if (clearEl) clearEl.addEventListener('change', function () { if (clearEl.checked && keyEl) keyEl.value = ''; });
+      if (keyEl) keyEl.addEventListener('input', function () { if (keyEl.value && clearEl) clearEl.checked = false; });
+    });
 
     $('audit-refresh').addEventListener('click', function () { loadAudit(); });
     $('audit-limit').addEventListener('change', function () {

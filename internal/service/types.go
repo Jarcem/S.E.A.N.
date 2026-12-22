@@ -12,6 +12,7 @@ type SearchOptions struct {
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
+	TraceEnabled      *bool  `json:"trace_enabled,omitempty"`
 }
 
 type SearchItem struct {

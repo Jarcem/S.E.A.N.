@@ -181,6 +181,27 @@ func TestPropagateNormalizationSingleHop(t *testing.T) {
 	}
 }
 
+func TestPropagateWithTraceRecordsAcceptedPath(t *testing.T) {
+	g := activation.NewGraph()
+	g.UpsertTypedEdge("a", "b", "explicit_link", 0.8)
+	p := activation.Params{Alpha: 1.0, MaxHops: 2, Threshold: 0.1, EdgeScale: 0.4}
+	lit, path, err := g.PropagateWithTrace([]activation.Seed{{ID: "a"}}, p, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lit) != 2 { // a (seed) and b (activated)
+		t.Fatalf("lit = %+v", lit)
+	}
+	if len(path) != 1 || path[0].From != "a" || path[0].To != "b" || path[0].EdgeType != "explicit_link" || path[0].After <= 0 {
+		t.Fatalf("path = %+v", path)
+	}
+	// Without trace recording the same propagation still works.
+	lit2, _, err := g.PropagateWithTrace([]activation.Seed{{ID: "a"}}, p, nil, false)
+	if err != nil || len(lit2) != len(lit) {
+		t.Fatalf("untraced propagate = %+v, %v", lit2, err)
+	}
+}
+
 func TestPropagateThresholdIsStrictGreaterThan(t *testing.T) {
 	g := chainGraph(1.0, "A", "B")
 	// Alpha 0.6, weight 1.0 -> B == 0.6 exactly; threshold is strict > so B

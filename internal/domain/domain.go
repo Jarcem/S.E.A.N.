@@ -190,7 +190,19 @@ type ActivationTrace struct {
 	SeedIDs         string `json:"seed_ids"`
 	LitIDs          string `json:"lit_ids"`
 	Params          string `json:"params"`
+	Path            string `json:"path"`
+	DurationMS      int64  `json:"duration_ms"`
+	WeightVersion   int    `json:"weight_version"`
 	CreatedAt       string `json:"created_at"`
+}
+
+// ActivationCooccurrence is a pending Hebbian co-activation signal for an
+// unordered knowledge pair. Pending is consumed by activation maintenance.
+type ActivationCooccurrence struct {
+	SrcID      string `json:"src_id"`
+	DstID      string `json:"dst_id"`
+	Pending    int    `json:"pending"`
+	LastSeenAt string `json:"last_seen_at"`
 }
 
 type DecisionTicket struct {

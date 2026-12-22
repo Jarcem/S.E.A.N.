@@ -740,7 +740,7 @@ Header: Accept: application/json, text/event-stream</pre>
             <div>
               <p class="eyebrow">运行参数</p>
               <h1 id="config-title">配置</h1>
-              <p class="muted">调整 MVP 检索与质量门参数，以及激活层的传播参数与开关；所有变更由服务端写入审计。</p>
+              <p class="muted">调整 MVP 检索与质量门参数、激活层的传播参数与开关，以及 Embedding / LLM 模型配置；所有变更由服务端写入审计。</p>
             </div>
           </div>
 
@@ -851,8 +851,10 @@ Header: Accept: application/json, text/event-stream</pre>
                 <div class="field-row">
                   <label class="switch" for="act-enabled"><input id="act-enabled" type="checkbox" checked><span>启用激活层 <code>enabled</code></span></label>
                   <label class="switch" for="act-guard"><input id="act-guard" type="checkbox" checked><span>自强化保护 <code>self_reinforcement_guard</code></span></label>
+                  <label class="switch" for="act-trace-enabled"><input id="act-trace-enabled" type="checkbox"><span>记录激活 trace <code>trace_enabled</code></span></label>
                 </div>
                 <p class="field-hint switch-hint">启用激活层：总开关，关闭后检索退化为纯 LanceDB 混合检索。自强化保护：开启后同会话节点不再建立激活边，检索激活种子也会排除同 session 的知识。</p>
+                <p class="field-hint switch-hint">记录激活 trace（trace_enabled）：默认关闭；开启后每次激活检索都会记录 trace 并保留 7 天。也可在单次 search_knowledge 调用中传 trace_enabled=true，或带请求头 X-Activation-Trace: 1 单次开启（覆盖 scope 配置）。</p>
                 <div class="field-row">
                   <div class="field">
                     <label class="field-label" for="act-alpha">逐跳衰减 α <code>alpha</code></label>
@@ -886,6 +888,86 @@ Header: Accept: application/json, text/event-stream</pre>
               <p class="field-hint">非 global scope 需要填写 scope_id（如项目 ID 或知识域名）。保存仅提交当前表单中的 scope 配置。</p>
             </section>
           </div>
+
+          <section class="card" id="model-config-card" aria-labelledby="model-config-title">
+            <div class="card-head">
+              <div class="model-card-title">
+                <h2 id="model-config-title">模型配置</h2>
+                <span class="badge badge-neutral" id="model-embedding-provider">Embedding：—</span>
+                <span class="badge badge-neutral" id="model-llm-provider">LLM：—</span>
+                <span class="badge badge-warn" id="model-restart-badge" hidden>待重启生效</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="model-reload" type="button">重新读取</button>
+            </div>
+
+            <dl class="model-active-grid" aria-label="当前生效的模型配置">
+              <div class="model-active-item"><dt>生效 Embedding Base</dt><dd id="model-active-embedding-base">—</dd></div>
+              <div class="model-active-item"><dt>生效 Embedding 模型</dt><dd id="model-active-embedding-model">—</dd></div>
+              <div class="model-active-item"><dt>生效向量维度</dt><dd id="model-active-embedding-dim">—</dd></div>
+              <div class="model-active-item"><dt>生效 LLM Base</dt><dd id="model-active-llm-base">—</dd></div>
+              <div class="model-active-item"><dt>生效 LLM 模型</dt><dd id="model-active-llm-model">—</dd></div>
+            </dl>
+
+            <form id="model-form" class="form" novalidate>
+              <div class="model-grid">
+                <fieldset class="field model-fieldset">
+                  <legend class="field-label">Embedding（向量检索）</legend>
+                  <div class="field">
+                    <label class="field-label" for="model-embedding-base">API Base <code>embedding_api_base</code></label>
+                    <input id="model-embedding-base" name="embedding_api_base" type="text" placeholder="http://127.0.0.1:1234/v1" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">留空 = 开发用哈希回退（hash-fallback）。配置后模型 ID 与向量维度必须匹配（本地 nomic = 768）。</span>
+                  </div>
+                  <div class="field-row">
+                    <div class="field">
+                      <label class="field-label" for="model-embedding-model">模型 ID <code>embedding_model</code></label>
+                      <input id="model-embedding-model" name="embedding_model" type="text" placeholder="text-embedding-nomic-embed-text-v1.5" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="model-embedding-dim">向量维度 <code>embedding_dim</code></label>
+                      <input id="model-embedding-dim" name="embedding_dim" type="number" min="8" max="4096" step="1" inputmode="numeric" placeholder="例如 768">
+                      <span class="field-hint">8–4096 的整数；必须与模型实际输出维度一致（本地 nomic = 768）。</span>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="model-embedding-key">API Key <code>embedding_api_key</code></label>
+                    <input id="model-embedding-key" name="embedding_api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持当前 Key">
+                    <span class="field-hint" id="model-embedding-key-state">当前未保存 Key。</span>
+                    <label class="check-item model-key-clear" for="model-embedding-key-clear" hidden><input id="model-embedding-key-clear" type="checkbox"><span>清除已保存的 Embedding API Key</span></label>
+                  </div>
+                </fieldset>
+
+                <fieldset class="field model-fieldset">
+                  <legend class="field-label">LLM（提炼 / 辅助）</legend>
+                  <div class="field">
+                    <label class="field-label" for="model-llm-base">API Base <code>llm_api_base</code></label>
+                    <input id="model-llm-base" name="llm_api_base" type="text" placeholder="http://127.0.0.1:1234/v1" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">留空 = 确定性回退（deterministic，不调用 LLM 提炼）。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="model-llm-model">模型 ID <code>llm_model</code></label>
+                    <input id="model-llm-model" name="llm_model" type="text" placeholder="例如 qwen2.5-7b-instruct" autocomplete="off" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="model-llm-key">API Key <code>llm_api_key</code></label>
+                    <input id="model-llm-key" name="llm_api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持当前 Key">
+                    <span class="field-hint" id="model-llm-key-state">当前未保存 Key。</span>
+                    <label class="check-item model-key-clear" for="model-llm-key-clear" hidden><input id="model-llm-key-clear" type="checkbox"><span>清除已保存的 LLM API Key</span></label>
+                  </div>
+                </fieldset>
+              </div>
+
+              <div class="model-hints">
+                <p class="field-hint">模型配置保存后需重启服务生效；Embedding 地址 / 模型 / 维度变更后还需重建检索索引。API Key 只保存在服务端且页面不回显，留空保持原值。</p>
+                <p class="field-hint">重启前，上方「生效」一栏仍显示当前进程实际使用的模型；保存值与生效值不一致时会出现「待重启生效」标记。</p>
+              </div>
+
+              <p class="form-error" id="model-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="model-submit" type="submit">保存模型配置</button>
+                <span class="field-hint" id="model-note" role="status"></span>
+              </div>
+            </form>
+          </section>
         </section>
 
         <!-- 6. 审计 -->

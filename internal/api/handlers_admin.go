@@ -275,14 +275,15 @@ func (s *Server) handleGetActivation(w http.ResponseWriter, r *http.Request, p a
 }
 func (s *Server) handleSetActivation(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	var in struct {
-		ScopeType string   `json:"scope_type"`
-		ScopeID   string   `json:"scope_id"`
-		Enabled   *bool    `json:"enabled"`
-		Alpha     *float64 `json:"alpha"`
-		MaxHops   *int     `json:"max_hops"`
-		Threshold *float64 `json:"activation_threshold"`
-		EdgeScale *float64 `json:"edge_weight_scale"`
-		Guard     *bool    `json:"self_reinforcement_guard"`
+		ScopeType    string   `json:"scope_type"`
+		ScopeID      string   `json:"scope_id"`
+		Enabled      *bool    `json:"enabled"`
+		Alpha        *float64 `json:"alpha"`
+		MaxHops      *int     `json:"max_hops"`
+		Threshold    *float64 `json:"activation_threshold"`
+		EdgeScale    *float64 `json:"edge_weight_scale"`
+		Guard        *bool    `json:"self_reinforcement_guard"`
+		TraceEnabled *bool    `json:"trace_enabled"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeError(w, err)
@@ -319,6 +320,9 @@ func (s *Server) handleSetActivation(w http.ResponseWriter, r *http.Request, p a
 	}
 	if in.Guard != nil {
 		c.SelfReinforcementGuard = *in.Guard
+	}
+	if in.TraceEnabled != nil {
+		c.TraceEnabled = *in.TraceEnabled
 	}
 	if err := (activation.Params{Alpha: c.Alpha, MaxHops: c.MaxHops, Threshold: c.Threshold, EdgeScale: c.EdgeScale}).Validate(); err != nil {
 		writeError(w, badRequest(err.Error()))

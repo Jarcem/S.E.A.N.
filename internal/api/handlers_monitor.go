@@ -167,12 +167,15 @@ func (s *Server) monitorTraces(ctx context.Context, limit int) []map[string]any 
 	out := make([]map[string]any, 0, len(trs))
 	for _, t := range trs {
 		var seeds, lits []string
+		var pathSteps []json.RawMessage
 		_ = json.Unmarshal([]byte(t.SeedIDs), &seeds)
 		_ = json.Unmarshal([]byte(t.LitIDs), &lits)
+		_ = json.Unmarshal([]byte(t.Path), &pathSteps)
 		out = append(out, map[string]any{
 			"trace_id": t.TraceID, "query": t.Query, "project_id": t.ProjectID,
 			"knowledge_domain": t.KnowledgeDomain, "seed_count": len(seeds),
-			"lit_count": len(lits), "params": t.Params, "created_at": t.CreatedAt,
+			"lit_count": len(lits), "path_count": len(pathSteps), "duration_ms": t.DurationMS,
+			"weight_version": t.WeightVersion, "params": t.Params, "created_at": t.CreatedAt,
 		})
 	}
 	return out

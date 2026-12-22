@@ -54,15 +54,20 @@ func (s *Store) ensureColumn(ctx context.Context, table, column, definition stri
 // checks are idempotent no-ops for fresh installations.
 func (s *Store) applyDataMigrations(ctx context.Context) error {
 	columns := []struct {
-		name string
-		def  string
+		table string
+		name  string
+		def   string
 	}{
-		{"owner", "TEXT NOT NULL DEFAULT ''"},
-		{"source_session_id", "TEXT NOT NULL DEFAULT ''"},
-		{"observation_until", "TEXT"},
+		{"knowledge", "owner", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge", "source_session_id", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge", "observation_until", "TEXT"},
+		{"activation_config", "trace_enabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"activation_trace", "path", "TEXT NOT NULL DEFAULT '[]'"},
+		{"activation_trace", "duration_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"activation_trace", "weight_version", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range columns {
-		if err := s.ensureColumn(ctx, "knowledge", c.name, c.def); err != nil {
+		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {
 			return err
 		}
 	}

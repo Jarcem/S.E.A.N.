@@ -9,6 +9,7 @@ type ActivationConfig struct {
 	Threshold              float64 `json:"activation_threshold"`
 	EdgeScale              float64 `json:"edge_weight_scale"`
 	SelfReinforcementGuard bool    `json:"self_reinforcement_guard"`
+	TraceEnabled           bool    `json:"trace_enabled"`
 	Params                 string  `json:"params"`
 	Version                int     `json:"version"`
 	UpdatedBy              string  `json:"updated_by"`

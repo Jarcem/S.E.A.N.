@@ -182,6 +182,7 @@ CREATE TABLE IF NOT EXISTS activation_config (
   activation_threshold REAL NOT NULL DEFAULT 0.6,
   edge_weight_scale REAL NOT NULL DEFAULT 0.4,
   self_reinforcement_guard INTEGER NOT NULL DEFAULT 1,
+  trace_enabled INTEGER NOT NULL DEFAULT 0,
   params TEXT NOT NULL DEFAULT '{}',
   version INTEGER NOT NULL DEFAULT 1,
   updated_by TEXT NOT NULL DEFAULT 'system',
@@ -231,7 +232,18 @@ CREATE TABLE IF NOT EXISTS activation_trace (
   seed_ids TEXT NOT NULL DEFAULT '[]',
   lit_ids TEXT NOT NULL DEFAULT '[]',
   params TEXT NOT NULL DEFAULT '{}',
+  path TEXT NOT NULL DEFAULT '[]',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  weight_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS activation_cooccurrence (
+  src_id TEXT NOT NULL,
+  dst_id TEXT NOT NULL,
+  pending INTEGER NOT NULL DEFAULT 0,
+  last_seen_at TEXT NOT NULL,
+  PRIMARY KEY(src_id, dst_id)
 );
 
 CREATE TABLE IF NOT EXISTS schema_migrations (

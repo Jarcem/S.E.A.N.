@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,6 +24,7 @@ type mcpSearchKnowledgeArgs struct {
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
+	TraceEnabled      *bool  `json:"trace_enabled,omitempty"`
 }
 
 func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
@@ -32,7 +34,18 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 			return nil, nil, errors.New("E4031: no permission to search knowledge")
 		}
 		s.Metrics.Inc("mcp_search_total")
-		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled}, s.allowedACLIDs(p))
+		traceEnabled := args.TraceEnabled
+		if traceEnabled == nil && req != nil && req.Extra != nil {
+			switch strings.ToLower(strings.TrimSpace(req.Extra.Header.Get("X-Activation-Trace"))) {
+			case "1", "true", "yes", "on":
+				v := true
+				traceEnabled = &v
+			case "0", "false", "no", "off":
+				v := false
+				traceEnabled = &v
+			}
+		}
+		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled, TraceEnabled: traceEnabled}, s.allowedACLIDs(p))
 		if err != nil {
 			s.Metrics.Inc("mcp_search_error_total")
 			return nil, nil, err

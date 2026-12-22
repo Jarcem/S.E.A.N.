@@ -149,6 +149,16 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	if opts.TopK > 50 {
 		opts.TopK = 50
 	}
+	// Online A/B: when an experiment is active, the server deterministically
+	// assigns the arm and overrides activation_enabled; callers cannot self-select.
+	if exp, err := s.LoadSearchExperiment(ctx); err == nil {
+		if expID, arm, src, enabled, assigned := assignExperiment(exp, opts, time.Now().UTC()); assigned {
+			opts.ExperimentID = expID
+			opts.ExperimentArm = arm
+			opts.AssignmentSource = src
+			opts.ActivationEnabled = &enabled
+		}
+	}
 	var resp *SearchResponse
 	var err error
 	if s.Search != nil {

@@ -349,6 +349,9 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: ref, Quote: truncateRunes(digest, 500)}
 	vec64 := s.Embedder.Embed(k.Summary)
+	if len(vec64) == 0 {
+		return s.failDistill(ctx, task, errors.New("embedding returned an empty vector"))
+	}
 	vec := make([]float32, len(vec64))
 	for i := range vec64 {
 		vec[i] = float32(vec64[i])
@@ -499,6 +502,9 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		}
 	}
 	vec64 := s.Embedder.Embed(k.Summary)
+	if len(vec64) == 0 {
+		return ProposeResult{}, errors.New("embedding returned an empty vector")
+	}
 	vec := make([]float32, len(vec64))
 	for i := range vec64 {
 		vec[i] = float32(vec64[i])

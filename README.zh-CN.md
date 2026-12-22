@@ -14,6 +14,8 @@
   <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
 </p>
 
+<p align="center"><strong>v1.0.0</strong> · <a href="RELEASE_NOTES_v1.0.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.0">下载</a></p>
+
 <br/>
 
 # SEAN — Spiking Emergence Associative Network
@@ -54,6 +56,17 @@ SEAN 由一个 Go HTTP/MCP 服务和一个本地 Python Worker 组成。一个 A
 </div>
 
 <br/>
+
+## v1.0.0 新增内容
+
+首个正式版本落地 M1.1 Focus Pack 系列设计，并将参考部署的参数固化为默认值。详见 [CHANGELOG.md](CHANGELOG.md) 与 [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md)。
+
+- **知识治理（R-03）** — 冲突检测、权威等级、LLM 自动裁决（或人工决策单）、语义去重、低置信度降权、过期过滤。
+- **会话一致性（R-09）** — 同 session 单飞 + 租约、turn 序号缺号/迟到审计、蒸馏与提案幂等。
+- **可观测与运维（R-12）** — 带 label 的 HTTP 指标与延迟直方图、服务级指标、告警（webhook + 审计）、定时备份/保留、审计归档、激活权重导入导出、`sean-migrate`（SQLite→PostgreSQL）。
+- **周期 LLM-Wiki 维护（Wiki-M）** — 变更队列、草稿区、LLM 摘要提炼与应用、确定性重写、reconcile、游标。
+- **Taxonomy Replan** — LLM 重规划 project/domain、人工修正与锁定、SNN 关联性打分（默认关闭）。
+- **管理端 UI** — 监控页分组与新增配置卡片（知识治理、蒸馏一致性、归属重规划、可观测与运维、Wiki 维护计划）。
 
 ## SEAN 适合你，如果你
 
@@ -101,7 +114,7 @@ SEAN 由一个 Go HTTP/MCP 服务和一个本地 Python Worker 组成。一个 A
 <tr>
 <td align="center">
 <h3>📚 Git 化 LLM-Wiki</h3>
-正式知识以版本化节点存放在 bare Git 仓库；历史与当前内容是一等能力（库级回滚已有实现，HTTP/UI 入口尚未暴露）。
+正式知识以版本化节点存放在 bare Git 仓库；历史与当前内容是一等能力（可通过 API 与管理端 UI 回滚）。
 </td>
 <td align="center">
 <h3>⏳ 观察期与生命周期</h3>
@@ -155,7 +168,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 | **先观察，再转正。**                | 通过的知识可先进入观察期，由定时任务晋升；有效期在发布前检查。 |
 | **关联与相似度并行。**              | 混合检索融合向量与 BM25 得分，并可选启用加权知识图上的 SNN 激活；按 scope 配置、留 trace，行为可检查。 |
 | **一份记忆，多种 Agent 工具。**      | MCP Streamable HTTP / stdio，加 HTTP 事件与导入接口，共用同一套身份、ACL 与审计模型。 |
-| **可版本化。**                      | LLM-Wiki 本身是 Git 仓库：每次发布即一次提交；每条知识有版本链（库级回滚存在，尚无 HTTP/UI 入口）。 |
+| **可版本化。**                      | LLM-Wiki 本身是 Git 仓库：每次发布即一次提交；每条知识有版本链（可通过 API 与管理端 UI 回滚）。 |
 | **单二进制运维。**                  | Go 二进制内嵌 HTTP API、MCP Server、管理控制台、调度器与状态机。SQLite 开箱即用，PostgreSQL 可选。 |
 | **内置可观测性。**                  | Prometheus `/metrics`、管理台实时监控、持久化激活 trace、审计时间线、就绪详情和 schema 版本跟踪。 |
 
@@ -247,7 +260,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td>
 
-**LLM-Wiki 与生命周期** — bare Git 的发布 / 读取 / 日志（库级回滚已实现，尚无 HTTP/UI 入口）；`provisional → observed → active` 生命周期、观察期晋升与知识版本。
+**LLM-Wiki 与生命周期** — bare Git 的发布 / 读取 / 日志（可通过 API / 管理端 UI 回滚）；`provisional → observed → active` 生命周期、观察期晋升与知识版本。
 
 </td>
 <td>
@@ -412,6 +425,11 @@ POST /api/events/turn-concluded
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；修改后需重启生效（Embedding 模型 / 维度变更还需重建索引）。
 - **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；修改后需重启生效。**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建索引。
 - **MVP / 激活配置** — 权重、阈值、窗口、每日提炼上限与 SNN 参数；保存后即时生效并记版本与审计。
+- **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
+- **蒸馏一致性（R-09）** — 缺号策略/等待超时、每 session 租约分钟数、蒸馏最大重试次数。
+- **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重。
+- **可观测与运维（R-12）** — 备份间隔/保留、日志与审计保留天数、告警评估间隔与 webhook；执行备份、激活权重导入导出。
+- **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
 
 <br/>
 
@@ -685,7 +703,7 @@ CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通�
 它监控 UTC 自然日内的 LLM 提炼额度：已用、上限（默认 160，可在「配置」调整）与剩余。只有实际发起 LLM 提炼调用才占用额度；额度用完后回退为本地确定性提取。未配置 LLM 时该计数保持为 0。
 
 **提炼什么时候触发、多久一次？**
-提炼不是定时批量跑，而是事件驱动：每次 `POST /api/events/turn-concluded`（或 DSH 的 `turn/end` 钩子）会立即入队一个 distillation 任务，调度器每秒扫描执行。同一 session 相邻轮次在 `merge_window_seconds`（当前 60s）内可合并提炼。`propose_knowledge` 不经过提炼，直接进入质量门。
+提炼不是定时批量跑，而是事件驱动：每次 `POST /api/events/turn-concluded`（或 DSH 的 `turn/end` 钩子）会立即入队一个 distillation 任务，调度器每秒扫描执行。同一 session 相邻轮次在 `merge_window_seconds`（默认 360s）内可合并提炼。`propose_knowledge` 不经过提炼，直接进入质量门。
 
 **支持哪些数据库？**
 默认 SQLite，可选 PostgreSQL，二者共用同一套可移植 schema。`SEARCH_BACKEND=lancedb` 是 M1 生产路径；`embedded` 只是开发回退。
@@ -724,11 +742,14 @@ S.E.A.N/
 ├─ integrations/
 │  └─ dsh-turn-hook/         DSH 宿主插件：自动提交每轮结论到 /api/events/turn-concluded
 ├─ .github/workflows/ci.yml  Go + Python Worker CI
+├─ .github/workflows/pg-ci.yml  PostgreSQL 集成 CI
 ├─ .env.example
 ├─ docker-compose.yml
 ├─ Dockerfile
 ├─ Makefile
 ├─ requirements.txt
+├─ CHANGELOG.md
+├─ RELEASE_NOTES_v1.0.0.md
 ├─ README.md
 └─ README.zh-CN.md
 ```
@@ -737,10 +758,11 @@ S.E.A.N/
 
 ## Roadmap
 
+- ✅ **v1.0.0 Focus Pack** — R-03 知识治理、R-09 会话一致性、R-12 可观测与运维（告警、备份、审计归档、权重导入导出、PG CI 与迁移）、Wiki-M 周期维护、Taxonomy Replan 与 SNN 关联性；参考部署参数固化为默认值（[CHANGELOG](CHANGELOG.md)）
 - ✅ **M1.0 服务基座** — API Key 认证、Argon2id、Casbin 角色/scopes、ACL 策略、管理员会话、只追加审计、生命周期与流程状态机、持久化调度器（重试/退避、陈旧 running 恢复）
 - ✅ **M1.1 带证据的资料导入与检索** — Docling 解析（PDF / Office / 图片 / 音频）、页码 / 工作表 / 片段定位、分块；LanceDB 向量 + 全文混合检索；`search_knowledge`
 - ✅ **M1.2 提炼与质量门** — `POST /api/events/turn-concluded`、幂等事件、每会话水位、合并窗口、LLM 提炼与每日配额 + 确定性回退、七类质量检查、复核工单、熔断与发布失败回滚；DSH 会话结束钩子实现自动按会话捕获
-- ✅ **M1.3 知识生命周期** — `provisional → observed → active`、观察期晋升、有效期、版本与纠错、Git 化 LLM-Wiki 的发布 / 日志（库级回滚已实现，尚无 HTTP/UI 入口）、检索索引对账
+- ✅ **M1.3 知识生命周期** — `provisional → observed → active`、观察期晋升、有效期、版本与纠错、Git 化 LLM-Wiki 的发布 / 日志（可通过 API / 管理端 UI 回滚）、检索索引对账
 - ✅ **M1.4 SNN 激活层** — 加权图、带衰减与阈值的种子传播、按 scope 配置、可关闭回退、自强化保护、trace 持久化（路径/耗时/权重版本、7 天留存）、60s 热缓存 TTL、Hebbian 共现学习与 30 天衰减、权重快照版本化、内存缓存 + DB 邻接表 + 快照
 - ✅ **M1.5 Web 管理控制台** — 流式全宽布局；12 列运行监控仪表盘（含 LLM-Wiki 与模型提供方指标）；模型配置与存储配置卡片；资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核、审计与 Agent 接入指南
 - ✅ **运维加固** — Prometheus `/metrics`、Docker / Compose、CI、schema 版本化及旧 SQLite 迁移
@@ -752,10 +774,11 @@ S.E.A.N/
 
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据、置信度、敏感信息模式、高风险主题与有效期。完整领域例外清单与自动回滚启发式仍在扩展。
-- Wiki 回滚已在库层和测试中实现，但尚无 HTTP/UI 入口；冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补尚未实现。
-- 已实现 Hebbian 共现学习（`implicit_cooccur` 隐式边，封顶 0.9，30 天衰减）。除导入相似度外的显式边来源（Ontology / Wiki 链接 / 父子块）、采纳反馈学习与低置信度降权仍待后续补齐。
+- v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
+- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现但默认关闭，待离线验证。
+- 已实现 Hebbian 共现学习（`implicit_cooccur` 隐式边，封顶 0.9，30 天衰减）。除导入相似度外的显式边来源（Ontology / Wiki 链接 / 父子块）与采纳反馈学习仍待后续补齐。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
-- PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），但 GitHub CI 尚未包含真实 PostgreSQL 集成测试。
+- PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
 - 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。
 
 <br/>

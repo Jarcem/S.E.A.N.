@@ -14,6 +14,8 @@
   <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
 </p>
 
+<p align="center"><strong>v1.0.0</strong> · <a href="RELEASE_NOTES_v1.0.0.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.0">Download</a></p>
+
 <br/>
 
 # SEAN — Spiking Emergence Associative Network
@@ -54,6 +56,17 @@ It looks like a knowledge base. Underneath: server-side ACL prefiltering, per-tu
 </div>
 
 <br/>
+
+## What's new in v1.0.0
+
+The first official release ships the M1.1 Focus Pack designs and freezes the reference-deployment parameters as defaults. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md).
+
+- **Knowledge governance (R-03)** — conflict detection, authority levels, LLM auto-resolution (or manual decision tickets), semantic dedupe, low-confidence down-weighting, expiry filtering.
+- **Session consistency (R-09)** — per-session single-flight claim and lease, turn-sequence gap/late audit, idempotent distillation and propose.
+- **Observability and operations (R-12)** — labeled HTTP metrics and latency histogram, service-level metrics, alerts (webhook + audit), scheduled backup/retention, audit archiving, activation-weight import/export, `sean-migrate` (SQLite to PostgreSQL).
+- **Periodic LLM-Wiki maintenance (Wiki-M)** — change queue, draft area, LLM refinement and apply, deterministic rewrite, reconcile, cursor.
+- **Taxonomy Replan** — LLM re-planning of project/domain, human correction and locks, SNN relatedness scoring (off by default).
+- **Admin UI** — grouped monitor page and new configuration cards (knowledge governance, distillation consistency, taxonomy replan, observability and operations, Wiki maintenance plans).
 
 ## SEAN is for you if
 
@@ -101,7 +114,7 @@ Checks required fields, owner, evidence, confidence, secrets, high-risk topics a
 <tr>
 <td align="center">
 <h3>📚 Git-backed LLM-Wiki</h3>
-Published knowledge is stored as versioned nodes in a bare Git repository. History and current content are first-class operations, not afterthoughts (library-level rollback exists; the HTTP/UI entry is not exposed yet).
+Published knowledge is stored as versioned nodes in a bare Git repository. History and current content are first-class operations, not afterthoughts (rollback is available via API and the admin UI).
 </td>
 <td align="center">
 <h3>⏳ Observation window &amp; lifecycle</h3>
@@ -247,7 +260,7 @@ Port assignments:
 <tr>
 <td>
 
-**LLM-Wiki &amp; lifecycle** — bare Git store with publish / read / log (library-level rollback exists; HTTP/UI entry not exposed yet); `provisional → observed → active` lifecycles, observation-window promotion and knowledge versioning.
+**LLM-Wiki &amp; lifecycle** — bare Git store with publish / read / log (rollback is available via API and the admin UI); `provisional → observed → active` lifecycles, observation-window promotion and knowledge versioning.
 
 </td>
 <td>
@@ -412,6 +425,11 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 - **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; changes take effect after restart (embedding model/dimension changes also need a re-index).
 - **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; changes take effect after restart. Switching the database backend does **not** migrate existing data; changing the search backend or LanceDB path requires a re-index.
 - **MVP / activation** — weights, thresholds, windows, daily distillation limit and SNN settings; saved changes take effect immediately, are versioned and audited.
+- **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window.
+- **Distillation consistency (R-09)** — gap policy/wait timeout, per-session lease minutes, maximum distillation retries.
+- **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight.
+- **Observability and operations (R-12)** — backup interval/keep, log and audit retention, alert evaluation interval and webhook; run backup and import/export activation weights.
+- **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area.
 
 <br/>
 
@@ -685,7 +703,7 @@ Distillation falls back to deterministic extraction, and embeddings fall back to
 It shows the daily LLM distillation quota for the UTC day: used, limit (default 160, editable in Configuration) and remaining. Only actual LLM distillation calls consume the quota; when it is exhausted the pipeline falls back to deterministic extraction. While no LLM is configured the counter stays at 0.
 
 **When does distillation run?**
-It is event-driven, not periodic. Each `POST /api/events/turn-concluded` (or the DSH turn-end hook) enqueues a distillation job that the scheduler picks up on its 1-second scan. Adjacent turns from the same session within `merge_window_seconds` (currently 60s) can be merged into one distillation. `propose_knowledge` bypasses distillation and goes straight to the quality gate.
+It is event-driven, not periodic. Each `POST /api/events/turn-concluded` (or the DSH turn-end hook) enqueues a distillation job that the scheduler picks up on its 1-second scan. Adjacent turns from the same session within `merge_window_seconds` (default 360s) can be merged into one distillation. `propose_knowledge` bypasses distillation and goes straight to the quality gate.
 
 **Which databases are supported?**
 SQLite by default, PostgreSQL optionally. Both use the same portable schema. `SEARCH_BACKEND=lancedb` is the M1 production path; `embedded` is a development fallback.
@@ -724,11 +742,14 @@ S.E.A.N/
 ├─ integrations/
 │  └─ dsh-turn-hook/         DSH Host plugin: automatic turn-end capture via /api/events/turn-concluded
 ├─ .github/workflows/ci.yml  Go + Python worker CI
+├─ .github/workflows/pg-ci.yml  PostgreSQL integration CI
 ├─ .env.example
 ├─ docker-compose.yml
 ├─ Dockerfile
 ├─ Makefile
 ├─ requirements.txt
+├─ CHANGELOG.md
+├─ RELEASE_NOTES_v1.0.0.md
 ├─ README.md
 └─ README.zh-CN.md
 ```
@@ -737,10 +758,11 @@ S.E.A.N/
 
 ## Roadmap
 
+- ✅ **v1.0.0 Focus Pack** — R-03 knowledge governance, R-09 session consistency, R-12 observability and operations (alerts, backup, audit archive, weight import/export, PG CI and migration), Wiki-M periodic maintenance, Taxonomy Replan with SNN relatedness; reference-deployment parameters frozen as defaults ([CHANGELOG](CHANGELOG.md))
 - ✅ **M1.0 Service foundation** — API-key auth, Argon2id, Casbin roles/scopes, ACL policies, admin sessions, append-only audit, lifecycle and workflow state machines, persistent scheduler with retry/backoff and stale-run recovery
 - ✅ **M1.1 Evidence ingestion & retrieval** — Docling parsing (PDF / Office / images / audio), page / sheet / segment locators, chunking; LanceDB vector + full-text hybrid retrieval; `search_knowledge`
 - ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and failed-publish rollback; DSH turn-end hook for automatic per-session capture
-- ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log (library-level rollback; no HTTP/UI entry yet), retrieval-index reconciliation
+- ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log (API/UI rollback), retrieval-index reconciliation
 - ✅ **M1.4 SNN activation layer** — weighted graph, seed propagation with decay and threshold, per-scope settings, switchable fallback, self-reinforcement guard, trace persistence (path/duration/weight version, 7-day retention), 60s hot-cache TTL, Hebbian co-occurrence learning with 30-day decay, weight-snapshot versioning, in-memory cache + DB adjacency + snapshot
 - ✅ **M1.5 Web admin console** — fluid full-width layout; 12-column runtime monitor dashboard with LLM-Wiki and provider metrics; model-provider and storage configuration cards; sources, API keys, ACLs, knowledge, LLM-Wiki browser, review, audit and the Agent integration guide
 - ✅ **Operations hardening** — Prometheus `/metrics`, Docker / Compose, CI, schema versioning and legacy SQLite migration
@@ -752,10 +774,11 @@ S.E.A.N/
 
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
-- Wiki rollback exists at the library level and in tests but has no HTTP/UI entry yet; conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are not implemented yet.
-- Hebbian co-occurrence learning (`implicit_cooccur` edges, capped at 0.9, 30-day decay) is implemented. Explicit-link sources beyond ingestion similarity (Ontology / Wiki links / parent-child), adoption-feedback learning and low-confidence down-weighting are still future work.
+- Alert delivery is webhook + audit only in v1.0.0 (email/SMS channels are not included); application log file rotation is deployment-configurable.
+- Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring is present but disabled by default pending offline validation.
+- Hebbian co-occurrence learning (`implicit_cooccur` edges, capped at 0.9, 30-day decay) is implemented. Explicit-link sources beyond ingestion similarity (Ontology / Wiki links / parent-child) and adoption-feedback learning remain future work.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
-- PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) but the live PostgreSQL path is not part of the GitHub CI matrix.
+- PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
 - Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.
 
 <br/>

@@ -434,7 +434,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if tcfg, err := s.LoadTaxonomyReplanConfig(ctx); err == nil && tcfg.LLMTaxonomyReplanEnabled && s.LLM != nil {
 		projects, domains, serr := s.taxonomySnapshot(ctx)
 		if serr == nil {
-			if r, cerr := s.classifyTaxonomy(ctx, title, summary, projectID, knDomain, projects, domains); cerr == nil && r.Confidence >= tcfg.MinConfidence {
+			if r, cerr := s.classifyTaxonomy(ctx, title, summary, projectID, knDomain, projects, domains, 0); cerr == nil && r.Confidence >= tcfg.MinConfidence {
 				p := strings.TrimSpace(r.ProjectID)
 				d := strings.TrimSpace(r.KnowledgeDomain)
 				if p == "" {

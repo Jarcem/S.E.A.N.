@@ -50,6 +50,10 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	plans, err := s.LoadWikiMaintenancePlans(ctx)
+	if err != nil {
+		plans = []WikiMaintenancePlanConfig{}
+	}
 	runID := domain.NewID("wrun")
 	n := 0
 	seen := map[string]bool{}
@@ -63,6 +67,19 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 		if err != nil || k.Status != "active" {
 			continue
 		}
+		plan := findWikiPlan(plans, k.KnowledgeDomain)
+		if s.LLM != nil && plan != nil && plan.LLMEnabled {
+			if d, err := s.GenerateWikiDraft(ctx, k.ID, "system"); err == nil {
+				if plan.RiskPolicy.AutoPublish {
+					if _, err := s.ApplyWikiDraft(ctx, d.ID, "system"); err == nil {
+						n++
+						continue
+					}
+				}
+				n++ // draft created (not auto-applied)
+				continue
+			}
+		}
 		if err := s.writeWiki(ctx, k); err != nil {
 			return n, err
 		}
@@ -73,4 +90,13 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 		return n, err
 	}
 	return n + rn, nil
+}
+
+func findWikiPlan(plans []WikiMaintenancePlanConfig, domainName string) *WikiMaintenancePlanConfig {
+	for i := range plans {
+		if plans[i].KnowledgeDomain == domainName {
+			return &plans[i]
+		}
+	}
+	return nil
 }

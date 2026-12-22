@@ -204,6 +204,8 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/admin/wiki/{id}", s.adminHandler(s.handleGetWiki))
 	s.Mux.HandleFunc("POST /api/admin/wiki/{id}/rollback", s.adminHandler(s.handleRollbackWiki))
 	s.Mux.HandleFunc("POST /api/admin/wiki/reconcile", s.adminHandler(s.handleReconcileWiki))
+	s.Mux.HandleFunc("GET /api/admin/wiki/drafts", s.adminHandler(s.handleListWikiDrafts))
+	s.Mux.HandleFunc("POST /api/admin/wiki/drafts/{id}/apply", s.adminHandler(s.handleApplyWikiDraft))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/approve", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("GET /api/admin/activation/weights", s.adminHandler(s.handleExportActivationWeights))
 	s.Mux.HandleFunc("POST /api/admin/activation/weights/import", s.adminHandler(s.handleImportActivationWeights))

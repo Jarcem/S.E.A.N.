@@ -219,6 +219,19 @@ CREATE TABLE IF NOT EXISTS wiki_change_event (
   run_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_wiki_change_pending ON wiki_change_event(consumed_at, created_at);
+CREATE TABLE IF NOT EXISTS wiki_draft (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  node_id TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  base_commit TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft',
+  run_id TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_draft_status ON wiki_draft(status, created_at);
 CREATE TABLE IF NOT EXISTS knowledge_classification (
   id TEXT PRIMARY KEY,
   knowledge_id TEXT NOT NULL,

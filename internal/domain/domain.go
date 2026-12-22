@@ -220,6 +220,20 @@ type KnowledgeClassification struct {
 	ChangedBy       string  `json:"changed_by,omitempty"`
 	CreatedAt       string  `json:"created_at"`
 }
+
+// WikiDraft is one pending LLM-Wiki patch draft (Wiki-M draft/formal area).
+type WikiDraft struct {
+	ID          string `json:"id"`
+	KnowledgeID string `json:"knowledge_id"`
+	NodeID      string `json:"node_id"`
+	Content     string `json:"content"`
+	BaseCommit  string `json:"base_commit,omitempty"`
+	Status      string `json:"status"`
+	RunID       string `json:"run_id,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
 type KnowledgeConflict struct {
 	ID               string `json:"id"`
 	KnowledgeID      string `json:"knowledge_id"`

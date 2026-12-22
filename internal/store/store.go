@@ -138,6 +138,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := s.exec(ctx, "INSERT INTO schema_migrations(version,applied_at) VALUES(?,?) ON CONFLICT(version) DO NOTHING", "3", domain.Now()); err != nil {
 		return fmt.Errorf("record schema version 3: %w", err)
 	}
+	if _, err := s.exec(ctx, "INSERT INTO schema_migrations(version,applied_at) VALUES(?,?) ON CONFLICT(version) DO NOTHING", "4", domain.Now()); err != nil {
+		return fmt.Errorf("record schema version 4: %w", err)
+	}
 	return nil
 }
 

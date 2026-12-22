@@ -45,7 +45,7 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 				traceEnabled = &v
 			}
 		}
-		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled, TraceEnabled: traceEnabled}, s.allowedACLIDs(p))
+		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, APIKeyID: p.ID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled, TraceEnabled: traceEnabled}, s.allowedACLIDs(p))
 		if err != nil {
 			s.Metrics.Inc("mcp_search_error_total")
 			return nil, nil, err
@@ -70,6 +70,16 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 			return nil, nil, err
 		}
 		_ = s.St.InsertAudit(ctx, domainAuditFromPrincipal(p, "mcp_propose", "knowledge", out.KnowledgeID, p.ACLPolicyID, "allow", out.Status))
+		return nil, out, nil
+	})
+	mcp.AddTool[service.SearchFeedbackInput, any](srv, &mcp.Tool{Name: "search_feedback", Description: "Report which returned knowledge items were adopted, rejected, or unused after a search_knowledge call. Pass the search_id from its response; omitted returned items are recorded as unused."}, func(ctx context.Context, req *mcp.CallToolRequest, args service.SearchFeedbackInput) (*mcp.CallToolResult, any, error) {
+		if !s.can(p, "knowledge/*", "search", "search_feedback") {
+			return nil, nil, errors.New("E4031: no permission to submit search feedback")
+		}
+		out, err := s.Svc.SubmitSearchFeedback(ctx, args, p.ID, p.Subject())
+		if err != nil {
+			return nil, nil, err
+		}
 		return nil, out, nil
 	})
 	mcp.AddTool[map[string]any, any](srv, &mcp.Tool{Name: "search_code", Description: "Code search is a deferred M2 capability in this MVP build."}, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {

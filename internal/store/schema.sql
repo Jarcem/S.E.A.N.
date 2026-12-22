@@ -252,3 +252,36 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activation_edge_src ON activation_edge(src_id);
+
+CREATE TABLE IF NOT EXISTS search_event (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL DEFAULT '',
+  api_key_id TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  activation_enabled INTEGER NOT NULL DEFAULT 0,
+  result_count INTEGER NOT NULL DEFAULT 0,
+  activation_only_count INTEGER NOT NULL DEFAULT 0,
+  results TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_event_created ON search_event(created_at);
+CREATE INDEX IF NOT EXISTS idx_search_event_api_key ON search_event(api_key_id);
+
+CREATE TABLE IF NOT EXISTS search_feedback (
+  id TEXT PRIMARY KEY,
+  search_id TEXT NOT NULL,
+  knowledge_id TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  task_outcome TEXT NOT NULL DEFAULT 'unknown',
+  activation_only INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(search_id, knowledge_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_feedback_search ON search_feedback(search_id);
+CREATE INDEX IF NOT EXISTS idx_search_feedback_created ON search_feedback(created_at);

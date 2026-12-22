@@ -719,7 +719,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .timeline-details .code-block { max-height: 220px; }
 
 /* ---------- 运行监控：仪表盘网格 ---------- */
-.monitor-grid { display:grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(14px, 1.4vw, 20px); align-items:stretch; min-width:0; }
+.monitor-grid { display:grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-flow: dense; gap: clamp(14px, 1.4vw, 20px); align-items:stretch; min-width:0; }
 .monitor-grid > * { grid-column: span 12; min-width:0; }
 
 .monitor-grid > .monitor-strip { padding: 12px 16px; border-radius: 12px; background: linear-gradient(180deg, #fff, #f8fbff); box-shadow: var(--shadow-sm); }
@@ -739,6 +739,37 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .monitor-gov-label { font-size:11px; line-height:1.45; color: var(--muted); }
 .monitor-gov-value { font-size:19px; font-weight:700; line-height:1.25; letter-spacing:-0.01em; font-variant-numeric: tabular-nums; color: var(--text); overflow-wrap:anywhere; }
 .monitor-gov-sub { font-size:11px; line-height:1.45; color: var(--muted); overflow-wrap:anywhere; }
+
+/* ---------- 运行监控：检索采纳与噪声 ---------- */
+.monitor-feedback-head-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.monitor-feedback-metrics { display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.monitor-feedback-metric { display:flex; flex-direction:column; gap:2px; min-width:0; padding: 10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft); }
+.monitor-feedback-metric-label { font-size:12px; line-height:1.4; color:var(--muted); }
+.monitor-feedback-metric-value { font-size: clamp(24px, 2.2vw, 34px); font-weight:700; line-height:1.2; letter-spacing:-0.02em; font-variant-numeric: tabular-nums; color:var(--text); overflow-wrap:anywhere; }
+.monitor-feedback-metric-sub { font-size:11.5px; line-height:1.45; color:var(--muted); overflow-wrap:anywhere; }
+.monitor-feedback-metric.tone-muted .monitor-feedback-metric-value { color: var(--muted); }
+.monitor-feedback-counts { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-top:10px; }
+.monitor-feedback-count { display:inline-flex; align-items:baseline; gap:5px; padding: 4px 9px; border:1px solid var(--border); border-radius:999px; background:#fff; font-size:11.5px; line-height:1.45; color:var(--text-soft); }
+.monitor-feedback-count strong { font-size: 14px; font-weight:650; font-variant-numeric: tabular-nums; }
+.monitor-feedback-count.tone-ok { border-color:var(--ok-border); background:var(--ok-bg); color:var(--ok); }
+.monitor-feedback-count.tone-danger { border-color:var(--danger-border); background:var(--danger-bg); color:var(--danger); }
+.monitor-feedback-count.tone-info { border-color:var(--info-border); background:var(--info-bg); color:var(--info); }
+.monitor-feedback-count.tone-neutral { border-color:var(--border); background:#fff; color:var(--text-soft); }
+.monitor-feedback-ao { margin: 6px 0 0; font-size: 11.5px; line-height:1.5; color: var(--muted); overflow-wrap:anywhere; }
+.monitor-feedback-block { margin-top: 12px; }
+.monitor-feedback-subhead { margin: 0 0 6px; font-size: 12px; font-weight: 650; color: var(--text-soft); }
+.monitor-feedback-outcome-chips { display:flex; flex-wrap:wrap; gap: 8px; }
+.monitor-feedback-outcome { display:inline-flex; align-items:baseline; gap:6px; padding: 6px 10px; border:1px solid var(--border); border-radius:9px; background:#fff; font-size:11.5px; line-height:1.45; color:var(--text-soft); }
+.monitor-feedback-outcome code { font-size: 11px; color: var(--muted); }
+.monitor-feedback-outcome strong { font-size: 16px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.monitor-feedback-outcome.tone-ok { border-color:var(--ok-border); background:var(--ok-bg); }
+.monitor-feedback-outcome.tone-warn { border-color:var(--warn-border); background:var(--warn-bg); }
+.monitor-feedback-outcome.tone-danger { border-color:var(--danger-border); background:var(--danger-bg); }
+.monitor-feedback-outcome.tone-neutral { background:var(--surface-soft); }
+.monitor-feedback-defs { margin-top: 12px; }
+.monitor-feedback-defs summary { cursor:pointer; font-size:12.5px; font-weight:600; color:var(--primary-strong); }
+.monitor-feedback-def-list { margin: 8px 0 0; padding-left: 18px; display:flex; flex-direction:column; gap:5px; font-size:12px; line-height:1.6; color: var(--text-soft); overflow-wrap:anywhere; }
+.monitor-feedback-since { margin: 6px 0 0; }
 
 /* ---------- Agent 接入教程 ---------- */
 .guide-host-badge { display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:0; }
@@ -1021,9 +1052,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .monitor-grid > * { grid-column: auto; }
   .monitor-grid > #monitor-status,
   .monitor-grid > #monitor-metrics,
+  .monitor-grid > #monitor-feedback,
   .monitor-grid > #monitor-reconcile,
   .monitor-grid > #monitor-traces,
   .monitor-grid > #monitor-audit { grid-column: 1 / -1; }
+  .monitor-feedback-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 1020px) {
@@ -1031,9 +1064,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .monitor-grid > *,
   .monitor-grid > #monitor-status,
   .monitor-grid > #monitor-metrics,
+  .monitor-grid > #monitor-feedback,
   .monitor-grid > #monitor-reconcile,
   .monitor-grid > #monitor-traces,
   .monitor-grid > #monitor-audit { grid-column: auto; }
+  .monitor-feedback-metrics { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 640px) {
@@ -1044,6 +1079,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .monitor-strip-models { gap: 4px 12px; }
   .monitor-gov-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .monitor-gov-value { font-size: 18px; }
+  .monitor-feedback-metric { padding: 9px 10px; }
+  .monitor-feedback-metric-value { font-size: 26px; }
+  .monitor-feedback-head-right { align-items: flex-start; }
 }
 
 @media (max-width: 800px) {

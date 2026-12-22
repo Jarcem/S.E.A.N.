@@ -115,7 +115,7 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、采纳/噪声反馈、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
@@ -390,9 +390,22 @@ POST /api/events/turn-concluded
 - **SNN 激活层** — 全局 α、最大跳数、阈值、边权归一化、图节点 / 边数与自强化保护。
 - **质量门与预算** — 熔断器状态与每日 LLM 提炼额度使用情况。
 - **治理概览** — LLM-Wiki 节点数、待复核、观察期到期、API Key 状态、今日剩余提炼次数。
+- **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；卡片内附口径说明。
 - **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
 
 宽屏下卡片按 12 列网格铺排；低于 1220px 回退为两列，低于 1020px 回退为单列。
+
+### 检索采纳反馈
+
+每次 `search_knowledge` 都会返回 `search_id`，并在每个结果项上标记 `activation_only`。任务结束后，Agent 通过 MCP 工具 `search_feedback` 或 `POST /api/search/feedback` 提交 `task_outcome` 及逐项 `adopted` / `rejected` / `unused` 判定。监控页的 **检索采纳与噪声** 卡片展示最近 30 个 UTC 日的：
+
+- **反馈覆盖率** = 有反馈的检索数 / 总检索数
+- **采纳率** = adopted / 已反馈检索的返回项总数
+- **明确拒绝率** = rejected / 返回项总数
+- **噪声率** = 激活浮出项中未采纳（rejected + unused）/ 激活浮出项；没有激活浮出项时显示 `—`
+- **任务结果** = success / partial / failed / unknown，按检索去重计数
+
+`adopted` 表示 Agent 明确使用了该条知识；`rejected` 表示明确判断为错误或不相关；`unused` 表示返回但未使用。反馈 items 中未列出的返回项默认按 `unused` 记；对同一 search 重新提交会整体替换上次判定。未提交反馈的检索不计入采纳率/噪声率分母（但仍计入总检索数，用于反馈覆盖率）。这些是自选的观察性样本，不是随机 A/B 对照。
 
 ### 配置卡片
 
@@ -508,8 +521,11 @@ Agent Key（角色 `rd-agent`、`propose` scope + ACL）在运行时从环境变
 | ----------------------- | ------ | ---------------------------------------------------------------------------------------- |
 | `search_knowledge`      | ✅ M1   | 通过混合检索 + 可选 SNN 扩散激活搜索授权范围内的共享记忆。                                |
 | `propose_knowledge`     | ✅ M1   | 提交结构化知识候选；服务端执行质量门与复核流程。                                          |
+| `search_feedback`       | ✅ M1   | 对 `search_knowledge` 返回的条目提交 adopted / rejected / unused 判定。                       |
 | `search_code`           | ⚪ M2   | 代码检索；M1 中延迟提供，返回 `E3001`。                                         |
 | `analyze_change_impact` | ⚪ M2   | 工程变更影响分析；M1 中延迟提供，返回 `E3001`。                                  |
+
+四个核心工具仍是 `search_knowledge`、`propose_knowledge`、`search_code`、`analyze_change_impact`；`search_feedback` 是用于采纳率/噪声率统计的额外反馈通道。
 
 ### 每轮结论事件 HTTP 入口
 
@@ -576,6 +592,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET | `/api/admin/wiki` | 列出当前 LLM-Wiki 节点（元数据与摘要） |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki 节点详情：当前或历史正文（`?commit=`）、版本历史、关联知识/证据 |
 | POST | `/api/events/turn-concluded` | 每轮结论事件入口 |
+| POST | `/api/search/feedback` | 对 `search_id` 提交 `search_feedback` 判定（Bearer；search scope） |
 | POST | `/mcp` | Streamable HTTP MCP 端点 |
 | GET | `/admin/` | 内嵌管理控制台 |
 

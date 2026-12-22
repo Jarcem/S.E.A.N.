@@ -173,6 +173,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/approve", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/reject", s.adminHandler(s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))
+	s.Mux.HandleFunc("POST /api/search/feedback", s.authHandler(s.handleSearchFeedback))
 	s.registerMCP()
 	s.registerWeb()
 }

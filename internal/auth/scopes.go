@@ -186,6 +186,7 @@ type ToolSpec struct {
 // intentionally absent; callers can still pass an explicit action to Allows.
 var toolSpecs = map[string]ToolSpec{
 	"search_knowledge":         {Action: ActionSearch, Resource: ResourceKnowledge},
+	"search_feedback":          {Action: ActionSearch, Resource: ResourceKnowledge},
 	"search_code":              {Action: ActionSearch, Resource: ResourceCodeRepo},
 	"get_knowledge":            {Action: ActionRead, Resource: ResourceKnowledge},
 	"get_evidence":             {Action: ActionRead, Resource: ResourceKnowledge},

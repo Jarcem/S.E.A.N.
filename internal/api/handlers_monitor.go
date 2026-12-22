@@ -178,6 +178,12 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	}
 	out["recent_audit"] = audit
 
+	// Search adoption feedback (last 30 days): adoption, activation-only noise,
+	// feedback coverage and task outcomes.
+	if fb, err := s.Svc.SearchFeedbackSummary(ctx, 30); err == nil {
+		out["feedback"] = fb
+	}
+
 	writeJSON(w, 200, out)
 }
 

@@ -65,7 +65,7 @@ func TestActivationTraceGatingAndHebbianLearning(t *testing.T) {
 	if expanded == nil {
 		t.Fatalf("activation did not surface linked knowledge %s: %+v", id2, resp.Results)
 	}
-	if expanded.ActivationScore <= 0 || expanded.VectorScore != 0 || expanded.BM25Score != 0 {
+	if expanded.ActivationScore <= 0 || expanded.VectorScore != 0 || expanded.BM25Score != 0 || !expanded.ActivationOnly {
 		t.Fatalf("expected activation-only expansion result, got %+v", *expanded)
 	}
 	if len(resp.Results) != 2 || resp.Results[0].KnowledgeID != id1 {

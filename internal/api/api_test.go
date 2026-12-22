@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/service"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
@@ -195,7 +196,7 @@ func TestImportPollAndMCPCall(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names[tl.Name] = true
 	}
-	for _, want := range []string{"search_knowledge", "propose_knowledge", "search_code", "analyze_change_impact"} {
+	for _, want := range []string{"search_knowledge", "propose_knowledge", "search_feedback", "search_code", "analyze_change_impact"} {
 		if !names[want] {
 			t.Fatalf("missing tool %q: %v", want, names)
 		}
@@ -215,6 +216,35 @@ func TestImportPollAndMCPCall(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("search result missing expected doc: %+v", res.Content)
+	}
+	var sr struct {
+		SearchID string `json:"search_id"`
+		Results  []struct {
+			KnowledgeID string `json:"knowledge_id"`
+		} `json:"results"`
+	}
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			if err := json.Unmarshal([]byte(tc.Text), &sr); err == nil && sr.SearchID != "" {
+				break
+			}
+		}
+	}
+	if sr.SearchID == "" || len(sr.Results) == 0 {
+		t.Fatalf("search response missing search_id/results: %+v", res.Content)
+	}
+	fbRes, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "search_feedback", Arguments: map[string]any{
+		"search_id": sr.SearchID, "task_outcome": "success",
+		"items": []map[string]any{{"knowledge_id": sr.Results[0].KnowledgeID, "verdict": "adopted"}},
+	}})
+	if err != nil {
+		t.Fatalf("search_feedback call: %v", err)
+	}
+	if fbRes.IsError {
+		t.Fatalf("search_feedback tool returned error: %+v", fbRes.Content)
+	}
+	if fb, err := srv.Svc.SearchFeedbackSummary(context.Background(), 30); err != nil || fb.SearchesWithFeedback != 1 || fb.Adopted != 1 {
+		t.Fatalf("search_feedback was not recorded: %+v %v", fb, err)
 	}
 	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "search_code", Arguments: map[string]any{"query": "x"}}); err != nil {
 		t.Fatal(err)
@@ -275,6 +305,71 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 }
 
+func TestSearchFeedbackHTTPAndMonitor(t *testing.T) {
+	srv, st, _, adminKey := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	ctx := context.Background()
+	p, err := srv.AuthenticateRawKey(ctx, adminKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := `[{"knowledge_id":"k_a"},{"knowledge_id":"k_b","activation_only":true}]`
+	if err := st.InsertSearchEvent(ctx, domain.SearchEvent{ID: "srch_http_test", APIKeyID: p.ID, ActivationEnabled: true, ResultCount: 2, ActivationOnlyCount: 1, Results: results, CreatedAt: domain.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := postJSON(t, http.DefaultClient, ts.URL+"/api/search/feedback", adminKey, map[string]any{
+		"search_id": "srch_http_test", "task_outcome": "success",
+		"items": []map[string]any{{"knowledge_id": "k_a", "verdict": "adopted"}, {"knowledge_id": "k_b", "verdict": "unused"}},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("post search feedback = %d: %s", resp.StatusCode, body)
+	}
+	var out service.SearchFeedbackResult
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Adopted != 1 || out.Unused != 1 || out.ReturnedItems != 2 || out.TaskOutcome != "success" {
+		t.Fatalf("unexpected feedback result: %+v", out)
+	}
+	resp, body = postJSON(t, http.DefaultClient, ts.URL+"/api/search/feedback", adminKey, map[string]any{
+		"search_id": "srch_http_test", "items": []map[string]any{{"knowledge_id": "k_not_returned", "verdict": "adopted"}},
+	})
+	if resp.StatusCode != 400 || !strings.Contains(string(body), "E4001") {
+		t.Fatalf("unknown knowledge should be 400: %d %s", resp.StatusCode, body)
+	}
+	resp, body = postJSON(t, http.DefaultClient, ts.URL+"/api/search/feedback", adminKey, map[string]any{"search_id": "srch_missing"})
+	if resp.StatusCode != 404 {
+		t.Fatalf("missing search should be 404: %d %s", resp.StatusCode, body)
+	}
+
+	req, _ := http.NewRequest("GET", ts.URL+"/api/admin/monitor", nil)
+	req.Header.Set("Authorization", "Bearer "+adminKey)
+	mresp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mbody, _ := io.ReadAll(mresp.Body)
+	mresp.Body.Close()
+	if mresp.StatusCode != 200 {
+		t.Fatalf("monitor = %d: %s", mresp.StatusCode, mbody)
+	}
+	var mon map[string]any
+	if err := json.Unmarshal(mbody, &mon); err != nil {
+		t.Fatal(err)
+	}
+	fb, ok := mon["feedback"].(map[string]any)
+	if !ok {
+		t.Fatalf("monitor missing feedback section: %s", mbody)
+	}
+	if fb["searches_with_feedback"] != float64(1) || fb["adopted"] != float64(1) || fb["unused"] != float64(1) || fb["activation_only_items"] != float64(1) {
+		t.Fatalf("unexpected monitor feedback: %+v", fb)
+	}
+	if fb["noise_rate"] != float64(1) {
+		t.Fatalf("noise_rate = %v, want 1 (activation-only item was unused)", fb["noise_rate"])
+	}
+}
+
 func TestMonitorEndpoint(t *testing.T) {
 	srv, _, _, adminKey := testAPIServer(t)
 	ts := httptest.NewServer(srv.Handler())
@@ -294,7 +389,7 @@ func TestMonitorEndpoint(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"service", "metrics", "knowledge", "sources", "scheduler", "review", "observation", "activation", "gate", "distill_budget", "api_keys", "recent_audit"} {
+	for _, k := range []string{"service", "metrics", "knowledge", "sources", "scheduler", "review", "observation", "activation", "gate", "distill_budget", "api_keys", "recent_audit", "feedback"} {
 		if _, ok := out[k]; !ok {
 			t.Fatalf("monitor response missing %q: %s", k, body)
 		}

@@ -115,7 +115,7 @@ Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL p
 <tr>
 <td align="center">
 <h3>🖥️ Embedded admin console</h3>
-No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
+No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, adoption/noise feedback, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
 </td>
 <td align="center">
 <h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
@@ -390,9 +390,22 @@ The monitor is a 12-column dashboard refreshed every 15 seconds:
 - **SNN activation** — global α, max hops, threshold, edge scale, graph nodes / edges and self-reinforcement guard.
 - **Quality gate and budget** — circuit-breaker rate and daily LLM distillation usage.
 - **Governance** — LLM-Wiki node count, open reviews, observation due, API key status, remaining distillations.
+- **Adoption and noise** — last-30-day search feedback coverage, adoption rate, activation-only noise rate, rejection rate and task outcomes, with the definitions shown in the card.
 - **Reconciliation, activation traces, recent audit** — last index reconcile, recent trace metadata (path, duration, weight version), audit timeline.
 
 On wide screens cards span a 12-column grid; below 1220px it falls back to two columns and below 1020px to one.
+
+### Search adoption feedback
+
+Every `search_knowledge` response returns a `search_id` and marks each item with `activation_only`. When the task is done, an agent reports `search_feedback` (MCP tool) or `POST /api/search/feedback` with `task_outcome` plus per-item verdicts `adopted` / `rejected` / `unused`. The monitor **Adoption and noise** card then shows, over the last 30 UTC days:
+
+- **Feedback coverage** = searches with feedback / all searches
+- **Adoption rate** = adopted / all returned items in feedback-covered searches
+- **Rejection rate** = rejected / all returned items
+- **Noise rate** = activation-only items not adopted (rejected + unused) / activation-only items; `—` when there is no activation-only item
+- **Task outcomes** = success / partial / failed / unknown, counted per search
+
+`adopted` means the agent explicitly used that knowledge item; `rejected` means it explicitly judged it wrong or irrelevant; `unused` means returned but not used. Items omitted from a feedback payload default to `unused`, and re-submitting feedback for a search replaces the previous verdict set. Searches without feedback are excluded from adoption/noise denominators (they still count in total searches for coverage). These are self-selected observational samples, not a randomized A/B test.
 
 ### Configuration cards
 
@@ -508,8 +521,11 @@ The agent key (role `rd-agent`, `propose` scope + ACL) is read from the environm
 | ----------------------- | ------ | ----------------------------------------------------------------------------------------------- |
 | `search_knowledge`      | ✅ M1   | Search authorized shared memory using hybrid retrieval plus optional SNN spreading activation. |
 | `propose_knowledge`     | ✅ M1   | Submit a structured knowledge candidate; the server applies the quality gate and review flow.  |
+| `search_feedback`       | ✅ M1   | Report adopted / rejected / unused verdicts for the items returned by a `search_knowledge` call. |
 | `search_code`           | ⚪ M2   | Code search — deferred; returns `E3001` in the M1 build.                              |
 | `analyze_change_impact` | ⚪ M2   | Engineering change-impact analysis — deferred; returns `E3001`.                        |
+
+The four core tools remain `search_knowledge`, `propose_knowledge`, `search_code` and `analyze_change_impact`; `search_feedback` is an additional feedback channel used by the adoption/noise statistics.
 
 ### Turn-conclusion HTTP entry
 
@@ -576,6 +592,7 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | GET | `/api/admin/wiki` | List current LLM-Wiki nodes with metadata and an excerpt |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki node detail: current or historical content (`?commit=`), version history, linked knowledge/evidence |
 | POST | `/api/events/turn-concluded` | Per-turn conclusion event entry |
+| POST | `/api/search/feedback` | Submit `search_feedback` verdicts for a `search_id` (Bearer; search scope) |
 | POST | `/mcp` | Streamable HTTP MCP endpoint |
 | GET | `/admin/` | Embedded admin console |
 

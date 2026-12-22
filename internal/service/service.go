@@ -149,10 +149,22 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	if opts.TopK > 50 {
 		opts.TopK = 50
 	}
+	var resp *SearchResponse
+	var err error
 	if s.Search != nil {
-		return s.searchLanceDB(ctx, query, opts, aclIDs)
+		resp, err = s.searchLanceDB(ctx, query, opts, aclIDs)
+	} else {
+		resp, err = s.searchEmbedded(ctx, query, opts, aclIDs)
 	}
-	return s.searchEmbedded(ctx, query, opts, aclIDs)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		resp = &SearchResponse{Results: []SearchItem{}}
+	}
+	resp.SearchID = domain.NewID("srch")
+	s.recordSearchEvent(ctx, opts, resp)
+	return resp, nil
 }
 
 func hasStringValue(list []string, want string) bool {
@@ -309,7 +321,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			if score <= 0 {
 				continue
 			}
-			item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, ActivationScore: activationScore, SourceType: k.SourceType, Confidence: k.Confidence, ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
+			item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, ActivationScore: activationScore, ActivationOnly: true, SourceType: k.SourceType, Confidence: k.Confidence, ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
 			if opts.IncludeEvidence {
 				if ev, err := s.St.GetEvidenceForKnowledge(ctx, id); err == nil {
 					item.Evidence = ev
@@ -337,7 +349,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if activationOn {
 		s.recordCooccurrences(ctx, items)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace}, nil
+	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn}, nil
 }
 
 func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
@@ -440,6 +452,7 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 			continue
 		}
 		item := SearchItem{KnowledgeID: v.Knowledge.ID, NodeID: v.Knowledge.NodeID, Title: v.Knowledge.Title, Summary: v.Knowledge.Summary, Score: r.Score, VectorScore: r.VectorScore, BM25Score: r.BM25Score, ActivationScore: r.ActivationScore, SourceType: v.Knowledge.SourceType, Confidence: v.Knowledge.Confidence, ACLPolicyID: v.Knowledge.ACLPolicyID, Status: v.Knowledge.Status, ValidTo: v.Knowledge.ValidTo, Evidence: []domainEvidence{}}
+		item.ActivationOnly = item.ActivationScore > 0 && item.VectorScore == 0 && item.BM25Score == 0
 		if opts.IncludeEvidence {
 			if ev, err := s.St.GetEvidenceForKnowledge(ctx, r.KnowledgeID); err == nil {
 				item.Evidence = ev
@@ -460,5 +473,5 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 	if activationOn {
 		s.recordCooccurrences(ctx, items)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace}, nil
+	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn}, nil
 }

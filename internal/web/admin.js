@@ -3842,6 +3842,113 @@
     return card;
   }
 
+  // ---------- 检索采纳与噪声（monitor.feedback） ----------
+  function monitorRateText(value) {
+    if (value === null || value === undefined) return '—';
+    var n = Number(value);
+    if (!isFinite(n)) return '—';
+    return (Math.round(n * 1000) / 10).toFixed(1) + '%';
+  }
+
+  function monitorFeedbackMetric(label, valueText, subText, opts) {
+    var options = opts || {};
+    return el('div', { class: 'monitor-feedback-metric' + (options.tone ? ' tone-' + options.tone : '') },
+      el('span', { class: 'monitor-feedback-metric-label' }, label),
+      el('span', { class: 'monitor-feedback-metric-value' }, valueText),
+      el('span', { class: 'monitor-feedback-metric-sub' }, subText));
+  }
+
+  function monitorFeedbackCountChip(label, count, tone) {
+    return el('span', { class: 'monitor-feedback-count' + (tone ? ' tone-' + tone : '') },
+      el('span', { class: 'monitor-feedback-count-label' }, label),
+      el('strong', null, count));
+  }
+
+  function renderMonitorFeedbackDefinitions(fb) {
+    var det = el('details', { class: 'monitor-feedback-defs' });
+    det.open = true;
+    det.appendChild(el('summary', null, '定义与统计口径'));
+    det.appendChild(el('ul', { class: 'monitor-feedback-def-list' },
+      el('li', null, '采纳 = Agent 通过 search_feedback 显式标记 adopted；rejected = 明确判为错误/不相关；unused = 返回但未采用（未在 items 中列出的返回项默认按 unused 记）。task_outcome ∈ success | partial | failed | unknown。'),
+      el('li', null, '采纳率 = adopted / 已反馈检索的返回项总数；噪声率 = 激活浮出项中未采纳（rejected+unused）的占比；无激活浮出项时显示 N/A；明确拒绝率 = rejected / 返回项总数。'),
+      el('li', null, '只统计已提交反馈的检索（最近 30 天 UTC）；未反馈的检索不计入采纳/噪声率分母，但计入总检索数用于反馈覆盖率。属于自选样本、非随机对照。'),
+      el('li', null, '如何产生反馈：search_knowledge 的返回含 search_id；Agent 调用 MCP 工具 search_feedback（或 POST /api/search/feedback）提交 search_id + task_outcome + items[{knowledge_id, verdict}]。')));
+    var since = fb && s(fb.since) ? s(fb.since) : '';
+    if (since) det.appendChild(el('p', { class: 'field-hint monitor-feedback-since' }, '统计窗口：最近 ' + (fb.window_days !== undefined && fb.window_days !== null ? s(fb.window_days) : '30') + ' 天（UTC），起点 ' + since));
+    return det;
+  }
+
+  function renderMonitorFeedback(m) {
+    var fb = isObj(m.feedback) ? m.feedback : null;
+    var windowDays = fb && fb.window_days !== undefined && fb.window_days !== null ? s(fb.window_days) : '30';
+    var withFb = fb ? monitorCount(fb.searches_with_feedback, 0) : 0;
+    var total = fb ? monitorCount(fb.searches_total, 0) : 0;
+    var card = el('section', { class: 'card monitor-feedback', id: 'monitor-feedback', 'aria-label': '检索采纳反馈' },
+      el('div', { class: 'card-head' },
+        el('h2', null, '检索采纳与噪声'),
+        el('div', { class: 'monitor-feedback-head-right' },
+          badge('近 ' + windowDays + ' 天', 'info'),
+          el('span', { class: 'muted small' }, '已反馈检索 ' + (fb ? monitorCountText(fb.searches_with_feedback) : '—') + ' / 总检索 ' + (fb ? monitorCountText(fb.searches_total) : '—')))));
+
+    if (!fb || withFb <= 0) {
+      var howHint = '如何产生反馈：search_knowledge 的返回含 search_id；Agent 调用 MCP 工具 search_feedback（或 POST /api/search/feedback）提交 search_id + task_outcome + items[{knowledge_id, verdict}]。';
+      if (fb && total > 0) howHint = '近 ' + windowDays + ' 天共 ' + monitorCountText(total) + ' 次检索，但尚未收到任何检索反馈。' + howHint;
+      card.appendChild(emptyBox('暂无反馈数据', howHint));
+      card.appendChild(renderMonitorFeedbackDefinitions(fb));
+      return card;
+    }
+
+    var returned = monitorCount(fb.returned_items, 0);
+    var adopted = monitorCount(fb.adopted, 0);
+    var rejected = monitorCount(fb.rejected, 0);
+    var unused = monitorCount(fb.unused, 0);
+    var ao = monitorCount(fb.activation_only_items, 0);
+    var aoAdopted = monitorCount(fb.activation_only_adopted, 0);
+    var aoRejected = monitorCount(fb.activation_only_rejected, 0);
+    var aoUnused = monitorCount(fb.activation_only_unused, 0);
+    var noiseAvailable = ao > 0 && fb.noise_rate !== null && fb.noise_rate !== undefined;
+    var noiseValue = noiseAvailable ? monitorRateText(fb.noise_rate) : 'N/A';
+    var noiseSub = noiseAvailable
+      ? '未采纳 ' + monitorCountText(aoRejected + aoUnused) + ' / 激活浮出 ' + monitorCountText(ao)
+      : '无激活浮出项 · N/A';
+    var noiseNum = noiseAvailable ? Number(fb.noise_rate) : 0;
+    var noiseTone = noiseAvailable ? (noiseNum >= 0.5 ? 'warn' : 'info') : 'muted';
+
+    var metrics = el('div', { class: 'monitor-feedback-metrics' },
+      monitorFeedbackMetric('采纳率', monitorRateText(fb.adoption_rate), '采纳 ' + monitorCountText(adopted) + ' / 返回 ' + monitorCountText(returned), { tone: 'ok' }),
+      monitorFeedbackMetric('噪声率', noiseValue, noiseSub, { tone: noiseTone }),
+      monitorFeedbackMetric('反馈覆盖率', monitorRateText(fb.feedback_coverage_rate), '已反馈检索 ' + monitorCountText(withFb) + ' / 总检索 ' + monitorCountText(total), { tone: 'info' }),
+      monitorFeedbackMetric('明确拒绝率', monitorRateText(fb.rejection_rate), '拒绝 ' + monitorCountText(rejected) + ' / 返回 ' + monitorCountText(returned), { tone: 'danger' }));
+
+    var counts = el('div', { class: 'monitor-feedback-counts', 'aria-label': '返回项计数' },
+      monitorFeedbackCountChip('已采纳 adopted', monitorCountText(adopted), 'ok'),
+      monitorFeedbackCountChip('已拒绝 rejected', monitorCountText(rejected), 'danger'),
+      monitorFeedbackCountChip('未采纳 unused', monitorCountText(unused), 'neutral'),
+      monitorFeedbackCountChip('激活浮出项 activation_only_items', monitorCountText(ao), 'info'));
+
+    var aoNote = el('p', { class: 'monitor-feedback-ao' }, '激活浮出项拆分：已采纳 ' + monitorCountText(aoAdopted) + ' · 已拒绝 ' + monitorCountText(aoRejected) + ' · 未采纳 ' + monitorCountText(aoUnused) + '（activation_only 未采纳占比 = 噪声率）');
+
+    var outcomes = isObj(fb.task_outcomes) ? fb.task_outcomes : {};
+    var outcomeDefs = [['success', '成功', 'ok'], ['partial', '部分完成', 'warn'], ['failed', '失败', 'danger'], ['unknown', '未知', 'neutral']];
+    var outcomeChips = el('div', { class: 'monitor-feedback-outcome-chips' });
+    outcomeDefs.forEach(function (o) {
+      outcomeChips.appendChild(el('span', { class: 'monitor-feedback-outcome tone-' + o[2], title: 'task_outcome = ' + o[0] },
+        el('code', null, o[0]),
+        el('strong', null, monitorCountText(monitorCount(outcomes[o[0]], 0))),
+        el('span', { class: 'monitor-feedback-outcome-zh' }, o[1])));
+    });
+    var outcomesBlock = el('div', { class: 'monitor-feedback-block' },
+      el('h3', { class: 'monitor-feedback-subhead' }, '任务结果'),
+      outcomeChips);
+
+    card.appendChild(metrics);
+    card.appendChild(counts);
+    card.appendChild(aoNote);
+    card.appendChild(outcomesBlock);
+    card.appendChild(renderMonitorFeedbackDefinitions(fb));
+    return card;
+  }
+
   // ---------- 组合与加载 ----------
   function renderMonitor() {
     var root = $('monitor-root');
@@ -3868,6 +3975,7 @@
         renderMonitorGate(m),
         renderMonitorBudget(m),
         renderMonitorGovernance(m),
+        renderMonitorFeedback(m),
         renderMonitorReconcile(m),
         renderMonitorTraces(m),
         renderMonitorAudit(m)));

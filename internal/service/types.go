@@ -9,6 +9,7 @@ type SearchOptions struct {
 	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
 	PostID            string `json:"post_id,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
+	APIKeyID          string `json:"-"`
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
@@ -24,6 +25,7 @@ type SearchItem struct {
 	VectorScore     float64           `json:"vector_score,omitempty"`
 	BM25Score       float64           `json:"bm25_score,omitempty"`
 	ActivationScore float64           `json:"activation_score"`
+	ActivationOnly  bool              `json:"activation_only,omitempty"`
 	SourceType      string            `json:"source_type"`
 	Confidence      float64           `json:"confidence"`
 	ACLPolicyID     string            `json:"acl_policy_id"`
@@ -33,10 +35,14 @@ type SearchItem struct {
 }
 
 type SearchResponse struct {
+	SearchID          string       `json:"search_id,omitempty"`
 	Results           []SearchItem `json:"results"`
 	Total             int          `json:"total"`
 	HasMore           bool         `json:"has_more"`
 	ActivationTraceID *string      `json:"activation_trace_id"`
+	// ActivationEnabled is the effective switch for this search; it is recorded
+	// in search_event for later adoption analysis and is not returned to agents.
+	ActivationEnabled bool `json:"-"`
 }
 
 type domainView struct {

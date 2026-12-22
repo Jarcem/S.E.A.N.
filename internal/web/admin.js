@@ -566,7 +566,9 @@
     if ($('act-trace-enabled')) $('act-trace-enabled').checked = false;
     if ($('act-alpha')) $('act-alpha').value = '0.6';
     if ($('act-max-hops')) $('act-max-hops').value = '4';
-    if ($('act-threshold')) $('act-threshold').value = '0.6';
+    if ($('act-threshold')) $('act-threshold').value = '0.35';
+    var reach0 = $('act-reachability');
+    if (reach0) { reach0.textContent = ''; reach0.hidden = true; }
     if ($('act-edge-scale')) $('act-edge-scale').value = '0.4';
     resetModelConfigForm();
     resetStorageConfigForm();
@@ -2710,6 +2712,8 @@
         if (v !== undefined && v !== null && v !== '') { out[key] = v; break; }
       }
     });
+    if (src.single_hop_reachable !== undefined) out.single_hop_reachable = !!src.single_hop_reachable;
+    if (src.reachability_warning !== undefined) out.reachability_warning = s(src.reachability_warning);
     return out;
   }
 
@@ -2726,8 +2730,21 @@
     if ($('act-trace-enabled')) $('act-trace-enabled').checked = v.trace_enabled !== undefined ? !!v.trace_enabled : false;
     if ($('act-alpha')) $('act-alpha').value = v.alpha !== undefined ? String(v.alpha) : '0.6';
     if ($('act-max-hops')) $('act-max-hops').value = v.max_hops !== undefined ? String(v.max_hops) : '4';
-    if ($('act-threshold')) $('act-threshold').value = v.activation_threshold !== undefined ? String(v.activation_threshold) : '0.6';
+    if ($('act-threshold')) $('act-threshold').value = v.activation_threshold !== undefined ? String(v.activation_threshold) : '0.35';
     if ($('act-edge-scale')) $('act-edge-scale').value = v.edge_weight_scale !== undefined ? String(v.edge_weight_scale) : '0.4';
+    var reach = $('act-reachability');
+    if (reach) {
+      if (v.reachability_warning) {
+        reach.textContent = '⚠ ' + v.reachability_warning;
+        reach.hidden = false;
+      } else if (v.single_hop_reachable === true) {
+        reach.textContent = '✓ 单跳可达：单条显式 0.8 边可点亮邻居。';
+        reach.hidden = false;
+      } else {
+        reach.textContent = '';
+        reach.hidden = true;
+      }
+    }
     syncScopeIdState();
   }
 

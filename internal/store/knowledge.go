@@ -218,9 +218,10 @@ func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, proje
 	if len(aclIDs) == 0 {
 		return []SearchChunk{}, nil
 	}
-	args := make([]any, 0, len(aclIDs)+2)
+	args := make([]any, 0, len(aclIDs)+3)
 	args = append(args, aclIDsAsAny(aclIDs)...)
-	query := "SELECT " + prefixCols("k", knowledgeCols) + "," + prefixCols("c", chunkCols) + " FROM knowledge_chunk c JOIN knowledge k ON k.id = c.knowledge_id WHERE k.acl_policy_id IN (" + placeholders(len(aclIDs)) + ") AND k.status IN ('active','provisional')"
+	query := "SELECT " + prefixCols("k", knowledgeCols) + "," + prefixCols("c", chunkCols) + " FROM knowledge_chunk c JOIN knowledge k ON k.id = c.knowledge_id WHERE k.acl_policy_id IN (" + placeholders(len(aclIDs)) + ") AND k.status IN ('active','provisional') AND (k.valid_to IS NULL OR k.valid_to > ?)"
+	args = append(args, domain.Now())
 	if projectID != "" {
 		query += " AND k.project_id = ?"
 		args = append(args, projectID)

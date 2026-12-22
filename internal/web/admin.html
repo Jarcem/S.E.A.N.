@@ -1059,6 +1059,266 @@ Header: Accept: application/json, text/event-stream</pre>
               </div>
             </form>
           </section>
+
+          <section class="card" id="governance-config-card" aria-labelledby="governance-config-title">
+            <div class="card-head">
+              <h2 id="governance-config-title">知识治理（R-03）</h2>
+              <button class="btn btn-secondary btn-sm" id="gov-reload" type="button">重新读取</button>
+            </div>
+            <p class="field-hint">治理硬门与冲突解决。LLM 开启时，冲突由 LLM 依据时间与相关知识关联自动解决；LLM 关闭时人工决策。保存写审计，下次运行生效。</p>
+            <form id="gov-form" class="form" novalidate>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="gov-dedup">语义去重阈值 <code>dedup_threshold</code></label>
+                  <input id="gov-dedup" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                  <span class="field-hint">同 scope 近似重复判定余弦阈值，默认 0.9。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="gov-conflict-sim">冲突相似度 <code>conflict_similarity</code></label>
+                  <input id="gov-conflict-sim" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                  <span class="field-hint">候选生成的余弦相似度阈值，默认 0.75。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="gov-low-threshold">低置信度阈值 <code>low_confidence_threshold</code></label>
+                  <input id="gov-low-threshold" type="number" step="0.001" min="0" max="1" inputmode="decimal" placeholder="留空 = 沿用发布置信度阈值">
+                  <span class="field-hint">留空表示沿用 MVP 的 confidence_publish_threshold。</span>
+                </div>
+              </div>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="gov-low-factor">低置信度降权系数 <code>low_confidence_factor</code></label>
+                  <input id="gov-low-factor" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                  <span class="field-hint">范围 (0,1]，默认 0.5。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="gov-llm-min">LLM 冲突裁决最低置信度 <code>llm_conflict_min_confidence</code></label>
+                  <input id="gov-llm-min" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                  <span class="field-hint">低于阈值 / 输出无效 / 超时 → 回落人工决策单；默认 0.7。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="gov-expiry-days">到期复核提前天数 <code>expiry_review_days</code></label>
+                  <input id="gov-expiry-days" type="number" step="1" min="0" max="365" inputmode="numeric">
+                  <span class="field-hint">默认 7；到期前的失效复核单。</span>
+                </div>
+              </div>
+              <div class="field-row">
+                <label class="switch" for="gov-llm-resolution"><input id="gov-llm-resolution" type="checkbox"><span>LLM 自动冲突解决 <code>llm_conflict_resolution</code></span></label>
+              </div>
+              <p class="field-hint switch-hint">开启：LLM 依据时间与相关知识关联自动解决冲突（审计 conflict_llm_resolved）；关闭：转人工决策单。</p>
+              <div class="field">
+                <label class="field-label" for="gov-authority-rules">权威规则 <code>authority_rules</code>（JSON 数组）</label>
+                <textarea id="gov-authority-rules" rows="3" spellcheck="false" placeholder='[]'></textarea>
+                <span class="field-hint">数组元素示例：{"level":5,"source_type":"manual","knowledge_domain":"…"}；level 为 0–5 整数，未命中为 0（未知）。</span>
+              </div>
+              <p class="form-error" id="gov-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="gov-submit" type="submit">保存治理配置</button>
+                <span class="field-hint" id="gov-note" role="status"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="card" id="distill-config-card" aria-labelledby="distill-config-title">
+            <div class="card-head">
+              <h2 id="distill-config-title">蒸馏一致性（R-09）</h2>
+              <button class="btn btn-secondary btn-sm" id="dist-reload" type="button">重新读取</button>
+            </div>
+            <p class="field-hint">会话单飞、缺号策略与蒸馏重试的配置（默认 skip / 300s / 10 分钟 / 3 次）。</p>
+            <form id="dist-form" class="form" novalidate>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="dist-gap-policy">缺号策略 <code>gap_policy</code></label>
+                  <select id="dist-gap-policy">
+                    <option value="skip">skip · 跳过并审计（默认）</option>
+                    <option value="wait">wait · 等待缺号回补（超时后跳过）</option>
+                  </select>
+                  <span class="field-hint">默认 skip；不破坏既有合并窗口语义。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="dist-gap-wait">wait 超时（秒） <code>gap_wait_timeout_sec</code></label>
+                  <input id="dist-gap-wait" type="number" step="1" min="1" max="86400" inputmode="numeric">
+                  <span class="field-hint">默认 300。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="dist-lease">会话租约（分钟） <code>session_lease_minutes</code></label>
+                  <input id="dist-lease" type="number" step="1" min="1" max="1440" inputmode="numeric">
+                  <span class="field-hint">同 session 单飞租约，默认 10 分钟。</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="dist-retries">蒸馏最大重试次数 <code>distill_max_retries</code></label>
+                <input id="dist-retries" type="number" step="1" min="0" max="10" inputmode="numeric">
+                <span class="field-hint">默认 3；重试走幂等键，不重复写入知识。</span>
+              </div>
+              <p class="form-error" id="dist-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="dist-submit" type="submit">保存蒸馏一致性配置</button>
+                <span class="field-hint" id="dist-note" role="status"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="card" id="taxonomy-config-card" aria-labelledby="taxonomy-config-title">
+            <div class="card-head">
+              <h2 id="taxonomy-config-title">LLM 归属重规划（Taxonomy Replan）</h2>
+              <button class="btn btn-secondary btn-sm" id="tax-reload" type="button">重新读取</button>
+            </div>
+            <p class="field-hint">LLM 配置存在且 LLM 辅助蒸馏/提炼开启时，由 LLM 重新规划 knowledge 的 project_id / knowledge_domain；人工可修正并锁定。后期 SNN 完善后再启用向量权重关联性指标。</p>
+            <form id="tax-form" class="form" novalidate>
+              <div class="field-row">
+                <label class="switch" for="tax-llm-enabled"><input id="tax-llm-enabled" type="checkbox"><span>启用 LLM 重规划 <code>llm_taxonomy_replan_enabled</code></span></label>
+                <label class="switch" for="tax-human-lock"><input id="tax-human-lock" type="checkbox"><span>人工修正后锁定 <code>human_override_locks</code></span></label>
+              </div>
+              <div class="field-row">
+                <label class="check-item"><input id="tax-allow-new-project" type="checkbox"><span>允许新项目 <code>allow_new_project</code></span></label>
+                <label class="check-item"><input id="tax-allow-new-domain" type="checkbox"><span>允许新知识域 <code>allow_new_knowledge_domain</code></span></label>
+                <label class="check-item"><input id="tax-snn-enabled" type="checkbox"><span>SNN 关联性指标（后期）<code>snn_relatedness_enabled</code></span></label>
+              </div>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="tax-min-confidence">归属最低置信度 <code>min_confidence</code></label>
+                  <input id="tax-min-confidence" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                  <span class="field-hint">默认 0.7。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="tax-snn-weight">SNN 关联性权重 <code>snn_relatedness_weight</code></label>
+                  <input id="tax-snn-weight" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                  <span class="field-hint">默认 0；SNN 完善后先离线对比再灰度。</span>
+                </div>
+              </div>
+              <p class="form-error" id="tax-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="tax-submit" type="submit">保存归属重规划配置</button>
+                <span class="field-hint" id="tax-note" role="status"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="card" id="operations-config-card" aria-labelledby="operations-config-title">
+            <div class="card-head">
+              <h2 id="operations-config-title">可观测与运维（R-12）</h2>
+              <button class="btn btn-secondary btn-sm" id="ops-reload" type="button">重新读取</button>
+            </div>
+            <p class="field-hint">备份、保留期与告警评估配置。PostgreSQL 16 / PG CI 与权重导入导出（先走 admin API）为固定口径，不在本页配置。</p>
+            <form id="ops-form" class="form" novalidate>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="ops-backup-interval">备份间隔（小时） <code>backup_interval_hours</code></label>
+                  <input id="ops-backup-interval" type="number" step="1" min="1" max="168" inputmode="numeric">
+                  <span class="field-hint">默认 24。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-backup-keep">备份保留份数 <code>backup_keep</code></label>
+                  <input id="ops-backup-keep" type="number" step="1" min="1" max="365" inputmode="numeric">
+                  <span class="field-hint">默认 14。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-log-retention">应用日志保留（天） <code>log_retention_days</code></label>
+                  <input id="ops-log-retention" type="number" step="1" min="1" max="3650" inputmode="numeric">
+                  <span class="field-hint">默认 14。</span>
+                </div>
+              </div>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="ops-audit-retention">审计保留（天） <code>audit_retention_days</code></label>
+                  <input id="ops-audit-retention" type="number" step="1" min="1" max="3650" inputmode="numeric">
+                  <span class="field-hint">默认 90；清理前归档。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-alert-eval">告警评估间隔（秒） <code>alert_eval_seconds</code></label>
+                  <input id="ops-alert-eval" type="number" step="1" min="30" max="60" inputmode="numeric">
+                  <span class="field-hint">范围 30–60，默认 30。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-alert-webhook">告警 Webhook <code>alert_webhook_url</code></label>
+                  <input id="ops-alert-webhook" type="text" autocomplete="off" spellcheck="false" placeholder="https://…（留空 = 仅写审计/日志）">
+                  <span class="field-hint">HTTP(S) URL；触发/恢复都 POST JSON，并写 audit_log。</span>
+                </div>
+              </div>
+              <p class="form-error" id="ops-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="ops-submit" type="submit">保存运维配置</button>
+                <span class="field-hint" id="ops-note" role="status"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="card" id="wiki-plans-card" aria-labelledby="wiki-plans-title">
+            <div class="card-head">
+              <h2 id="wiki-plans-title">Wiki 维护计划（Wiki-M）</h2>
+              <button class="btn btn-secondary btn-sm" id="wiki-plans-reload" type="button">重新读取</button>
+            </div>
+            <p class="field-hint">按 knowledge_domain 配置维护计划（默认 interval 60 分钟、合并窗口 60 秒、LLM 开启）。source_cursor 由运行状态维护，不在配置页编辑；风险策略可人工动态配置。</p>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="wiki-plan-pick">选择已有计划</label>
+                <select id="wiki-plan-pick"><option value="">— 新建计划 —</option></select>
+              </div>
+            </div>
+            <form id="wiki-plan-form" class="form" novalidate>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="wiki-plan-domain">知识域 <code>knowledge_domain</code></label>
+                  <input id="wiki-plan-domain" type="text" autocomplete="off" spellcheck="false" placeholder="例如 project-alpha">
+                  <span class="field-hint">计划粒度仅按 knowledge_domain（每个知识域一个计划）。</span>
+                </div>
+              </div>
+              <div class="field-row">
+                <label class="switch" for="wiki-plan-enabled"><input id="wiki-plan-enabled" type="checkbox"><span>启用计划 <code>enabled</code></span></label>
+                <label class="switch" for="wiki-plan-llm"><input id="wiki-plan-llm" type="checkbox"><span>LLM 生成 Patch <code>llm_enabled</code></span></label>
+              </div>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="wiki-plan-interval">间隔（分钟） <code>interval_minutes</code></label>
+                  <input id="wiki-plan-interval" type="number" step="1" min="1" max="10080" inputmode="numeric">
+                  <span class="field-hint">默认 60。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="wiki-plan-window">合并窗口（秒） <code>merge_window_seconds</code></label>
+                  <input id="wiki-plan-window" type="number" step="1" min="30" max="120" inputmode="numeric">
+                  <span class="field-hint">范围 30–120，默认 60。</span>
+                </div>
+              </div>
+              <fieldset class="field">
+                <legend class="field-label">风险策略 <code>risk_policy</code>（人工可动态配置）</legend>
+                <div class="field-row">
+                  <label class="switch" for="wiki-risk-auto"><input id="wiki-risk-auto" type="checkbox"><span>质量门通过自动发布 <code>auto_publish</code></span></label>
+                  <label class="switch" for="wiki-risk-evidence"><input id="wiki-risk-evidence" type="checkbox"><span>必须有证据 <code>require_evidence</code></span></label>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="wiki-risk-min-confidence">最低置信度 <code>min_confidence</code></label>
+                    <input id="wiki-risk-min-confidence" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">默认 0.7。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="wiki-risk-categories">高危类别 <code>high_risk_categories</code></label>
+                    <input id="wiki-risk-categories" type="text" autocomplete="off" placeholder="逗号分隔，如 合同, 金额, 隐私">
+                    <span class="field-hint">命中 → 必须人工复核（默认 合同/金额/客户承诺/安全操作/权限/隐私）。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="wiki-risk-keywords">关键词 <code>keywords</code></label>
+                    <input id="wiki-risk-keywords" type="text" autocomplete="off" placeholder="逗号分隔">
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="wiki-risk-regex">正则 <code>regex</code></label>
+                  <input id="wiki-risk-regex" type="text" autocomplete="off" spellcheck="false" placeholder="可选的高危匹配正则">
+                </div>
+              </fieldset>
+              <p class="form-error" id="wiki-plan-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="wiki-plan-submit" type="submit">保存该知识域计划</button>
+                <button class="btn btn-secondary" id="wiki-plan-delete" type="button">删除当前知识域计划</button>
+                <span class="field-hint" id="wiki-plan-note" role="status"></span>
+              </div>
+            </form>
+            <details class="raw-details">
+              <summary>已保存计划（服务端原始 JSON）</summary>
+              <pre class="code-block" id="wiki-plans-raw">—</pre>
+            </details>
+          </section>
+
         </section>
 
         <!-- 6. 审计 -->

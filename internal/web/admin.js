@@ -46,6 +46,57 @@
     { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' }
   ];
 
+
+  // 扩展设计配置组（R-03 / R-09 / Taxonomy Replan / R-12）
+  var DESIGN_CONFIGS = {
+    gov: {
+      path: '/api/config/governance', form: 'gov-form', reload: 'gov-reload', errorId: 'gov-error', noteId: 'gov-note', label: '治理配置',
+      fields: [
+        { key: 'dedup_threshold', id: 'gov-dedup' },
+        { key: 'conflict_similarity', id: 'gov-conflict-sim' },
+        { key: 'low_confidence_threshold', id: 'gov-low-threshold', nullable: true },
+        { key: 'low_confidence_factor', id: 'gov-low-factor' },
+        { key: 'llm_conflict_min_confidence', id: 'gov-llm-min' },
+        { key: 'expiry_review_days', id: 'gov-expiry-days', int: true },
+        { key: 'llm_conflict_resolution', id: 'gov-llm-resolution', type: 'checkbox' },
+        { key: 'authority_rules', id: 'gov-authority-rules', type: 'json' }
+      ]
+    },
+    dist: {
+      path: '/api/config/distill-consistency', form: 'dist-form', reload: 'dist-reload', errorId: 'dist-error', noteId: 'dist-note', label: '蒸馏一致性配置',
+      fields: [
+        { key: 'gap_policy', id: 'dist-gap-policy', type: 'select' },
+        { key: 'gap_wait_timeout_sec', id: 'dist-gap-wait', int: true },
+        { key: 'session_lease_minutes', id: 'dist-lease', int: true },
+        { key: 'distill_max_retries', id: 'dist-retries', int: true }
+      ]
+    },
+    tax: {
+      path: '/api/config/taxonomy-replan', form: 'tax-form', reload: 'tax-reload', errorId: 'tax-error', noteId: 'tax-note', label: '归属重规划配置',
+      fields: [
+        { key: 'llm_taxonomy_replan_enabled', id: 'tax-llm-enabled', type: 'checkbox' },
+        { key: 'human_override_locks', id: 'tax-human-lock', type: 'checkbox' },
+        { key: 'allow_new_project', id: 'tax-allow-new-project', type: 'checkbox' },
+        { key: 'allow_new_knowledge_domain', id: 'tax-allow-new-domain', type: 'checkbox' },
+        { key: 'snn_relatedness_enabled', id: 'tax-snn-enabled', type: 'checkbox' },
+        { key: 'min_confidence', id: 'tax-min-confidence' },
+        { key: 'snn_relatedness_weight', id: 'tax-snn-weight' }
+      ]
+    },
+    ops: {
+      path: '/api/config/operations', form: 'ops-form', reload: 'ops-reload', errorId: 'ops-error', noteId: 'ops-note', label: '运维配置',
+      fields: [
+        { key: 'backup_interval_hours', id: 'ops-backup-interval', int: true },
+        { key: 'backup_keep', id: 'ops-backup-keep', int: true },
+        { key: 'log_retention_days', id: 'ops-log-retention', int: true },
+        { key: 'audit_retention_days', id: 'ops-audit-retention', int: true },
+        { key: 'alert_eval_seconds', id: 'ops-alert-eval', int: true },
+        { key: 'alert_webhook_url', id: 'ops-alert-webhook', type: 'text' }
+      ]
+    }
+  };
+  var WIKI_RISK_DEFAULT_CATEGORIES = ['合同', '金额', '客户承诺', '安全操作', '权限', '隐私'];
+
   var state = {
     me: null,
     tab: null,
@@ -3217,9 +3268,254 @@
     }
   }
 
+
+  // ===========================================================================
+  // 配置：扩展设计（R-03 / R-09 / Taxonomy Replan / R-12 / Wiki-M）
+  // ===========================================================================
+  function populateDesignGroup(name, cfg) {
+    var g = DESIGN_CONFIGS[name];
+    var c = isObj(cfg) ? cfg : {};
+    g.fields.forEach(function (f) {
+      var elx = $(f.id);
+      if (!elx) return;
+      var v = c[f.key];
+      if (f.type === 'checkbox') {
+        elx.checked = !!v;
+      } else if (f.type === 'json') {
+        elx.value = JSON.stringify(v === undefined || v === null ? [] : v, null, 2);
+      } else if (v === undefined || v === null) {
+        elx.value = '';
+      } else {
+        elx.value = String(v);
+      }
+    });
+  }
+
+  async function loadDesignGroup(name) {
+    var g = DESIGN_CONFIGS[name];
+    var lk = 'design_' + name;
+    if (state.loading[lk]) return false;
+    state.loading[lk] = true;
+    showFormError(g.errorId, '');
+    try {
+      var data = await api(g.path);
+      populateDesignGroup(name, data);
+      if ($(g.noteId)) $(g.noteId).textContent = '已读取';
+      return true;
+    } catch (err) {
+      if (err && err.status === 401) return false;
+      showFormError(g.errorId, '读取' + g.label + '失败：' + ((err && err.message) || '未知错误'));
+      return false;
+    } finally {
+      state.loading[lk] = false;
+    }
+  }
+
+  function collectDesignGroup(name) {
+    var g = DESIGN_CONFIGS[name];
+    var payload = {};
+    for (var i = 0; i < g.fields.length; i++) {
+      var f = g.fields[i];
+      var elx = $(f.id);
+      if (!elx) continue;
+      if (f.type === 'checkbox') {
+        payload[f.key] = !!elx.checked;
+        continue;
+      }
+      if (f.type === 'json') {
+        var raw = elx.value.trim() || '[]';
+        try {
+          var parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) {
+            failForm(g.errorId, '参数 ' + f.key + ' 必须是 JSON 数组。', elx);
+            return null;
+          }
+          payload[f.key] = parsed;
+        } catch (e) {
+          failForm(g.errorId, '参数 ' + f.key + ' 不是合法 JSON：' + ((e && e.message) || '解析失败'), elx);
+          return null;
+        }
+        continue;
+      }
+      if (f.type === 'select' || f.type === 'text') {
+        payload[f.key] = elx.value.trim();
+        continue;
+      }
+      var v = elx.value.trim();
+      if (v === '') {
+        if (f.nullable) { payload[f.key] = null; continue; }
+        failForm(g.errorId, '参数 ' + f.key + ' 不能为空。', elx);
+        return null;
+      }
+      var num = Number(v);
+      if (!isFinite(num)) { failForm(g.errorId, '参数 ' + f.key + ' 不是有效数字。', elx); return null; }
+      if (f.int && !Number.isInteger(num)) { failForm(g.errorId, '参数 ' + f.key + ' 必须是整数。', elx); return null; }
+      payload[f.key] = num;
+    }
+    return payload;
+  }
+
+  async function onSubmitDesignGroup(name, ev) {
+    ev.preventDefault();
+    var g = DESIGN_CONFIGS[name];
+    showFormError(g.errorId, '');
+    var payload = collectDesignGroup(name);
+    if (!payload) return;
+    var form = $(g.form);
+    var btn = form ? form.querySelector('button[type="submit"]') : null;
+    var epoch = authEpoch;
+    setButtonBusy(btn, true, '保存中…', '保存' + g.label);
+    try {
+      var res = await api(g.path, { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      populateDesignGroup(name, res);
+      if ($(g.noteId)) $(g.noteId).textContent = '已保存';
+      toast(g.label + '已保存。', 'success');
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError(g.errorId, '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '保存' + g.label);
+    }
+  }
+
+  function wikiCsvList(v) {
+    return String(v || '').split(/[,，]/).map(function (x) { return x.trim(); }).filter(function (x) { return x.length > 0; });
+  }
+
+  function defaultWikiPlan() {
+    return { knowledge_domain: '', enabled: true, interval_minutes: 60, merge_window_seconds: 60, llm_enabled: true,
+      risk_policy: { auto_publish: true, high_risk_categories: WIKI_RISK_DEFAULT_CATEGORIES.slice(), keywords: [], regex: '', require_evidence: true, min_confidence: 0.7 } };
+  }
+
+  function fillWikiPlanForm(plan) {
+    var pl = isObj(plan) ? plan : defaultWikiPlan();
+    var rp = isObj(pl.risk_policy) ? pl.risk_policy : defaultWikiPlan().risk_policy;
+    if ($('wiki-plan-domain')) $('wiki-plan-domain').value = s(pl.knowledge_domain);
+    if ($('wiki-plan-enabled')) $('wiki-plan-enabled').checked = !!pl.enabled;
+    if ($('wiki-plan-llm')) $('wiki-plan-llm').checked = !!pl.llm_enabled;
+    if ($('wiki-plan-interval')) $('wiki-plan-interval').value = pl.interval_minutes !== undefined && pl.interval_minutes !== null ? String(pl.interval_minutes) : '60';
+    if ($('wiki-plan-window')) $('wiki-plan-window').value = pl.merge_window_seconds !== undefined && pl.merge_window_seconds !== null ? String(pl.merge_window_seconds) : '60';
+    if ($('wiki-risk-auto')) $('wiki-risk-auto').checked = !!rp.auto_publish;
+    if ($('wiki-risk-evidence')) $('wiki-risk-evidence').checked = !!rp.require_evidence;
+    if ($('wiki-risk-min-confidence')) $('wiki-risk-min-confidence').value = rp.min_confidence !== undefined && rp.min_confidence !== null ? String(rp.min_confidence) : '0.7';
+    if ($('wiki-risk-categories')) $('wiki-risk-categories').value = Array.isArray(rp.high_risk_categories) ? rp.high_risk_categories.join(', ') : '';
+    if ($('wiki-risk-keywords')) $('wiki-risk-keywords').value = Array.isArray(rp.keywords) ? rp.keywords.join(', ') : '';
+    if ($('wiki-risk-regex')) $('wiki-risk-regex').value = s(rp.regex);
+  }
+
+  function renderWikiPlans() {
+    var plans = Array.isArray(state.wikiPlans) ? state.wikiPlans : [];
+    var sel = $('wiki-plan-pick');
+    if (sel) {
+      var cur = sel.value;
+      sel.replaceChildren();
+      var blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = '— 新建计划 —';
+      sel.appendChild(blank);
+      plans.forEach(function (p) {
+        var o = document.createElement('option');
+        o.value = p.knowledge_domain;
+        o.textContent = p.knowledge_domain;
+        sel.appendChild(o);
+      });
+      sel.value = plans.some(function (p) { return p.knowledge_domain === cur; }) ? cur : '';
+    }
+    var pre = $('wiki-plans-raw');
+    if (pre) pre.textContent = prettyJson(plans);
+  }
+
+  async function loadWikiPlansConfig() {
+    if (state.loading.wikiPlans) return false;
+    state.loading.wikiPlans = true;
+    showFormError('wiki-plan-error', '');
+    try {
+      var data = await api('/api/config/wiki-plans');
+      state.wikiPlans = data && Array.isArray(data.items) ? data.items : [];
+      renderWikiPlans();
+      var chosen = null;
+      var pick = $('wiki-plan-pick');
+      if (pick && pick.value) {
+        state.wikiPlans.forEach(function (p) { if (p.knowledge_domain === pick.value) chosen = p; });
+      }
+      fillWikiPlanForm(chosen);
+      if ($('wiki-plan-note')) $('wiki-plan-note').textContent = '已读取 ' + state.wikiPlans.length + ' 个计划';
+      return true;
+    } catch (err) {
+      if (err && err.status === 401) return false;
+      showFormError('wiki-plan-error', '读取 Wiki 维护计划失败：' + ((err && err.message) || '未知错误'));
+      return false;
+    } finally {
+      state.loading.wikiPlans = false;
+    }
+  }
+
+  function onWikiPlanPick() {
+    var pick = $('wiki-plan-pick');
+    var dom = pick ? pick.value : '';
+    var plan = null;
+    (state.wikiPlans || []).forEach(function (p) { if (p.knowledge_domain === dom) plan = p; });
+    fillWikiPlanForm(plan);
+    showFormError('wiki-plan-error', '');
+    if ($('wiki-plan-note')) $('wiki-plan-note').textContent = plan ? ('已选择 ' + dom) : '新建计划';
+  }
+
+  async function onWikiPlanSubmit(ev) {
+    ev.preventDefault();
+    showFormError('wiki-plan-error', '');
+    var domain = $('wiki-plan-domain').value.trim();
+    if (!domain) { failForm('wiki-plan-error', 'knowledge_domain 不能为空。', $('wiki-plan-domain')); return; }
+    var interval = Number($('wiki-plan-interval').value);
+    var windowSec = Number($('wiki-plan-window').value);
+    var minConf = Number($('wiki-risk-min-confidence').value);
+    if (!isFinite(interval) || !Number.isInteger(interval) || interval < 1 || interval > 10080) { failForm('wiki-plan-error', 'interval_minutes 必须是 1–10080 的整数。', $('wiki-plan-interval')); return; }
+    if (!isFinite(windowSec) || !Number.isInteger(windowSec) || windowSec < 30 || windowSec > 120) { failForm('wiki-plan-error', 'merge_window_seconds 必须是 30–120 的整数。', $('wiki-plan-window')); return; }
+    if (!isFinite(minConf) || minConf <= 0 || minConf > 1) { failForm('wiki-plan-error', 'min_confidence 需在 (0,1]。', $('wiki-risk-min-confidence')); return; }
+    var payload = { knowledge_domain: domain, enabled: !!$('wiki-plan-enabled').checked, interval_minutes: interval, merge_window_seconds: windowSec, llm_enabled: !!$('wiki-plan-llm').checked,
+      risk_policy: { auto_publish: !!$('wiki-risk-auto').checked, high_risk_categories: wikiCsvList($('wiki-risk-categories').value), keywords: wikiCsvList($('wiki-risk-keywords').value), regex: $('wiki-risk-regex').value.trim(), require_evidence: !!$('wiki-risk-evidence').checked, min_confidence: minConf } };
+    var btn = $('wiki-plan-submit');
+    var epoch = authEpoch;
+    setButtonBusy(btn, true, '保存中…', '保存该知识域计划');
+    try {
+      var res = await api('/api/config/wiki-plans', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      state.wikiPlans = res && Array.isArray(res.items) ? res.items : [];
+      renderWikiPlans();
+      if ($('wiki-plan-pick')) $('wiki-plan-pick').value = domain;
+      if ($('wiki-plan-note')) $('wiki-plan-note').textContent = '已保存';
+      toast('Wiki 维护计划已保存。', 'success');
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('wiki-plan-error', '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '保存该知识域计划');
+    }
+  }
+
+  async function onWikiPlanDelete() {
+    var domain = $('wiki-plan-domain').value.trim();
+    if (!domain) { failForm('wiki-plan-error', '请先填写或选择要删除的知识域。', $('wiki-plan-domain')); return; }
+    if (typeof window.confirm === 'function' && !window.confirm('确认删除知识域 ' + domain + ' 的 Wiki 维护计划？')) return;
+    try {
+      var res = await api('/api/config/wiki-plans/' + encodeURIComponent(domain), { method: 'DELETE' });
+      state.wikiPlans = res && Array.isArray(res.items) ? res.items : [];
+      renderWikiPlans();
+      fillWikiPlanForm(null);
+      if ($('wiki-plan-pick')) $('wiki-plan-pick').value = '';
+      toast('Wiki 维护计划已删除。', 'success');
+    } catch (err) {
+      if (err && err.status !== 401) showFormError('wiki-plan-error', '删除失败：' + ((err && err.message) || '未知错误'));
+    }
+  }
+
+  async function loadDesignConfigs() {
+    var results = await Promise.all([loadDesignGroup('gov'), loadDesignGroup('dist'), loadDesignGroup('tax'), loadDesignGroup('ops'), loadWikiPlansConfig()]);
+    return results.every(function (x) { return x !== false; });
+  }
+
+
   async function loadConfigTab() {
-    var results = await Promise.all([loadMvpConfig(), loadActivationConfig(), loadModelConfig(), loadStorageConfig()]);
-    state.loaded.config = !!(results[0] && results[1] && results[2] && results[3]);
+    var results = await Promise.all([loadMvpConfig(), loadActivationConfig(), loadModelConfig(), loadStorageConfig(), loadDesignConfigs()]);
+    state.loaded.config = !!(results[0] && results[1] && results[2] && results[3] && results[4]);
   }
 
   // ===========================================================================
@@ -4176,6 +4472,17 @@
       if (keyEl) keyEl.addEventListener('input', function () { if (keyEl.value && clearEl) clearEl.checked = false; });
     });
 
+    Object.keys(DESIGN_CONFIGS).forEach(function (name) {
+      var g = DESIGN_CONFIGS[name];
+      var form = $(g.form);
+      if (form) form.addEventListener('submit', function (ev) { onSubmitDesignGroup(name, ev); });
+      var reload = $(g.reload);
+      if (reload) reload.addEventListener('click', function () { loadDesignGroup(name); });
+    });
+    $('wiki-plan-form').addEventListener('submit', onWikiPlanSubmit);
+    $('wiki-plans-reload').addEventListener('click', function () { loadWikiPlansConfig(); });
+    $('wiki-plan-pick').addEventListener('change', onWikiPlanPick);
+    $('wiki-plan-delete').addEventListener('click', onWikiPlanDelete);
     $('audit-refresh').addEventListener('click', function () { loadAudit(); });
     $('audit-limit').addEventListener('change', function () {
       state.loaded.audit = false;

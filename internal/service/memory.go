@@ -329,6 +329,12 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		_ = s.St.UpdateDistillationTask(ctx, task)
 		return nil
 	}
+	// R-09: per-session lease serializes distillation for the same session.
+	if !s.sessLease.acquire(task.SessionID, time.Duration(dcc.SessionLeaseMinutes)*time.Minute) {
+		_ = s.audit(ctx, "system", "session_lock_wait", "session_state", task.SessionID, "", "allow", "another distillation task holds the session lease")
+		return nil
+	}
+	defer s.sessLease.release(task.SessionID)
 	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
 	if err != nil {
 		return s.failDistill(ctx, task, err)

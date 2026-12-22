@@ -23,17 +23,18 @@ import (
 )
 
 type Service struct {
-	St       *store.Store
-	Cfg      config.Config
-	MVP      config.MVPConfig
-	Embedder embedding.Embedder
-	LLM      *llm.Client
-	Wiki     *wiki.Store
-	Parse    backend.ParseBackend
-	Search   backend.SearchBackend
-	Sched    *scheduler.Store
-	acache   activationCache
-	gate     gateCircuit
+	St        *store.Store
+	Cfg       config.Config
+	MVP       config.MVPConfig
+	Embedder  embedding.Embedder
+	LLM       *llm.Client
+	Wiki      *wiki.Store
+	Parse     backend.ParseBackend
+	Search    backend.SearchBackend
+	Sched     *scheduler.Store
+	acache    activationCache
+	gate      gateCircuit
+	sessLease sessionLease
 }
 
 // ImportJobPayload is the scheduler payload for a source-import job.

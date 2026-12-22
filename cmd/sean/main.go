@@ -157,6 +157,22 @@ func run() error {
 		return enqueueActivationMaintenance()
 	})
 	_ = enqueueActivationMaintenance()
+	retentionInterval := 24 * time.Hour
+	if v := os.Getenv("SEAN_RETENTION_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			retentionInterval = d
+		}
+	}
+	enqueueRetention := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "retention", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(retentionInterval)})
+	}
+	exec.Register("retention", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.RunRetention(ctx); err != nil {
+			return err
+		}
+		return enqueueRetention()
+	})
+	_ = enqueueRetention()
 	exec.Start(ctx)
 	defer exec.Stop()
 

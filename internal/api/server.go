@@ -155,6 +155,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/knowledge", s.authHandler(s.handleListKnowledge))
 	s.Mux.HandleFunc("GET /api/knowledge/{id}", s.authHandler(s.handleGetKnowledge))
 	s.Mux.HandleFunc("POST /api/knowledge", s.authHandler(s.handlePropose))
+	s.Mux.HandleFunc("DELETE /api/admin/knowledge/{id}", s.adminHandler(s.handleDeleteKnowledge))
 	s.Mux.HandleFunc("POST /api/knowledge/{id}", s.adminHandler(s.handleCorrectKnowledge))
 	s.Mux.HandleFunc("GET /api/config/mvp", s.authHandler(s.handleGetMVPConfig))
 	s.Mux.HandleFunc("POST /api/config/mvp", s.adminHandler(s.handleSetMVPConfig))

@@ -320,3 +320,16 @@ func (s *Server) handleTurnEvent(w http.ResponseWriter, r *http.Request, p auth.
 	}
 	writeJSON(w, 202, res)
 }
+
+func (s *Server) handleDeleteKnowledge(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	id := r.PathValue("id")
+	if err := s.Svc.DeleteKnowledge(r.Context(), id, p.Subject()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, notFound("knowledge not found"))
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": true, "knowledge_id": id})
+}

@@ -380,6 +380,8 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	for _, t := range turns {
 		_ = s.St.SetTurnConclusionStatus(ctx, t.ID, "distilled")
+		// R-05: keep the digest, drop the long-lived raw assistant text.
+		_ = s.St.ClearTurnConclusionContent(ctx, t.ID)
 	}
 	task.Status = "done"
 	task.UpdatedAt = domain.Now()

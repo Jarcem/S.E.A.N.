@@ -41,18 +41,21 @@ func (s *Service) classifyConflict(ctx context.Context, a, b domain.Knowledge) (
 	return r, nil
 }
 
-// DetectConflicts finds existing knowledge that semantically conflicts with k and
-// records open conflicts + decision tickets. It returns the number of open conflicts.
-func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec []float64, actor string) (int, error) {
+// DetectConflicts finds existing knowledge that semantically conflicts with k. When
+// LLM conflict resolution is enabled and the LLM returns a confident resolution, the
+// conflict is auto-resolved (without publishing k); otherwise an open conflict + ticket
+// is recorded. It returns the number of open conflicts and whether k was rejected.
+func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec []float64, actor string) (int, bool, error) {
 	gcfg, err := s.LoadGovernanceConfig(ctx)
 	if err != nil {
 		gcfg = DefaultGovernanceConfig()
 	}
 	candidates, err := s.St.ListKnowledge(ctx, []string{k.ACLPolicyID}, k.ProjectID, k.KnowledgeDomain, false)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	open := 0
+	rejected := false
 	for i := range candidates {
 		cand := &candidates[i]
 		if cand.ID == k.ID {
@@ -75,6 +78,8 @@ func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec [
 		conflict := true
 		detectedBy := "rule"
 		reason := fmt.Sprintf("semantically similar to %s", cand.ID)
+		resolution := ""
+		confidence := 0.0
 		if gcfg.LLMConflictResolution && s.LLM != nil {
 			if r, err := s.classifyConflict(ctx, k, *cand); err == nil {
 				conflict = r.Conflict
@@ -82,22 +87,38 @@ func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec [
 				if r.Reason != "" {
 					reason = r.Reason
 				}
+				resolution = strings.ToLower(strings.TrimSpace(r.Resolution))
+				confidence = r.Confidence
 			}
 		}
 		if !conflict {
 			continue
 		}
+		if resolution != "" && confidence >= gcfg.LLMConflictMinConfidence {
+			if err := s.applyConflictResolutionNoPublish(ctx, k, *cand, resolution, actor); err != nil {
+				return open, rejected, err
+			}
+			if resolution == "keep_old" {
+				rejected = true
+			}
+			c := domain.KnowledgeConflict{ID: domain.NewID("kc"), KnowledgeID: k.ID, OtherKnowledgeID: cand.ID, ProjectID: k.ProjectID, KnowledgeDomain: k.KnowledgeDomain, ConflictType: "contradiction", DetectedBy: detectedBy, Status: "resolved", Resolution: resolution, Reason: reason, ResolvedBy: "llm", ResolvedAt: domain.Now(), CreatedAt: domain.Now()}
+			if err := s.St.InsertKnowledgeConflict(ctx, c); err != nil {
+				return open, rejected, err
+			}
+			_ = s.audit(ctx, actor, "conflict_llm_resolved", "knowledge_conflict", c.ID, k.ACLPolicyID, "allow", "resolution="+resolution)
+			continue
+		}
 		ticket := domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "conflict", Reason: fmt.Sprintf("conflicts with %s: %s", cand.ID, reason), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()}
 		if err := s.St.CreateDecisionTicket(ctx, ticket); err != nil {
-			return open, err
+			return open, rejected, err
 		}
 		c := domain.KnowledgeConflict{ID: domain.NewID("kc"), KnowledgeID: k.ID, OtherKnowledgeID: cand.ID, ProjectID: k.ProjectID, KnowledgeDomain: k.KnowledgeDomain, ConflictType: "contradiction", DetectedBy: detectedBy, Status: "open", DecisionTicketID: ticket.ID, Reason: reason, CreatedAt: domain.Now()}
 		if err := s.St.InsertKnowledgeConflict(ctx, c); err != nil {
-			return open, err
+			return open, rejected, err
 		}
 		open++
 	}
-	return open, nil
+	return open, rejected, nil
 }
 
 // ResolveConflict resolves one open conflict. When resolution is empty and the LLM
@@ -166,6 +187,27 @@ func (s *Service) ResolveConflict(ctx context.Context, id, resolution, note, act
 	}
 	_ = s.audit(ctx, actor, "conflict_resolve", "knowledge_conflict", c.ID, k.ACLPolicyID, "allow", "resolution="+resolution)
 	return c, nil
+}
+
+// applyConflictResolutionNoPublish applies keep_new/keep_old/dismiss/merge/both_valid
+// without publishing the candidate knowledge (the caller owns publish).
+func (s *Service) applyConflictResolutionNoPublish(ctx context.Context, k, other domain.Knowledge, resolution, actor string) error {
+	switch resolution {
+	case "keep_new", "merge":
+		_, _ = s.St.UpdateKnowledgeStatus(ctx, other.ID, "superseded")
+		if s.Search != nil {
+			_ = s.Search.DeleteKnowledge(ctx, []string{other.ID})
+		}
+	case "keep_old":
+		_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "rejected")
+		if s.Search != nil {
+			_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
+		}
+	case "both_valid", "dismiss":
+	default:
+		return fmt.Errorf("unsupported resolution %q", resolution)
+	}
+	return nil
 }
 
 func (s *Service) applyConflictResolution(ctx context.Context, k, other domain.Knowledge, resolution, actor string) error {

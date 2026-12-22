@@ -28,9 +28,12 @@ func TestDetectConflictsCreatesOpenConflict(t *testing.T) {
 	saveActive(t, s, "k_a", "deployment requires checklist", "proj", "delivery", acl)
 	k := domain.Knowledge{ID: "k_new", NodeID: "k_new", Title: "t2", Summary: "deployment requires checklist", ProjectID: "proj", KnowledgeDomain: "delivery", ACLPolicyID: acl, Confidence: 0.9, Status: "provisional"}
 	vec := s.Embedder.Embed("deployment requires checklist")
-	open, err := s.DetectConflicts(ctx, k, vec, "test")
+	open, rejected, err := s.DetectConflicts(ctx, k, vec, "test")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if rejected {
+		t.Fatal("expected no auto-reject without LLM")
 	}
 	if open != 1 {
 		t.Fatalf("expected 1 open conflict, got %d", open)

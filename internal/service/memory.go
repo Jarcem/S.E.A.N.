@@ -640,13 +640,18 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	if idemKey != "" {
 		_ = s.St.SetSetting(ctx, idemKey, id)
 	}
-	// R-03 governance hard gate: unresolved conflicts block auto-publish.
+	// R-03 governance hard gate: unresolved conflicts block auto-publish; LLM-enabled
+	// conflicts may be auto-resolved (keep_old rejects the candidate here).
 	if k.Status == "active" || k.Status == "observed" {
-		openCount, cerr := s.DetectConflicts(ctx, k, vec64, "key:"+apiKeyID)
+		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, "key:"+apiKeyID)
 		if cerr != nil {
 			// A detection failure must not silently publish conflicting knowledge.
 			openCount = 1
 			_ = s.audit(ctx, "key:"+apiKeyID, "conflict_detect_error", "knowledge", k.ID, aclPolicyID, "allow", cerr.Error())
+		}
+		if rejected {
+			_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", "rejected by LLM conflict resolution")
+			return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: "rejected", Next: "conflict_rejected"}, nil
 		}
 		if openCount > 0 {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")

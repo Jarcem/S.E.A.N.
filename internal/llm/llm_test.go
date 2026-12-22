@@ -32,7 +32,7 @@ func TestComplete(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(Config{APIBase: srv.URL, APIKey: "sk", Model: "m"})
-	got, err := c.Complete(context.Background(), "sys prompt", "user prompt")
+	got, usage, err := c.Complete(context.Background(), "sys prompt", "user prompt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,9 @@ func TestComplete(t *testing.T) {
 	if gotAuth != "Bearer sk" || gotModel != "m" {
 		t.Fatalf("auth/model = %q/%q", gotAuth, gotModel)
 	}
+	if usage.TotalTokens <= 0 {
+		t.Fatalf("estimated usage should be positive: %+v", usage)
+	}
 	if len(msgs) != 2 || msgs[0].Role != "system" || msgs[0].Content != "sys prompt" ||
 		msgs[1].Role != "user" || msgs[1].Content != "user prompt" {
 		t.Fatalf("messages = %+v", msgs)
@@ -50,7 +53,7 @@ func TestComplete(t *testing.T) {
 
 func TestCompleteNotConfigured(t *testing.T) {
 	c := NewClient(Config{})
-	if _, err := c.Complete(context.Background(), "s", "u"); !errors.Is(err, ErrNotConfigured) {
+	if _, _, err := c.Complete(context.Background(), "s", "u"); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("got %v, want ErrNotConfigured", err)
 	}
 }
@@ -62,7 +65,7 @@ func TestCompleteHTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClient(Config{APIBase: srv.URL})
-	_, err := c.Complete(context.Background(), "s", "u")
+	_, _, err := c.Complete(context.Background(), "s", "u")
 	if err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("got %v", err)
 	}
@@ -76,8 +79,26 @@ func TestCompleteEmptyContent(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClient(Config{APIBase: srv.URL})
-	if _, err := c.Complete(context.Background(), "s", "u"); err == nil {
+	if _, _, err := c.Complete(context.Background(), "s", "u"); err == nil {
 		t.Fatal("expected empty-content error")
+	}
+}
+
+func TestCompleteParsesUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "ok"}}},
+			"usage":   map[string]int{"prompt_tokens": 11, "completion_tokens": 22, "total_tokens": 33},
+		})
+	}))
+	defer srv.Close()
+	c := NewClient(Config{APIBase: srv.URL})
+	_, usage, err := c.Complete(context.Background(), "s", "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.TotalTokens != 33 || usage.PromptTokens != 11 || usage.CompletionTokens != 22 {
+		t.Fatalf("usage = %+v", usage)
 	}
 }
 
@@ -89,7 +110,7 @@ func TestCompleteContextTimeout(t *testing.T) {
 	c := NewClient(Config{APIBase: srv.URL})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := c.Complete(ctx, "s", "u"); err == nil {
+	if _, _, err := c.Complete(ctx, "s", "u"); err == nil {
 		t.Fatal("expected timeout error")
 	}
 }

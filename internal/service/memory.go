@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/llm"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
 
@@ -146,9 +147,9 @@ type distillResult struct {
 	Confidence float64 `json:"confidence"`
 }
 
-// canUseDailyDistillQuota enforces the daily LLM distillation count limit from
-// MVPConfig. It counts actual LLM distillation calls per UTC day. When the
-// quota is exhausted, callers fall back to deterministic local extraction.
+// canUseDailyDistillQuota reports whether the daily LLM distillation count
+// quota still has headroom. It does not consume the quota: consumption happens
+// only after a successful LLM completion (R-08).
 func (s *Service) canUseDailyDistillQuota(ctx context.Context) bool {
 	limit := s.MVP.DailyDistillLimit
 	if limit <= 0 {
@@ -159,22 +160,36 @@ func (s *Service) canUseDailyDistillQuota(ctx context.Context) bool {
 	if raw, ok, err := s.St.GetSetting(ctx, key); err == nil && ok {
 		_, _ = fmt.Sscanf(raw, "%d", &used)
 	}
-	if used >= limit {
-		return false
+	return used < limit
+}
+
+// consumeDailyDistillQuota records one successful LLM distillation call and its
+// token usage against the daily quota (count and token totals).
+func (s *Service) consumeDailyDistillQuota(ctx context.Context, usage llm.Usage) {
+	day := time.Now().UTC().Format("2006-01-02")
+	countKey := "distill_daily_count_" + day
+	used := 0
+	if raw, ok, err := s.St.GetSetting(ctx, countKey); err == nil && ok {
+		_, _ = fmt.Sscanf(raw, "%d", &used)
 	}
-	_ = s.St.SetSetting(ctx, key, fmt.Sprint(used+1))
-	return true
+	_ = s.St.SetSetting(ctx, countKey, fmt.Sprint(used+1))
+	tokKey := "distill_daily_tokens_" + day
+	tokens := 0
+	if raw, ok, err := s.St.GetSetting(ctx, tokKey); err == nil && ok {
+		_, _ = fmt.Sscanf(raw, "%d", &tokens)
+	}
+	_ = s.St.SetSetting(ctx, tokKey, fmt.Sprint(tokens+usage.TotalTokens))
 }
 
 // distillWithLLM asks the configured LLM to turn one turn's conclusion into a
 // compact, publishable knowledge entry. Any failure is reported to the caller,
 // which then falls back to the deterministic extraction.
-func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (distillResult, error) {
+func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (distillResult, llm.Usage, error) {
 	system := "You distill an agent turn conclusion into one factual shared-memory entry. Respond with JSON only: {\"title\": string, \"summary\": string, \"confidence\": number 0..1}. Never include credentials, secrets, or raw personal data."
 	user := "turn_digest: " + digest + "\ncontent: " + truncateRunes(content, 8000)
-	out, err := s.LLM.Complete(ctx, system, user)
+	out, usage, err := s.LLM.Complete(ctx, system, user)
 	if err != nil {
-		return distillResult{}, err
+		return distillResult{}, usage, err
 	}
 	out = strings.TrimSpace(out)
 	if i := strings.Index(out, "{"); i >= 0 {
@@ -185,14 +200,14 @@ func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (d
 	}
 	var r distillResult
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return distillResult{}, err
+		return distillResult{}, usage, err
 	}
 	r.Title = strings.TrimSpace(r.Title)
 	r.Summary = strings.TrimSpace(r.Summary)
 	if r.Confidence <= 0 || r.Confidence > 1 {
 		r.Confidence = 0.7
 	}
-	return r, nil
+	return r, usage, nil
 }
 
 // publishWiki records a published knowledge node as one LLM-Wiki commit.
@@ -308,10 +323,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	summary := truncateRunes(content, 4000)
 	confidence := max(s.MVP.ConfidencePublish, 0.7)
 	if s.LLM != nil && s.canUseDailyDistillQuota(ctx) {
-		if r, err := s.distillWithLLM(ctx, digest, content); err == nil && r.Title != "" && r.Summary != "" {
+		if r, usage, err := s.distillWithLLM(ctx, digest, content); err == nil && r.Title != "" && r.Summary != "" {
 			title = truncateRunes(r.Title, 200)
 			summary = truncateRunes(r.Summary, 4000)
 			confidence = r.Confidence
+			s.consumeDailyDistillQuota(ctx, usage)
 		}
 	}
 	projectID := tc.ProjectID

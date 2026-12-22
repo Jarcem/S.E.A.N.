@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/Jarcem/S.E.A.N/internal/llm"
 )
 
 func TestCanUseDailyDistillQuota(t *testing.T) {
@@ -11,13 +13,15 @@ func TestCanUseDailyDistillQuota(t *testing.T) {
 	ctx := context.Background()
 	s.MVP.DailyDistillLimit = 2
 	if !s.canUseDailyDistillQuota(ctx) {
-		t.Fatal("first call should be allowed")
+		t.Fatal("first check should be allowed")
 	}
 	if !s.canUseDailyDistillQuota(ctx) {
-		t.Fatal("second call should be allowed")
+		t.Fatal("checks must not consume the quota")
 	}
+	s.consumeDailyDistillQuota(ctx, llm.Usage{TotalTokens: 1})
+	s.consumeDailyDistillQuota(ctx, llm.Usage{TotalTokens: 1})
 	if s.canUseDailyDistillQuota(ctx) {
-		t.Fatal("third call should be rejected after limit of 2")
+		t.Fatal("exhausted after two consumes")
 	}
 }
 

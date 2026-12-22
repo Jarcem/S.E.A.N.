@@ -536,6 +536,10 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/config/mvp` | 更新 MVP 参数（管理员；版本递增并审计） |
 | GET | `/api/config/activation` | 查询指定 scope 的激活配置 |
 | POST | `/api/config/activation` | 更新指定 scope 的激活配置 |
+| GET | `/api/config/models` | 已保存的模型提供方配置（Key 掩码；生效值 vs 待重启值） |
+| POST | `/api/config/models` | 更新 Embedding / LLM 提供方配置（管理员；需重启） |
+| GET | `/api/config/storage` | 已保存的存储配置：数据库后端、路径、检索引擎（DSN 掩码） |
+| POST | `/api/config/storage` | 更新存储配置（管理员；需重启；不自动迁移数据） |
 | GET | `/api/audit` | 只追加审计日志 |
 | GET | `/api/review/tickets` | 人工复核工单 |
 | POST | `/api/review/tickets/{id}/approve` | 通过复核工单 |
@@ -586,6 +590,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | `running` 超过此时间的任务将被重新入队 |
 
 Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型配置**）编辑，并持久化到 `model_config` 设置；下次启动时它会覆盖这些环境变量。API Key 只写不回显：控制台保存后只显示掩码提示。
+
+存储方式（`DB_BACKEND`、`SQLITE_PATH`、`POSTGRES_DSN`、`SEARCH_BACKEND`、`LANCEDB_PATH`）可在 **配置 → 存储配置** 中编辑，持久化到 `<SEAN_DATA_DIR>/storage_config.json`（在打开数据库前读取），下次启动时覆盖这些环境变量。存储配置修改后需重启生效；**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建检索索引。PostgreSQL DSN 只写不回显。
 
 ### Python Worker
 

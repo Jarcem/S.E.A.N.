@@ -18,6 +18,7 @@ type Config struct {
 	SQLitePath      string
 	PostgresDSN     string
 	SearchBackend   string
+	LanceDBPath     string
 	EmbeddingAPIURL string
 	EmbeddingAPIKey string
 	EmbeddingModel  string
@@ -78,6 +79,12 @@ func Load() Config {
 			sqlitePath = p
 		}
 	}
+	lancedbPath := env("LANCEDB_PATH", filepath.Join(dataDir, "lancedb"))
+	if !filepath.IsAbs(lancedbPath) {
+		if p, err := filepath.Abs(lancedbPath); err == nil {
+			lancedbPath = p
+		}
+	}
 	cacheDir := env("SEAN_CACHE_DIR", filepath.Join(dataDir, "cache"))
 	if !filepath.IsAbs(cacheDir) {
 		if p, err := filepath.Abs(cacheDir); err == nil {
@@ -99,6 +106,7 @@ func Load() Config {
 		SQLitePath:      sqlitePath,
 		PostgresDSN:     strings.TrimSpace(os.Getenv("POSTGRES_DSN")),
 		SearchBackend:   strings.ToLower(env("SEARCH_BACKEND", "lancedb")),
+		LanceDBPath:     lancedbPath,
 		EmbeddingAPIURL: strings.TrimSpace(os.Getenv("EMBEDDING_API_BASE")),
 		EmbeddingAPIKey: strings.TrimSpace(os.Getenv("EMBEDDING_API_KEY")),
 		EmbeddingModel:  env("EMBEDDING_MODEL", "sean-hash-64"),

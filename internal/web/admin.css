@@ -832,6 +832,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .model-hints { display:flex; flex-direction:column; gap:4px; margin-top: 12px; }
 .model-key-clear { align-self:flex-start; width:auto; margin-top: 2px; }
 
+/* ---------- 存储配置 ---------- */
+.storage-readonly-row { margin-top: 12px; }
+.storage-readonly { padding: 9px 11px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-soft); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--text-soft); overflow-wrap:anywhere; }
+.storage-hints { display:flex; flex-direction:column; gap:4px; margin-top: 12px; }
+.storage-dsn-example { word-break: break-all; }
+
 /* ---------- 通知 toast ---------- */
 .toasts {
   position: fixed;

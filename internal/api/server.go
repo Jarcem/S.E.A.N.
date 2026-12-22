@@ -162,6 +162,8 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/config/activation", s.adminHandler(s.handleSetActivation))
 	s.Mux.HandleFunc("GET /api/config/models", s.adminHandler(s.handleGetModelConfig))
 	s.Mux.HandleFunc("POST /api/config/models", s.adminHandler(s.handleSetModelConfig))
+	s.Mux.HandleFunc("GET /api/config/storage", s.adminHandler(s.handleGetStorageConfig))
+	s.Mux.HandleFunc("POST /api/config/storage", s.adminHandler(s.handleSetStorageConfig))
 	s.Mux.HandleFunc("GET /api/audit", s.adminHandler(s.handleAudit))
 	s.Mux.HandleFunc("GET /api/review/tickets", s.adminHandler(s.handleListTickets))
 	s.Mux.HandleFunc("GET /api/activation/traces", s.adminHandler(s.handleListTraces))

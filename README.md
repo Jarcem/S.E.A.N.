@@ -536,6 +536,10 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/config/mvp` | Update MVP parameters (admin; versioned + audited) |
 | GET | `/api/config/activation` | Activation settings for a scope |
 | POST | `/api/config/activation` | Update activation settings for a scope |
+| GET | `/api/config/models` | Saved model provider config (API keys masked; active vs pending) |
+| POST | `/api/config/models` | Update embedding/LLM provider config (admin; restart required) |
+| GET | `/api/config/storage` | Saved storage layout: DB backend, paths, search backend (DSN masked) |
+| POST | `/api/config/storage` | Update storage layout (admin; restart required; no data migration) |
 | GET | `/api/audit` | Append-only audit log |
 | GET | `/api/review/tickets` | Human-review decision tickets |
 | POST | `/api/review/tickets/{id}/approve` | Approve a review ticket |
@@ -586,6 +590,8 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Requeue a job that has been `running` longer than this |
 
 The embedding and LLM provider settings are also editable in the admin console (**Configuration → Model providers**) and are persisted in the `model_config` setting, which overrides these environment variables on the next start. API keys are write-only: the console stores them and shows only a masked hint.
+
+The storage layout (`DB_BACKEND`, `SQLITE_PATH`, `POSTGRES_DSN`, `SEARCH_BACKEND`, `LANCEDB_PATH`) is editable in **Configuration → Storage**. It is persisted in `<SEAN_DATA_DIR>/storage_config.json` (read before the database opens) and overrides these environment variables on the next start. Storage changes require a restart; switching DB backend does **not** migrate existing data, and changing the search backend or LanceDB path requires rebuilding the retrieval index. The PostgreSQL DSN is write-only in the console.
 
 ### Python worker
 

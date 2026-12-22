@@ -20,6 +20,7 @@ type Config struct {
 	Addr          string
 	DataDir       string
 	CacheDir      string
+	LanceDBPath   string
 	EmbeddingDim  int
 	Mode          string // "embedded" starts the child process; "external" only health-checks.
 }
@@ -63,6 +64,9 @@ func Start(cfg Config) (*Process, error) {
 		"SEAN_WORKER_ADDR="+cfg.Addr,
 		"EMBEDDING_DIM="+strconv.Itoa(cfg.EmbeddingDim),
 	)
+	if strings.TrimSpace(cfg.LanceDBPath) != "" {
+		env = append(env, "LANCEDB_PATH="+cfg.LanceDBPath)
+	}
 	if cfg.CacheDir != "" {
 		env = append(env,
 			"HF_HOME="+filepath.Join(cfg.CacheDir, "huggingface"),

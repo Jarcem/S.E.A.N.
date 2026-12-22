@@ -968,6 +968,96 @@ Header: Accept: application/json, text/event-stream</pre>
               </div>
             </form>
           </section>
+
+          <section class="card" id="storage-config-card" aria-labelledby="storage-config-title">
+            <div class="card-head">
+              <div class="model-card-title">
+                <h2 id="storage-config-title">存储配置</h2>
+                <span class="badge badge-neutral" id="storage-db-badge">业务库 —</span>
+                <span class="badge badge-neutral" id="storage-search-badge">检索引擎 —</span>
+                <span class="badge badge-warn" id="storage-restart-badge" hidden>待重启生效</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="storage-reload" type="button">重新读取</button>
+            </div>
+
+            <dl class="model-active-grid" aria-label="当前生效的存储配置">
+              <div class="model-active-item"><dt>当前生效业务库</dt><dd id="storage-active-db-backend">—</dd></div>
+              <div class="model-active-item"><dt>当前生效 SQLite 路径</dt><dd id="storage-active-sqlite-path">—</dd></div>
+              <div class="model-active-item"><dt>当前生效检索引擎</dt><dd id="storage-active-search-backend">—</dd></div>
+              <div class="model-active-item"><dt>当前生效 LanceDB 路径</dt><dd id="storage-active-lancedb-path">—</dd></div>
+            </dl>
+
+            <form id="storage-form" class="form" novalidate>
+              <div class="model-grid">
+                <fieldset class="field model-fieldset">
+                  <legend class="field-label">业务数据库</legend>
+                  <div class="field">
+                    <label class="field-label" for="storage-db-backend">数据库后端 <code>db_backend</code></label>
+                    <select id="storage-db-backend">
+                      <option value="sqlite">SQLite（嵌入式，默认）</option>
+                      <option value="postgres">PostgreSQL</option>
+                    </select>
+                    <span class="field-hint">SQLite 为嵌入式默认；切到 PostgreSQL 需填写 DSN。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="storage-sqlite-path">SQLite 文件路径 <code>sqlite_path</code></label>
+                    <input id="storage-sqlite-path" type="text" placeholder="绝对路径，例如 D:\data\sean.db" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">SQLite 数据库文件的绝对路径，必填。</span>
+                  </div>
+                  <div class="field" id="storage-postgres-field" hidden>
+                    <label class="field-label" for="storage-postgres-dsn">PostgreSQL DSN <code>postgres_dsn</code></label>
+                    <input id="storage-postgres-dsn" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持当前 DSN">
+                    <span class="field-hint" id="storage-postgres-dsn-state">当前未保存 DSN。</span>
+                    <label class="check-item model-key-clear" for="storage-postgres-dsn-clear" hidden><input id="storage-postgres-dsn-clear" type="checkbox"><span>清除已保存的 PostgreSQL DSN</span></label>
+                    <span class="field-hint">DSN 示例：<code class="storage-dsn-example">postgres://user:pass@host:5432/sean?sslmode=disable</code></span>
+                  </div>
+                </fieldset>
+
+                <fieldset class="field model-fieldset">
+                  <legend class="field-label">检索引擎</legend>
+                  <div class="field">
+                    <label class="field-label" for="storage-search-backend">检索引擎后端 <code>search_backend</code></label>
+                    <select id="storage-search-backend">
+                      <option value="lancedb">LanceDB（推荐）</option>
+                      <option value="embedded">Embedded（开发回退）</option>
+                    </select>
+                    <span class="field-hint">embedded 是开发回退，不支持 LanceDB 语义检索。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="storage-lancedb-path">LanceDB 目录 <code>lancedb_path</code></label>
+                    <input id="storage-lancedb-path" type="text" placeholder="绝对路径，例如 D:\data\lancedb" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">LanceDB 数据目录的绝对路径，必填。</span>
+                  </div>
+                </fieldset>
+              </div>
+
+              <div class="field-row storage-readonly-row">
+                <div class="field">
+                  <span class="field-label">当前数据目录 <code>data_dir</code></span>
+                  <div class="storage-readonly" id="storage-data-dir">—</div>
+                  <span class="field-hint">由环境变量 SEAN_DATA_DIR 决定，只读，不在 UI 编辑。</span>
+                </div>
+                <div class="field">
+                  <span class="field-label">Worker 模式 <code>worker_mode</code></span>
+                  <div class="storage-readonly" id="storage-worker-mode">—</div>
+                  <span class="field-hint">由启动配置决定，只读。</span>
+                </div>
+              </div>
+
+              <div class="storage-hints">
+                <p class="field-hint">存储配置保存后需重启服务生效。</p>
+                <p class="field-hint">切换业务数据库不会自动迁移已有数据（SQLite↔PostgreSQL 需自行备份/迁移，PostgreSQL 需新库并完成初始化）。</p>
+                <p class="field-hint">切换检索引擎或 LanceDB 路径后需重建检索索引；embedded 是开发回退，不支持 LanceDB 语义检索。</p>
+                <p class="field-hint">PostgreSQL DSN 只存服务端文件且页面不回显，留空保持原值；DSN 示例 postgres://user:pass@host:5432/sean?sslmode=disable。</p>
+              </div>
+
+              <p class="form-error" id="storage-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="storage-submit" type="submit">保存存储配置</button>
+                <span class="field-hint" id="storage-note" role="status"></span>
+              </div>
+            </form>
+          </section>
         </section>
 
         <!-- 6. 审计 -->

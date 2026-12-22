@@ -75,6 +75,7 @@
     mvpRaw: null,
     activation: null,
     modelConfig: null,
+    storageConfig: null,
     reviewTickets: [],
     reviewStatus: 'open',
     selectedTicketId: null,
@@ -513,6 +514,7 @@
     state.mvpRaw = null;
     state.activation = null;
     state.modelConfig = null;
+    state.storageConfig = null;
     state.monitor = null;
     state.monitorError = '';
 
@@ -540,10 +542,10 @@
       if (form) form.reset();
     });
     clearInvalid(document);
-    ['import-error', 'key-error', 'acl-error', 'knowledge-error', 'mvp-error', 'activation-error', 'model-error', 'login-error'].forEach(function (id) {
+    ['import-error', 'key-error', 'acl-error', 'knowledge-error', 'mvp-error', 'activation-error', 'model-error', 'storage-error', 'login-error'].forEach(function (id) {
       showFormError(id, '');
     });
-    ['mvp-note', 'activation-note', 'model-note', 'import-note'].forEach(function (id) {
+    ['mvp-note', 'activation-note', 'model-note', 'storage-note', 'import-note'].forEach(function (id) {
       var n = $(id);
       if (n) n.textContent = '';
     });
@@ -567,12 +569,13 @@
     if ($('act-threshold')) $('act-threshold').value = '0.6';
     if ($('act-edge-scale')) $('act-edge-scale').value = '0.4';
     resetModelConfigForm();
+    resetStorageConfigForm();
     syncScopeIdState();
     if ($('review-status')) $('review-status').value = 'open';
 
     ['monitor-refresh', 'sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'content-refresh', 'review-refresh', 'audit-refresh',
       'import-submit', 'key-submit', 'acl-submit', 'knowledge-submit',
-      'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'model-submit', 'model-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
+      'mvp-submit', 'activation-submit', 'mvp-reload', 'activation-reload', 'model-submit', 'model-reload', 'storage-submit', 'storage-reload', 'logout-btn', 'login-submit'].forEach(function (id) {
       var b = $(id);
       if (b) setButtonBusy(b, false);
     });
@@ -3007,9 +3010,185 @@
     }
   }
 
+  // ===========================================================================
+  // 配置：存储配置（业务数据库 / 检索引擎）
+  // ===========================================================================
+  function storageDbLabel(v) {
+    var b = s(v).trim().toLowerCase();
+    if (b === 'sqlite') return 'SQLite';
+    if (b === 'postgres') return 'PostgreSQL';
+    return b || '—';
+  }
+
+  function storageSearchLabel(v) {
+    var b = s(v).trim().toLowerCase();
+    if (b === 'lancedb') return 'LanceDB';
+    if (b === 'embedded') return 'Embedded';
+    return b || '—';
+  }
+
+  function setStorageBadge(id, text, tone) {
+    var node = $(id);
+    if (!node) return;
+    node.className = 'badge badge-' + (tone || 'neutral');
+    node.textContent = text;
+  }
+
+  function syncStorageBackendFields() {
+    var sel = $('storage-db-backend');
+    var isPg = !!sel && sel.value === 'postgres';
+    if ($('storage-postgres-field')) $('storage-postgres-field').hidden = !isPg;
+  }
+
+  function populateStorageConfig(data) {
+    var cfg = isObj(data) ? data : {};
+    var active = isObj(cfg.active) ? cfg.active : {};
+    state.storageConfig = cfg;
+    var dbSel = $('storage-db-backend');
+    if (dbSel) dbSel.value = s(cfg.db_backend) || 'sqlite';
+    var searchSel = $('storage-search-backend');
+    if (searchSel) searchSel.value = s(cfg.search_backend) || 'lancedb';
+    if ($('storage-sqlite-path')) {
+      $('storage-sqlite-path').value = s(cfg.sqlite_path);
+      $('storage-sqlite-path').placeholder = s(cfg.sqlite_path) || '绝对路径，例如 D:\\data\\sean.db';
+    }
+    if ($('storage-lancedb-path')) {
+      $('storage-lancedb-path').value = s(cfg.lancedb_path);
+      $('storage-lancedb-path').placeholder = s(cfg.lancedb_path) || '绝对路径，例如 D:\\data\\lancedb';
+    }
+    var dsnInput = $('storage-postgres-dsn');
+    if (dsnInput) { dsnInput.value = ''; dsnInput.placeholder = '留空保持当前 DSN'; }
+    var dsnSet = cfg.postgres_dsn_set === true;
+    var dsnHint = s(cfg.postgres_dsn_hint);
+    if ($('storage-postgres-dsn-state')) {
+      $('storage-postgres-dsn-state').textContent = dsnSet
+        ? '已保存 DSN' + (dsnHint ? '：' + dsnHint : '') + '；页面不回显，留空保持原值，填写新值可替换。'
+        : '当前未保存 PostgreSQL DSN；选择 PostgreSQL 时必须填写。';
+    }
+    var dsnClear = $('storage-postgres-dsn-clear');
+    if (dsnClear) {
+      dsnClear.checked = false;
+      dsnClear.disabled = !dsnSet;
+      var dsnWrap = dsnClear.parentNode;
+      if (dsnWrap && dsnWrap.classList && dsnWrap.classList.contains('model-key-clear')) dsnWrap.hidden = !dsnSet;
+    }
+    if ($('storage-data-dir')) $('storage-data-dir').textContent = s(cfg.data_dir) || '—';
+    if ($('storage-worker-mode')) $('storage-worker-mode').textContent = s(cfg.worker_mode) || '—';
+
+    setStorageBadge('storage-db-badge', '业务库 ' + storageDbLabel(active.db_backend), active.db_backend === 'postgres' ? 'primary' : 'info');
+    setStorageBadge('storage-search-badge', '检索引擎 ' + storageSearchLabel(active.search_backend), active.search_backend === 'embedded' ? 'neutral' : 'info');
+    if ($('storage-active-db-backend')) $('storage-active-db-backend').textContent = active.db_backend ? storageDbLabel(active.db_backend) : '—';
+    if ($('storage-active-sqlite-path')) $('storage-active-sqlite-path').textContent = s(active.sqlite_path) || '—';
+    if ($('storage-active-search-backend')) $('storage-active-search-backend').textContent = active.search_backend ? storageSearchLabel(active.search_backend) : '—';
+    if ($('storage-active-lancedb-path')) $('storage-active-lancedb-path').textContent = s(active.lancedb_path) || '—';
+
+    if ($('storage-restart-badge')) $('storage-restart-badge').hidden = cfg.restart_required !== true;
+    syncStorageBackendFields();
+  }
+
+  function resetStorageConfigForm() {
+    var form = $('storage-form');
+    if (form) form.reset();
+    if ($('storage-db-backend')) $('storage-db-backend').value = 'sqlite';
+    if ($('storage-search-backend')) $('storage-search-backend').value = 'lancedb';
+    ['storage-sqlite-path', 'storage-lancedb-path', 'storage-postgres-dsn'].forEach(function (id) {
+      var n = $(id);
+      if (n) n.value = '';
+    });
+    if ($('storage-postgres-dsn-state')) $('storage-postgres-dsn-state').textContent = '当前未保存 DSN。';
+    var dsnClear = $('storage-postgres-dsn-clear');
+    if (dsnClear) {
+      dsnClear.checked = false;
+      dsnClear.disabled = true;
+      var w = dsnClear.parentNode;
+      if (w && w.classList && w.classList.contains('model-key-clear')) w.hidden = true;
+    }
+    if ($('storage-postgres-field')) $('storage-postgres-field').hidden = true;
+    if ($('storage-data-dir')) $('storage-data-dir').textContent = '—';
+    if ($('storage-worker-mode')) $('storage-worker-mode').textContent = '—';
+    setStorageBadge('storage-db-badge', '业务库 —', 'neutral');
+    setStorageBadge('storage-search-badge', '检索引擎 —', 'neutral');
+    ['storage-active-db-backend', 'storage-active-sqlite-path', 'storage-active-search-backend', 'storage-active-lancedb-path'].forEach(function (id) {
+      var n = $(id);
+      if (n) n.textContent = '—';
+    });
+    if ($('storage-restart-badge')) $('storage-restart-badge').hidden = true;
+  }
+
+  async function loadStorageConfig() {
+    if (state.loading.storage) return false;
+    state.loading.storage = true;
+    var epoch = authEpoch;
+    var btn = $('storage-reload');
+    setButtonBusy(btn, true, '读取中…', '重新读取');
+    showFormError('storage-error', '');
+    try {
+      var data = await api('/api/config/storage');
+      if (epoch !== authEpoch) return false;
+      if (!isObj(data)) throw new ApiError('存储配置响应格式无法识别。', 0, 'BAD_RESPONSE', null);
+      populateStorageConfig(data);
+      if ($('storage-note')) $('storage-note').textContent = '';
+      state.loaded.storage = true;
+      return true;
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return false;
+      showFormError('storage-error', '读取存储配置失败：' + ((err && err.message) || '未知错误'));
+      return false;
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '重新读取');
+      state.loading.storage = false;
+    }
+  }
+
+  async function onStorageSubmit(ev) {
+    ev.preventDefault();
+    var form = $('storage-form');
+    clearInvalid(form);
+    showFormError('storage-error', '');
+    var dbBackend = $('storage-db-backend').value;
+    var searchBackend = $('storage-search-backend').value;
+    var sqlitePath = $('storage-sqlite-path').value.trim();
+    var lancedbPath = $('storage-lancedb-path').value.trim();
+    var dsn = $('storage-postgres-dsn').value.trim();
+    var clearDsn = !!($('storage-postgres-dsn-clear') && $('storage-postgres-dsn-clear').checked);
+    if (!sqlitePath) { failForm('storage-error', 'SQLite 文件路径不能为空。', $('storage-sqlite-path')); return; }
+    if (!lancedbPath) { failForm('storage-error', 'LanceDB 目录不能为空。', $('storage-lancedb-path')); return; }
+    var dsnSet = !!(state.storageConfig && state.storageConfig.postgres_dsn_set === true);
+    if (dbBackend === 'postgres' && !dsn && (!dsnSet || clearDsn)) {
+      failForm('storage-error', 'PostgreSQL 需要填写 DSN', $('storage-postgres-dsn'));
+      return;
+    }
+    if (dsn && !/^postgres(ql)?:\/\//i.test(dsn)) {
+      failForm('storage-error', 'PostgreSQL DSN 必须以 postgres:// 或 postgresql:// 开头。', $('storage-postgres-dsn'));
+      return;
+    }
+    var payload = {
+      db_backend: dbBackend,
+      sqlite_path: sqlitePath,
+      search_backend: searchBackend,
+      lancedb_path: lancedbPath,
+      clear_postgres_dsn: clearDsn
+    };
+    if (dsn) payload.postgres_dsn = dsn;
+    var epoch = authEpoch;
+    setButtonBusy($('storage-submit'), true, '保存中…', '保存存储配置');
+    try {
+      var res = await api('/api/config/storage', { method: 'POST', json: payload });
+      if (epoch !== authEpoch) return;
+      if (isObj(res)) populateStorageConfig(res);
+      var restart = !!(isObj(res) && res.restart_required === true);
+      if ($('storage-note')) $('storage-note').textContent = restart ? '已保存；重启服务后生效' : '已保存';
+      toast(restart ? '存储配置已保存；重启服务后生效。' : '存储配置已保存。', restart ? 'warn' : 'success');
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('storage-error', '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy($('storage-submit'), false, '', '保存存储配置');
+    }
+  }
+
   async function loadConfigTab() {
-    var results = await Promise.all([loadMvpConfig(), loadActivationConfig(), loadModelConfig()]);
-    state.loaded.config = !!(results[0] && results[1] && results[2]);
+    var results = await Promise.all([loadMvpConfig(), loadActivationConfig(), loadModelConfig(), loadStorageConfig()]);
+    state.loaded.config = !!(results[0] && results[1] && results[2] && results[3]);
   }
 
   // ===========================================================================
@@ -3782,6 +3961,16 @@
     $('activation-form').addEventListener('submit', onActivationSubmit);
     $('activation-reload').addEventListener('click', onActivationReload);
     $('act-scope-type').addEventListener('change', syncScopeIdState);
+
+    $('storage-form').addEventListener('submit', onStorageSubmit);
+    $('storage-reload').addEventListener('click', function () { loadStorageConfig(); });
+    $('storage-db-backend').addEventListener('change', syncStorageBackendFields);
+    $('storage-postgres-dsn-clear').addEventListener('change', function () {
+      if (this.checked && $('storage-postgres-dsn')) $('storage-postgres-dsn').value = '';
+    });
+    $('storage-postgres-dsn').addEventListener('input', function () {
+      if (this.value && $('storage-postgres-dsn-clear')) $('storage-postgres-dsn-clear').checked = false;
+    });
 
     $('model-form').addEventListener('submit', onModelSubmit);
     $('model-reload').addEventListener('click', function () { loadModelConfig(); });

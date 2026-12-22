@@ -46,6 +46,12 @@ func run() error {
 	lc := lifecycle.New()
 	_ = lc.Set(lifecycle.StateValidating, "config loaded")
 	cfg := config.Load()
+	if applied, err := config.ApplyStoredStorageConfig(cfg); err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
+		return err
+	} else {
+		cfg = applied
+	}
 	if err := cfg.Validate(); err != nil {
 		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
@@ -211,7 +217,7 @@ func startWorker(ctx context.Context, cfg config.Config) (*worker.Process, error
 			pyPath = p
 		}
 	}
-	p, err := worker.Start(worker.Config{PythonCommand: cfg.PythonCommand, PythonPath: pyPath, Addr: cfg.WorkerAddr, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, EmbeddingDim: cfg.EmbeddingDim, Mode: cfg.WorkerMode})
+	p, err := worker.Start(worker.Config{PythonCommand: cfg.PythonCommand, PythonPath: pyPath, Addr: cfg.WorkerAddr, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, LanceDBPath: cfg.LanceDBPath, EmbeddingDim: cfg.EmbeddingDim, Mode: cfg.WorkerMode})
 	if err != nil {
 		return nil, err
 	}

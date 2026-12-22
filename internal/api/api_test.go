@@ -301,6 +301,81 @@ func TestMonitorEndpoint(t *testing.T) {
 	}
 }
 
+func TestStorageConfigEndpoint(t *testing.T) {
+	srv, _, _, adminKey := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	getStorage := func() map[string]any {
+		req, _ := http.NewRequest("GET", ts.URL+"/api/config/storage", nil)
+		req.Header.Set("Authorization", "Bearer "+adminKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("get storage = %d: %s", resp.StatusCode, body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	st := getStorage()
+	if st["restart_required"] != false || st["db_backend"] != "sqlite" || st["search_backend"] != "embedded" {
+		t.Fatalf("unexpected initial storage config: %+v", st)
+	}
+	if st["data_dir"] != srv.Cfg.DataDir || st["lancedb_path"] == "" {
+		t.Fatalf("missing derived storage fields: %+v", st)
+	}
+
+	dsn := "postgres://user:super-secret@127.0.0.1:5432/sean?sslmode=disable"
+	upd := map[string]any{
+		"db_backend": "postgres", "sqlite_path": srv.Cfg.SQLitePath, "postgres_dsn": dsn,
+		"search_backend": "lancedb", "lancedb_path": filepath.Join(srv.Cfg.DataDir, "lancedb"),
+	}
+	resp, body := postJSON(t, http.DefaultClient, ts.URL+"/api/config/storage", adminKey, upd)
+	if resp.StatusCode != 200 {
+		t.Fatalf("post storage = %d: %s", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), "super-secret") {
+		t.Fatalf("postgres DSN leaked: %s", body)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["restart_required"] != true || saved["postgres_dsn_set"] != true || saved["db_backend"] != "postgres" || saved["search_backend"] != "lancedb" {
+		t.Fatalf("unexpected saved storage config: %+v", saved)
+	}
+	if !strings.Contains(saved["postgres_dsn_hint"].(string), "127.0.0.1:5432") {
+		t.Fatalf("expected masked DSN hint: %+v", saved["postgres_dsn_hint"])
+	}
+	if saved["active"].(map[string]any)["db_backend"] != "sqlite" {
+		t.Fatalf("active backend must not change before restart: %+v", saved["active"])
+	}
+	// Empty DSN preserves the stored one.
+	resp, body = postJSON(t, http.DefaultClient, ts.URL+"/api/config/storage", adminKey, map[string]any{"postgres_dsn": ""})
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "\"postgres_dsn_set\":true") {
+		t.Fatalf("empty dsn should preserve stored dsn: %d %s", resp.StatusCode, body)
+	}
+	// Invalid search backend is a client error.
+	resp, body = postJSON(t, http.DefaultClient, ts.URL+"/api/config/storage", adminKey, map[string]any{"search_backend": "faiss"})
+	if resp.StatusCode != 400 || !strings.Contains(string(body), "E4001") {
+		t.Fatalf("invalid search backend should be 400: %d %s", resp.StatusCode, body)
+	}
+	// A restart overlay reads the persisted layout before store.Open.
+	applied, err := config.ApplyStoredStorageConfig(srv.Cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.DBBackend != "postgres" || applied.SearchBackend != "lancedb" || applied.PostgresDSN != dsn {
+		t.Fatalf("stored storage layout not applied: %+v", applied)
+	}
+}
+
 func TestActivationTraceConfigEndpoint(t *testing.T) {
 	srv, _, _, adminKey := testAPIServer(t)
 	ts := httptest.NewServer(srv.Handler())

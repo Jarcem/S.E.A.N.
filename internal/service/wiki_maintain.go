@@ -55,6 +55,10 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 		plans = []WikiMaintenancePlanConfig{}
 	}
 	runID := domain.NewID("wrun")
+	_ = s.St.SetSetting(ctx, "wiki_maintenance_last_run_at", domain.Now())
+	if len(events) > 0 {
+		_ = s.St.SetSetting(ctx, "wiki_maintenance_cursor", events[len(events)-1].ID)
+	}
 	n := 0
 	seen := map[string]bool{}
 	for _, e := range events {

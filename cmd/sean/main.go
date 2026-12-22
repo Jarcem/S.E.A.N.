@@ -173,6 +173,22 @@ func run() error {
 		return enqueueRetention()
 	})
 	_ = enqueueRetention()
+	expireInterval := time.Hour
+	if v := os.Getenv("SEAN_EXPIRE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			expireInterval = d
+		}
+	}
+	enqueueExpire := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "expire_knowledge", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(expireInterval)})
+	}
+	exec.Register("expire_knowledge", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.ExpireKnowledge(ctx); err != nil {
+			return err
+		}
+		return enqueueExpire()
+	})
+	_ = enqueueExpire()
 	exec.Start(ctx)
 	defer exec.Stop()
 

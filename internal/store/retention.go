@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
 // DeleteKnowledgeByID hard-deletes one knowledge item and its derived rows:
@@ -50,4 +52,23 @@ func (s *Store) DeleteAuditBefore(ctx context.Context, cutoff string) (int64, er
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// ListExpiredDue returns active/provisional knowledge whose valid_to has passed,
+// ready for the lifecycle expiry job (R-16).
+func (s *Store) ListExpiredDue(ctx context.Context, cutoff string) ([]domain.Knowledge, error) {
+	rows, err := s.query(ctx, "SELECT "+knowledgeCols+" FROM knowledge WHERE status IN ('active','provisional') AND valid_to IS NOT NULL AND valid_to <= ? ORDER BY valid_to, id", cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Knowledge{}
+	for rows.Next() {
+		k, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }

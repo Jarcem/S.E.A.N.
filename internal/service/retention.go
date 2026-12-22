@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"time"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
 // auditRetentionDays is the default audit_log retention window (R-05). It can
@@ -37,5 +39,27 @@ func (s *Service) RunRetention(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	_ = s.audit(ctx, "system", "retention_cleanup", "audit_log", "", "", "allow", "")
+	return n, nil
+}
+
+// ExpireKnowledge transitions active/provisional knowledge whose valid_to has
+// passed into "expired" and removes it from the search index (R-16). It returns
+// the number of items expired.
+func (s *Service) ExpireKnowledge(ctx context.Context) (int, error) {
+	due, err := s.St.ListExpiredDue(ctx, domain.Now())
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, k := range due {
+		if _, err := s.St.UpdateKnowledgeStatus(ctx, k.ID, "expired"); err != nil {
+			return n, err
+		}
+		if s.Search != nil {
+			_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
+		}
+		_ = s.audit(ctx, "system", "knowledge_expire", "knowledge", k.ID, k.ACLPolicyID, "allow", "valid_to passed")
+		n++
+	}
 	return n, nil
 }

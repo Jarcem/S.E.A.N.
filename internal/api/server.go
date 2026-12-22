@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,15 +82,31 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 	return s, nil
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.Metrics.Inc("http_requests_total")
+		start := time.Now()
+		sw := &statusRecorder{ResponseWriter: w, status: 200}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		s.Mux.ServeHTTP(w, r)
+		s.Mux.ServeHTTP(sw, r)
+		durMs := float64(time.Since(start).Milliseconds())
+		labels := map[string]string{"method": r.Method, "route": r.URL.Path, "status": strconv.Itoa(sw.status)}
+		s.Metrics.IncLabeled("http_requests_total", labels)
+		s.Metrics.ObserveHistogram("http_request_duration_ms", labels, durMs)
 	})
 }
 

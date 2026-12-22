@@ -10,16 +10,26 @@ import (
 	"sync"
 )
 
-// metricSet is a minimal in-process counter registry exposed at /metrics in
-// Prometheus text exposition format.
+var latencyBuckets = []float64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
+
+type histogram struct {
+	counts []int64 // cumulative per bucket, aligned with latencyBuckets
+	sum    float64
+	count  int64
+}
+
+// metricSet is an in-process Prometheus-text registry with plain counters,
+// gauges, labeled counters and latency histograms (R-12).
 type metricSet struct {
-	mu       sync.Mutex
-	counters map[string]int64
-	gauges   map[string]int64
+	mu         sync.Mutex
+	counters   map[string]int64
+	gauges     map[string]int64
+	labeled    map[string]map[string]int64
+	histograms map[string]map[string]*histogram
 }
 
 func newMetricSet() *metricSet {
-	return &metricSet{counters: map[string]int64{}, gauges: map[string]int64{}}
+	return &metricSet{counters: map[string]int64{}, gauges: map[string]int64{}, labeled: map[string]map[string]int64{}, histograms: map[string]map[string]*histogram{}}
 }
 
 func (m *metricSet) Inc(key string) {
@@ -40,6 +50,60 @@ func (m *metricSet) SetGauge(key string, v int64) {
 	m.mu.Unlock()
 }
 
+func (m *metricSet) IncLabeled(name string, labels map[string]string) {
+	m.mu.Lock()
+	byName, ok := m.labeled[name]
+	if !ok {
+		byName = map[string]int64{}
+		m.labeled[name] = byName
+	}
+	byName[labelKey(labels)]++
+	m.mu.Unlock()
+}
+
+func (m *metricSet) ObserveHistogram(name string, labels map[string]string, ms float64) {
+	m.mu.Lock()
+	byName, ok := m.histograms[name]
+	if !ok {
+		byName = map[string]*histogram{}
+		m.histograms[name] = byName
+	}
+	k := labelKey(labels)
+	h, ok := byName[k]
+	if !ok {
+		h = &histogram{counts: make([]int64, len(latencyBuckets))}
+		byName[k] = h
+	}
+	h.sum += ms
+	h.count++
+	for i, b := range latencyBuckets {
+		if ms <= b {
+			h.counts[i]++
+		}
+	}
+	m.mu.Unlock()
+}
+
+func labelKey(labels map[string]string) string {
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+labels[k])
+	}
+	return strings.Join(parts, ",")
+}
+
+func escapeLabel(v string) string {
+	v = strings.ReplaceAll(v, "\\", "\\\\")
+	v = strings.ReplaceAll(v, "\n", "\\n")
+	v = strings.ReplaceAll(v, "\"", "\\\"")
+	return v
+}
+
 func (m *metricSet) snapshot() map[string]int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -52,40 +116,33 @@ func (m *metricSet) snapshot() map[string]int64 {
 
 func (m *metricSet) render() string {
 	m.mu.Lock()
-	keys := make([]string, 0, len(m.counters))
-	for k := range m.counters {
-		keys = append(keys, k)
-	}
-	values := make(map[string]int64, len(m.counters))
+	lines := []string{}
 	for k, v := range m.counters {
-		values[k] = v
+		lines = append(lines, fmt.Sprintf("sean_%s %d", k, v))
 	}
-	gauges := make(map[string]int64, len(m.gauges))
 	for k, v := range m.gauges {
-		gauges[k] = v
+		lines = append(lines, fmt.Sprintf("sean_%s %d", k, v))
 	}
-	m.mu.Unlock()
-	all := make(map[string]bool, len(keys)+len(gauges))
-	for _, k := range keys {
-		all[k] = true
-	}
-	for k := range gauges {
-		all[k] = true
-	}
-	names := make([]string, 0, len(all))
-	for k := range all {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	out := ""
-	for _, k := range names {
-		if v, ok := gauges[k]; ok {
-			out += fmt.Sprintf("sean_%s %d\n", k, v)
-		} else {
-			out += fmt.Sprintf("sean_%s %d\n", k, values[k])
+	for name, byName := range m.labeled {
+		for lk, v := range byName {
+			lines = append(lines, fmt.Sprintf("sean_%s{%s} %d", name, lk, v))
 		}
 	}
-	return out
+	for name, byName := range m.histograms {
+		for lk, h := range byName {
+			var cum int64
+			for i, b := range latencyBuckets {
+				cum += h.counts[i]
+				lines = append(lines, fmt.Sprintf("sean_%s_bucket{%s,le=\"%g\"} %d", name, lk, b, cum))
+			}
+			lines = append(lines, fmt.Sprintf("sean_%s_bucket{%s,le=\"+Inf\"} %d", name, lk, h.count))
+			lines = append(lines, fmt.Sprintf("sean_%s_sum{%s} %.3f", name, lk, h.sum))
+			lines = append(lines, fmt.Sprintf("sean_%s_count{%s} %d", name, lk, h.count))
+		}
+	}
+	m.mu.Unlock()
+	sort.Strings(lines)
+	return strings.Join(lines, "\n") + "\n"
 }
 
 func (s *Server) collectGauges(ctx context.Context) {

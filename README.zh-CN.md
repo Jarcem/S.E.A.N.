@@ -327,6 +327,25 @@ data/
 
 打开 <http://127.0.0.1:8000/admin/>，用 bootstrap 管理 Key 登录，即进入实时运行监控。首次启动可能下载 Docling 模型；观察监控或 `/ready`，等待 Worker 健康。
 
+### 在 Windows 上后台运行
+
+`scripts/start-sean.ps1` 会设置运行环境、隐藏启动 `sean.exe`、写入 `data/sean.pid` 并等待 `/ready`；`scripts/stop-sean.ps1` 停止服务及其内嵌 Worker。`start-sean.cmd` / `stop-sean.cmd` 可直接双击。
+
+```powershell
+.\scripts\start-sean.ps1
+# 或
+.\scripts\start-sean.cmd
+```
+
+如果你是在 Agent 会话里启动 SEAN，请用下面的方式脱离当前进程树，这样退出 Agent 后服务仍会运行：
+
+```powershell
+$script = (Resolve-Path .\scripts\start-sean.ps1).Path
+Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script + '"' }
+```
+
+需要登录 Windows 后自动启动，可把 `scripts\start-sean.cmd` 的快捷方式放进启动文件夹（`shell:startup`）。
+
 ### Docker
 
 ```bash

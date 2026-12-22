@@ -327,6 +327,25 @@ data/
 
 Open <http://127.0.0.1:8000/admin/>, sign in with the bootstrap admin key, and you are in the live monitor. The first start may download Docling models; watch the monitor or `/ready` until the worker reports healthy.
 
+### Run detached on Windows
+
+`scripts/start-sean.ps1` sets the development environment, starts `sean.exe` hidden, records `data/sean.pid`, and waits for `/ready`; `scripts/stop-sean.ps1` stops the server and its embedded worker. `start-sean.cmd` / `stop-sean.cmd` are double-click wrappers.
+
+```powershell
+.\scripts\start-sean.ps1
+# or
+.\scripts\start-sean.cmd
+```
+
+If you start SEAN from inside an agent session, launch the script detached so the server survives the agent's exit:
+
+```powershell
+$script = (Resolve-Path .\scripts\start-sean.ps1).Path
+Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script + '"' }
+```
+
+To start automatically at sign-in, place a shortcut to `scripts\start-sean.cmd` in the Windows Startup folder (`shell:startup`).
+
 ### Docker
 
 ```bash

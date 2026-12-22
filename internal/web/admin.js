@@ -3385,6 +3385,12 @@
       el('div', { class: 'meta-value' }, value === undefined || value === null || value === '' ? '—' : value));
   }
 
+  function monitorStripFact(label, value) {
+    return el('span', { class: 'monitor-strip-fact' },
+      el('span', { class: 'monitor-strip-fact-label' }, label),
+      el('span', { class: 'monitor-strip-fact-value' }, value === undefined || value === null || value === '' ? '—' : value));
+  }
+
   function renderMonitorStatus(m) {
     var svc = isObj(m.service) ? m.service : {};
     var stateRaw = s(svc.state).trim();
@@ -3407,19 +3413,32 @@
     else if (svc.worker_ok === false) workerNode = badge('异常', 'danger');
     else workerNode = badge('未上报', 'neutral', '服务端未返回 worker_ok（可能未启用独立 Worker）');
 
-    var facts = el('div', { class: 'meta-grid' },
-      monitorFact('数据库', s(svc.db_backend) || '—'),
-      monitorFact('检索后端', s(svc.search_backend) || '—'),
-      monitorFact('Schema 版本', svc.schema_version !== undefined && svc.schema_version !== null ? 'v' + s(svc.schema_version) : '—'),
-      monitorFact('运行时长', uptimeNode),
-      monitorFact('Worker 健康', workerNode),
-      monitorFact('服务版本', s(svc.version) || '—'));
+    var facts = el('div', { class: 'monitor-strip-facts' },
+      monitorStripFact('数据库', s(svc.db_backend)),
+      monitorStripFact('检索后端', s(svc.search_backend)),
+      monitorStripFact('Schema 版本', svc.schema_version !== undefined && svc.schema_version !== null ? 'v' + s(svc.schema_version) : '—'),
+      monitorStripFact('Worker', workerNode),
+      monitorStripFact('运行时长', uptimeNode),
+      monitorStripFact('版本', s(svc.version)));
 
-    var card = el('section', { class: 'card', id: 'monitor-status', 'aria-label': '服务状态' },
-      el('div', { class: 'card-head' }, el('h2', null, '服务状态'), badge(stateText, stateTone)),
-      facts);
+    var embeddingProvider = s(svc.embedding_provider) || '—';
+    var embeddingModel = s(svc.embedding_model) || '—';
+    var embeddingDimRaw = svc.embedding_dim;
+    var embeddingDim = embeddingDimRaw === undefined || embeddingDimRaw === null || embeddingDimRaw === '' ? '—' : s(embeddingDimRaw) + ' 维';
+    var llmProvider = s(svc.llm_provider) || '—';
+    var llmModel = s(svc.llm_model) || '—';
+    var modelLine = el('div', { class: 'monitor-strip-models' },
+      el('span', { class: 'monitor-strip-model' }, 'Embedding ' + embeddingProvider + ' · ' + embeddingModel + ' · ' + embeddingDim),
+      el('span', { class: 'monitor-strip-model' }, 'LLM ' + llmProvider + ' · ' + llmModel));
+
+    var card = el('section', { class: 'card monitor-strip', id: 'monitor-status', 'aria-label': '服务状态' },
+      el('div', { class: 'monitor-strip-head' },
+        el('h2', { class: 'monitor-strip-title' }, '服务状态'),
+        badge(stateText, stateTone),
+        facts),
+      modelLine);
     var reason = s(svc.reason).trim();
-    if (reason) card.appendChild(el('p', { class: 'field-hint' }, '状态说明：' + reason));
+    if (reason) card.appendChild(el('p', { class: 'monitor-strip-reason' }, '状态说明：' + reason));
     var workerError = s(svc.worker_error).trim();
     if (workerError) card.appendChild(el('p', { class: 'monitor-worker-error', role: 'alert' }, 'Worker 错误：' + workerError));
     return card;
@@ -3545,7 +3564,7 @@
     }
     var queueCard = el('section', { class: 'card', id: 'monitor-queue-bars', 'aria-label': '任务与队列分布' }, queueChildren);
 
-    return el('div', { class: 'grid-2' }, knowledgeCard, queueCard);
+    return [knowledgeCard, queueCard];
   }
 
   // ---------- SNN 激活层 ----------
@@ -3792,6 +3811,37 @@
     return card;
   }
 
+  // ---------- 治理概览 ----------
+  function monitorGovItem(label, value, sub) {
+    return el('div', { class: 'monitor-gov-item' },
+      el('span', { class: 'monitor-gov-label' }, label),
+      el('span', { class: 'monitor-gov-value' }, value === undefined || value === null || value === '' ? '—' : value),
+      el('span', { class: 'monitor-gov-sub' }, sub === undefined || sub === null || sub === '' ? '—' : sub));
+  }
+
+  function renderMonitorGovernance(m) {
+    var wiki = isObj(m.wiki) ? m.wiki : {};
+    var review = isObj(m.review) ? m.review : {};
+    var observation = isObj(m.observation) ? m.observation : {};
+    var apiKeys = isObj(m.api_keys) ? m.api_keys : {};
+    var budget = isObj(m.distill_budget) ? m.distill_budget : (isObj(m.budget) ? m.budget : {});
+    var apiStatus = isObj(apiKeys.by_status) ? apiKeys.by_status : null;
+    var keySummary = apiStatus ? monitorStatusSummary(apiStatus) : '';
+    var keyTotalText = apiStatus ? monitorCountText(monitorMapTotal(apiStatus)) : '—';
+    var keySub = keySummary || (apiStatus ? '暂无 API Key' : '—');
+    var budgetSub = (budget.used !== undefined || budget.limit !== undefined)
+      ? '已用 ' + monitorCountText(budget.used) + ' / ' + monitorCountText(budget.limit) + ' 次' : '—';
+    var card = el('section', { class: 'card', id: 'monitor-governance', 'aria-label': '治理概览' },
+      el('div', { class: 'card-head' }, el('h2', null, '治理概览'), el('span', { class: 'muted small' }, '资产与待办摘要')));
+    card.appendChild(el('div', { class: 'monitor-gov-grid' },
+      monitorGovItem('LLM-Wiki 节点', monitorCountText(wiki.nodes), '正式发布节点'),
+      monitorGovItem('待复核', monitorCountText(review.open), 'open 复核工单'),
+      monitorGovItem('观察期', monitorCountText(observation.observed), '到期 ' + monitorCountText(observation.due)),
+      monitorGovItem('API Key', keyTotalText, keySub),
+      monitorGovItem('今日剩余提炼', monitorCountText(budget.remaining), budgetSub)));
+    return card;
+  }
+
   // ---------- 组合与加载 ----------
   function renderMonitor() {
     var root = $('monitor-root');
@@ -3807,14 +3857,20 @@
         el('span', { class: 'muted small' }, '进程内计数器，服务重启后归零')),
       el('div', { class: 'kpi-grid', id: 'monitor-kpis' }, renderMonitorKpis(m)));
     root.setAttribute('aria-busy', 'false');
+    var distributions = renderMonitorDistributions(m);
     root.replaceChildren(
-      renderMonitorStatus(m),
-      kpiSection,
-      renderMonitorDistributions(m),
-      el('div', { class: 'grid-2' }, renderMonitorActivation(m), renderMonitorGate(m)),
-      el('div', { class: 'grid-2' }, renderMonitorBudget(m), renderMonitorReconcile(m)),
-      renderMonitorTraces(m),
-      renderMonitorAudit(m));
+      el('div', { class: 'monitor-grid' },
+        renderMonitorStatus(m),
+        kpiSection,
+        distributions[0],
+        distributions[1],
+        renderMonitorActivation(m),
+        renderMonitorGate(m),
+        renderMonitorBudget(m),
+        renderMonitorGovernance(m),
+        renderMonitorReconcile(m),
+        renderMonitorTraces(m),
+        renderMonitorAudit(m)));
   }
 
   function updateMonitorUpdated() {

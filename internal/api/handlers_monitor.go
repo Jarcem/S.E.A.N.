@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/auth"
@@ -48,6 +49,20 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if v, err := s.St.SchemaVersion(ctx); err == nil {
 		svc["schema_version"] = v
 	}
+	mc := s.Svc.ActiveModelConfig()
+	embeddingProvider := "hash-fallback"
+	if strings.TrimSpace(mc.EmbeddingAPIBase) != "" {
+		embeddingProvider = "openai-compatible"
+	}
+	llmProvider := "deterministic"
+	if strings.TrimSpace(mc.LLMAPIBase) != "" {
+		llmProvider = "openai-compatible"
+	}
+	svc["embedding_provider"] = embeddingProvider
+	svc["embedding_model"] = mc.EmbeddingModel
+	svc["embedding_dim"] = mc.EmbeddingDim
+	svc["llm_provider"] = llmProvider
+	svc["llm_model"] = mc.LLMModel
 	if s.Svc.Search != nil {
 		if err := s.Svc.Search.Health(ctx); err != nil {
 			svc["worker_ok"] = false
@@ -74,6 +89,13 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 		"by_project": nameCountMap(byProject),
 		"chunks":     chunks,
 		"evidence":   evidence,
+	}
+
+	// LLM-Wiki published nodes (separate bare-Git store).
+	if s.Svc.Wiki != nil {
+		if nodes, err := s.Svc.Wiki.List(); err == nil {
+			out["wiki"] = map[string]any{"nodes": len(nodes)}
+		}
 	}
 
 	// Sources / import jobs.

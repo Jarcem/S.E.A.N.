@@ -203,6 +203,10 @@ func (s *Service) activationAllowed(ctx context.Context, aclIDs []string) func(s
 	}
 }
 
+// provisionalScoreFactor down-weights provisional knowledge so it stays visible
+// and explicitly marked but ranks below active, published knowledge (R-11).
+const provisionalScoreFactor = 0.5
+
 func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
 	vec := s.Embedder.Embed(query)
 	candK := opts.TopK
@@ -251,6 +255,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		traceRequested = *opts.TraceEnabled
 	}
 	traceRequested = traceRequested && activationOn
+	guardApplied := acfg.SelfReinforcementGuard && opts.SessionID != ""
 	allowedForActivation := s.activationAllowed(ctx, aclIDs)
 	act := map[string]float64{}
 	var seedIDs, litIDs []string
@@ -299,6 +304,9 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		}
 		activationScore := act[kid]
 		score := s.MVP.SearchVector*h.VectorScore + s.MVP.SearchBM25*h.BM25Score + s.MVP.SearchActivation*activationScore
+		if k.Status == "provisional" {
+			score *= provisionalScoreFactor
+		}
 		if score <= 0 {
 			continue
 		}
@@ -328,6 +336,9 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			}
 			activationScore := act[id]
 			score := s.MVP.SearchActivation * activationScore
+			if k.Status == "provisional" {
+				score *= provisionalScoreFactor
+			}
 			if score <= 0 {
 				continue
 			}
@@ -359,7 +370,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if activationOn {
 		s.recordCooccurrences(ctx, items)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn}, nil
+	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn, SelfReinforcementGuardApplied: guardApplied}, nil
 }
 
 func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
@@ -401,6 +412,7 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		traceRequested = *opts.TraceEnabled
 	}
 	traceRequested = traceRequested && activationOn
+	guardApplied := acfg.SelfReinforcementGuard && opts.SessionID != ""
 	act := map[string]float64{}
 	var seedIDs, litIDs []string
 	pathSteps := make([]activation.PathStep, 0)
@@ -461,7 +473,11 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		if !ok {
 			continue
 		}
-		item := SearchItem{KnowledgeID: v.Knowledge.ID, NodeID: v.Knowledge.NodeID, Title: v.Knowledge.Title, Summary: v.Knowledge.Summary, Score: r.Score, VectorScore: r.VectorScore, BM25Score: r.BM25Score, ActivationScore: r.ActivationScore, SourceType: v.Knowledge.SourceType, Confidence: v.Knowledge.Confidence, ACLPolicyID: v.Knowledge.ACLPolicyID, Status: v.Knowledge.Status, ValidTo: v.Knowledge.ValidTo, Evidence: []domainEvidence{}}
+		score := r.Score
+		if v.Knowledge.Status == "provisional" {
+			score *= provisionalScoreFactor
+		}
+		item := SearchItem{KnowledgeID: v.Knowledge.ID, NodeID: v.Knowledge.NodeID, Title: v.Knowledge.Title, Summary: v.Knowledge.Summary, Score: score, VectorScore: r.VectorScore, BM25Score: r.BM25Score, ActivationScore: r.ActivationScore, SourceType: v.Knowledge.SourceType, Confidence: v.Knowledge.Confidence, ACLPolicyID: v.Knowledge.ACLPolicyID, Status: v.Knowledge.Status, ValidTo: v.Knowledge.ValidTo, Evidence: []domainEvidence{}}
 		item.ActivationOnly = item.ActivationScore > 0 && item.VectorScore == 0 && item.BM25Score == 0
 		if opts.IncludeEvidence {
 			if ev, err := s.St.GetEvidenceForKnowledge(ctx, r.KnowledgeID); err == nil {
@@ -483,5 +499,5 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 	if activationOn {
 		s.recordCooccurrences(ctx, items)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn}, nil
+	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn, SelfReinforcementGuardApplied: guardApplied}, nil
 }

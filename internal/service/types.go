@@ -46,6 +46,9 @@ type SearchResponse struct {
 	// ActivationEnabled is the effective switch for this search; it is recorded
 	// in search_event for later adoption analysis and is not returned to agents.
 	ActivationEnabled bool `json:"-"`
+	// SelfReinforcementGuardApplied reports whether the self-reinforcement guard
+	// actually ran for this search (guard enabled AND a session id was supplied).
+	SelfReinforcementGuardApplied bool `json:"-"`
 }
 
 type domainView struct {

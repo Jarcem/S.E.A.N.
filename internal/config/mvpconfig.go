@@ -9,16 +9,17 @@ import (
 // MVPConfig is the persisted, tunable M1 configuration. The seed is stored with
 // the generated values so a restart does not silently re-roll them.
 type MVPConfig struct {
-	Seed              int64   `json:"seed"`
-	SearchVector      float64 `json:"search_vector_weight"`
-	SearchBM25        float64 `json:"search_bm25_weight"`
-	SearchActivation  float64 `json:"search_activation_weight"`
-	ConfidencePublish float64 `json:"confidence_publish_threshold"`
-	ObservationHours  int     `json:"observation_window_hours"`
-	MergeWindowSec    int     `json:"merge_window_seconds"`
-	DailyDistillLimit int     `json:"daily_distill_limit"`
-	CircuitBreakerPct float64 `json:"circuit_breaker_failure_rate"`
-	M1ConfigVersion   int     `json:"version"`
+	Seed               int64   `json:"seed"`
+	SearchVector       float64 `json:"search_vector_weight"`
+	SearchBM25         float64 `json:"search_bm25_weight"`
+	SearchActivation   float64 `json:"search_activation_weight"`
+	ConfidencePublish  float64 `json:"confidence_publish_threshold"`
+	ObservationHours   int     `json:"observation_window_hours"`
+	MergeWindowSec     int     `json:"merge_window_seconds"`
+	DailyDistillLimit  int     `json:"daily_distill_limit"`
+	CircuitBreakerPct  float64 `json:"circuit_breaker_failure_rate"`
+	AutoPublishEnabled bool    `json:"auto_publish_enabled"`
+	M1ConfigVersion    int     `json:"version"`
 }
 
 func clamp(v, lo, hi float64) float64 { return max(lo, min(hi, v)) }
@@ -36,16 +37,17 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		sv, sb = sv*scale, sb*scale
 	}
 	return MVPConfig{
-		Seed:              seed,
-		SearchVector:      round3(sv),
-		SearchBM25:        round3(sb),
-		SearchActivation:  round3(1 - round3(sv) - round3(sb)),
-		ConfidencePublish: round3(0.55 + r.Float64()*0.30),
-		ObservationHours:  0 + r.IntN(72),
-		MergeWindowSec:    30 + r.IntN(271),
-		DailyDistillLimit: 20 + r.IntN(181),
-		CircuitBreakerPct: round3(0.15 + r.Float64()*0.30),
-		M1ConfigVersion:   1,
+		Seed:               seed,
+		SearchVector:       round3(sv),
+		SearchBM25:         round3(sb),
+		SearchActivation:   round3(1 - round3(sv) - round3(sb)),
+		ConfidencePublish:  round3(0.55 + r.Float64()*0.30),
+		ObservationHours:   1 + r.IntN(72),
+		MergeWindowSec:     30 + r.IntN(271),
+		DailyDistillLimit:  20 + r.IntN(181),
+		CircuitBreakerPct:  round3(0.15 + r.Float64()*0.30),
+		AutoPublishEnabled: true,
+		M1ConfigVersion:    1,
 	}
 }
 
@@ -81,9 +83,14 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 	// It is migrated to the real daily distillation-count limit: old tokens were
 	// generated in the 50k..200k range, so /1000 maps to a sensible 50..200 daily
 	// limits while keeping the same configured "scale" for existing installs.
-	if c.DailyDistillLimit == 0 {
-		var rawMap map[string]json.RawMessage
-		if json.Unmarshal([]byte(raw), &rawMap) == nil {
+	var rawMap map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &rawMap) == nil {
+		// Legacy configs predate the auto-publish kill switch; default it on to
+		// preserve the previous behavior.
+		if _, ok := rawMap["auto_publish_enabled"]; !ok {
+			c.AutoPublishEnabled = true
+		}
+		if c.DailyDistillLimit == 0 {
 			if v, ok := rawMap["daily_token_budget"]; ok {
 				var old int
 				if json.Unmarshal(v, &old) == nil && old > 0 {

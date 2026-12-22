@@ -14,6 +14,9 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if !s.MVP.AutoPublishEnabled {
+		return 0, nil
+	}
 	promoted := 0
 	for _, k := range due {
 		chunks, err := s.St.GetKnowledgeChunks(ctx, k.ID)

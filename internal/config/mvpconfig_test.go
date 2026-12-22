@@ -43,7 +43,33 @@ func TestGenerateMVPConfigDeterministicAndValid(t *testing.T) {
 	if a.SearchActivation < 0 {
 		t.Fatalf("negative activation weight: %v", a.SearchActivation)
 	}
+	if a.ObservationHours < 1 {
+		t.Fatalf("observation window must default >= 1h, got %d", a.ObservationHours)
+	}
+	if !a.AutoPublishEnabled {
+		t.Fatal("auto-publish should default enabled")
+	}
 	if c := GenerateMVPConfig(20261222); c == a {
 		t.Fatal("different seed unexpectedly produced identical config")
+	}
+}
+
+func TestParseMVPConfigAutoPublishDefault(t *testing.T) {
+	// Legacy configs without the field keep auto-publish on (backward compatible).
+	legacy := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"version":1}`
+	c, err := ParseMVPConfig(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.AutoPublishEnabled {
+		t.Fatal("legacy config without auto_publish_enabled should default true")
+	}
+	// An explicit false is preserved.
+	c, err = ParseMVPConfig(`{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"auto_publish_enabled":false,"version":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AutoPublishEnabled {
+		t.Fatal("explicit auto_publish_enabled:false should be preserved")
 	}
 }

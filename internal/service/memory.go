@@ -343,6 +343,10 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		decision.Passed = false
 		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
 	}
+	if decision.Passed && !s.MVP.AutoPublishEnabled {
+		decision.Passed = false
+		decision.Reasons = append(decision.Reasons, "auto-publish disabled by admin")
+	}
 	if decision.Passed {
 		if s.MVP.ObservationHours > 0 {
 			k.Status = "observed"
@@ -461,6 +465,10 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	if decision.Passed && !s.gate.allow() {
 		decision.Passed = false
 		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
+	}
+	if decision.Passed && !s.MVP.AutoPublishEnabled {
+		decision.Passed = false
+		decision.Reasons = append(decision.Reasons, "auto-publish disabled by admin")
 	}
 	if decision.Passed {
 		if s.MVP.ObservationHours > 0 {

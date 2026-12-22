@@ -245,8 +245,9 @@ func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (d
 	return r, usage, nil
 }
 
-// publishWiki records a published knowledge node as one LLM-Wiki commit.
-func (s *Service) publishWiki(ctx context.Context, k domain.Knowledge) error {
+// writeWiki writes one LLM-Wiki commit for a knowledge node without enqueueing a
+// change event (used by the maintenance loop to avoid self-perpetuating changes).
+func (s *Service) writeWiki(ctx context.Context, k domain.Knowledge) error {
 	if s.Wiki == nil {
 		return nil
 	}
@@ -256,8 +257,17 @@ func (s *Service) publishWiki(ctx context.Context, k domain.Knowledge) error {
 	if err != nil {
 		return err
 	}
-	_ = s.RecordWikiChange(ctx, k.ID, "update", k.ProjectID, k.KnowledgeDomain)
 	return s.audit(ctx, "system", "wiki_publish", "knowledge", k.ID, k.ACLPolicyID, "allow", "commit="+hash)
+}
+
+// publishWiki records a published knowledge node as one LLM-Wiki commit and enqueues
+// a wiki change event for downstream maintenance.
+func (s *Service) publishWiki(ctx context.Context, k domain.Knowledge) error {
+	if err := s.writeWiki(ctx, k); err != nil {
+		return err
+	}
+	_ = s.RecordWikiChange(ctx, k.ID, "update", k.ProjectID, k.KnowledgeDomain)
+	return nil
 }
 
 func withinMergeWindow(anchor, ts string, window time.Duration) bool {

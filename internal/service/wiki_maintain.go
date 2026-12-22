@@ -41,20 +41,36 @@ func (s *Service) RecordWikiChange(ctx context.Context, knowledgeID, kind, proje
 	return s.St.InsertWikiChangeEvent(ctx, e)
 }
 
-// RunWikiMaintenance drains pending wiki change events and runs the deterministic
-// reconciliation baseline. LLM-driven patch generation is layered on top later.
+// RunWikiMaintenance drains pending wiki change events, rewrites the wiki node for
+// each changed active knowledge, then runs the reconciliation baseline for any nodes
+// still missing. Deterministic rewrite is the current patch; LLM-authored prose is a
+// later layer.
 func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 	events, err := s.St.ListPendingWikiChangeEvents(ctx, 200)
 	if err != nil {
 		return 0, err
 	}
 	runID := domain.NewID("wrun")
+	n := 0
+	seen := map[string]bool{}
 	for _, e := range events {
 		_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+		if seen[e.KnowledgeID] {
+			continue
+		}
+		seen[e.KnowledgeID] = true
+		k, err := s.St.GetKnowledge(ctx, e.KnowledgeID)
+		if err != nil || k.Status != "active" {
+			continue
+		}
+		if err := s.writeWiki(ctx, k); err != nil {
+			return n, err
+		}
+		n++
 	}
-	n, err := s.ReconcileWiki(ctx)
+	rn, err := s.ReconcileWiki(ctx)
 	if err != nil {
 		return n, err
 	}
-	return n, nil
+	return n + rn, nil
 }

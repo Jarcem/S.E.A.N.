@@ -28,6 +28,13 @@ func sumCounts(m map[string]int) int {
 	return n
 }
 
+func rateDiv(n, d int) float64 {
+	if d == 0 {
+		return 0
+	}
+	return float64(n) / float64(d)
+}
+
 func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	ctx := r.Context()
 	now := time.Now().UTC()
@@ -185,6 +192,23 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	// feedback coverage and task outcomes.
 	if fb, err := s.Svc.SearchFeedbackSummary(ctx, 30); err == nil {
 		out["feedback"] = fb
+	}
+
+	// AUC usage dashboard (last 30 days; same window as feedback).
+	since := now.AddDate(0, 0, -30).Format(time.RFC3339)
+	if u, err := s.St.UsageStats(ctx, since); err == nil {
+		out["usage"] = map[string]any{
+			"window_days":            30,
+			"turn_conclusions":       u.TurnConclusions,
+			"searches":               u.Searches,
+			"sessions_total":         u.SessionsWithTurn,
+			"sessions_with_search":   u.SessionsWithSearchAndTurn,
+			"search_task_coverage":   rateDiv(u.SessionsWithSearchAndTurn, u.SessionsWithTurn),
+			"search_calls_per_turn":  rateDiv(u.Searches, u.TurnConclusions),
+			"feedback_coverage_rate": rateDiv(u.FeedbackSearches, u.SearchesWithResults),
+		}
+	} else {
+		out["usage"] = map[string]any{"error": err.Error()}
 	}
 
 	writeJSON(w, 200, out)

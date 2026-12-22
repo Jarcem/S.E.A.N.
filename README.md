@@ -86,11 +86,11 @@ Vector and full-text scores are combined with configurable weights; SNN activati
 <tr>
 <td align="center">
 <h3>🕸️ SNN activation layer</h3>
-Seed → weighted propagation → per-hop decay → threshold → fusion. Per-scope settings for global, project, knowledge_domain and api_key; switch it off to fall back to plain hybrid retrieval.
+Seed → weighted propagation → per-hop decay → threshold → fusion over a 60s-TTL hot cache. Hebbian co-occurrence learning adds <code>implicit_cooccur</code> edges (Δ=0.05, cap 0.9) and decays unused edges (×0.8 over 30 days); optional <code>trace_enabled</code> records the propagation path for 7 days. Per-scope settings; switch it off to fall back to plain hybrid retrieval.
 </td>
 <td align="center">
 <h3>🧵 Turn-conclusion pipeline</h3>
-<code>POST /api/events/turn-concluded</code> is idempotent by session, turn and content hash. A merge window collapses adjacent turns before LLM or deterministic distillation.
+<code>POST /api/events/turn-concluded</code> is idempotent by session, turn and content hash; a merge window collapses adjacent turns before LLM or deterministic distillation. A DSH host plugin (<code>integrations/dsh-turn-hook</code>) can post each completed turn automatically.
 </td>
 <td align="center">
 <h3>🛡️ Automatic quality gate</h3>
@@ -440,6 +440,22 @@ A configuration-only DSH bundle can mount SEAN through `@deepseek-ai/dsh-mcp-cli
 
 In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose_knowledge`.
 
+#### Automatic session-end capture
+
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself.
+
+```yaml
+- id: sean-turn-hook
+  name: '@local/sean-turn-hook'
+  config:
+    endpoint: http://127.0.0.1:8000
+    projectId: general
+    knowledgeDomain: general
+    apiKeyEnv: SEAN_AGENT_KEY
+```
+
+The agent key (role `rd-agent`, `propose` scope + ACL) is read from the environment variable `SEAN_AGENT_KEY` at runtime and is never stored in the patch.
+
 ### MCP tools
 
 | Tool                    | Status | Purpose                                                                                         |
@@ -541,6 +557,7 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `EMBEDDING_DIM` | `64` | Vector dimension; must match the embedding model |
 | `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — / — / `sean-hash-64` | OpenAI-compatible embeddings; empty base falls back to the development hash embedder |
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat provider for distillation; without it, deterministic extraction is used |
+| `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Interval of the Hebbian learning / decay / trace-pruning maintenance job |
 | `MVP_CONFIG_SEED` | random | Fixed seed for reproducible initial MVP parameters; persisted and adjustable in the console |
 | `SEAN_BOOTSTRAP_KEY` | generated | Optional fixed first admin key; otherwise written to `bootstrap_admin_key.txt` |
 | `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | Maximum attempts per scheduled job |
@@ -548,6 +565,8 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | Retry backoff cap |
 | `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | Job queue scan interval |
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Requeue a job that has been `running` longer than this |
+
+The embedding and LLM provider settings are also editable in the admin console (**Configuration → Model providers**) and are persisted in the `model_config` setting, which overrides these environment variables on the next start. API keys are write-only: the console stores them and shows only a masked hint.
 
 ### Python worker
 
@@ -642,9 +661,9 @@ S.E.A.N/
 
 - ✅ **M1.0 Service foundation** — API-key auth, Argon2id, Casbin roles/scopes, ACL policies, admin sessions, append-only audit, lifecycle and workflow state machines, persistent scheduler with retry/backoff and stale-run recovery
 - ✅ **M1.1 Evidence ingestion & retrieval** — Docling parsing (PDF / Office / images / audio), page / sheet / segment locators, chunking; LanceDB vector + full-text hybrid retrieval; `search_knowledge`
-- ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and rollback
+- ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and rollback; DSH turn-end hook for automatic per-session capture
 - ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log / rollback, retrieval-index reconciliation
-- ✅ **M1.4 SNN activation layer** — weighted graph, seed propagation with decay and threshold, per-scope settings, switchable fallback, self-reinforcement guard, trace persistence, in-memory cache + DB adjacency + snapshot
+- ✅ **M1.4 SNN activation layer** — weighted graph, seed propagation with decay and threshold, per-scope settings, switchable fallback, self-reinforcement guard, trace persistence (path/duration/weight version, 7-day retention), 60s hot-cache TTL, Hebbian co-occurrence learning with 30-day decay, weight-snapshot versioning, in-memory cache + DB adjacency + snapshot
 - ✅ **M1.5 Web admin console** — runtime monitor, sources, API keys, ACLs, knowledge, review, configuration, audit and the Agent integration guide
 - ✅ **Operations hardening** — Prometheus `/metrics`, Docker / Compose, CI, schema versioning and legacy SQLite migration
 - ⚪ **M2** — lightweight code index, `search_code`, `analyze_change_impact`, engineering change analysis; the five FDE workflows (R&amp;D analysis, delivery prep, implementation, after-sales, retrospective)

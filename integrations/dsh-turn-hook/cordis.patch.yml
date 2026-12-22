@@ -1,0 +1,5 @@
+# SEAN session-end hook: posts each completed turn conclusion to SEAN.
+- insert:
+    - id: sean-turn-hook
+      name: "@local/sean-turn-hook"
+      config: {}

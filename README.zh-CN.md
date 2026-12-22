@@ -86,11 +86,11 @@ SEAN 由一个 Go HTTP/MCP 服务和一个本地 Python Worker 组成。一个 A
 <tr>
 <td align="center">
 <h3>🕸️ SNN 激活层</h3>
-种子 → 加权传播 → 逐跳衰减 → 阈值 → 融合。支持 global、project、knowledge_domain、api_key 级 scope 配置；可关闭并回退到纯混合检索。
+种子 → 加权传播 → 逐跳衰减 → 阈值 → 融合，热图缓存带 60s TTL。Hebbian 共现学习新增 <code>implicit_cooccur</code> 隐式边（Δ=0.05、封顶 0.9），30 天未共现的隐式边 ×0.8 衰减；可选 <code>trace_enabled</code> 记录传播路径并保留 7 天。支持 global、project、knowledge_domain、api_key 级 scope 配置；可关闭并回退到纯混合检索。
 </td>
 <td align="center">
 <h3>🧵 每轮结论提炼流水线</h3>
-`POST /api/events/turn-concluded` 按 session、turn 与内容哈希幂等；合并窗口先把相邻轮次归一，再经 LLM 或确定性提炼。
+`POST /api/events/turn-concluded` 按 session、turn 与内容哈希幂等；合并窗口先把相邻轮次归一，再经 LLM 或确定性提炼。DSH 宿主插件（<code>integrations/dsh-turn-hook</code>）可自动提交每个完成的轮次。
 </td>
 <td align="center">
 <h3>🛡️ 自动质量门</h3>
@@ -440,6 +440,22 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 在 DSH 中，工具会以 `mcp__sean__search_knowledge` 与 `mcp__sean__propose_knowledge` 的形式出现。
 
+#### 自动按会话捕获
+
+要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。
+
+```yaml
+- id: sean-turn-hook
+  name: '@local/sean-turn-hook'
+  config:
+    endpoint: http://127.0.0.1:8000
+    projectId: general
+    knowledgeDomain: general
+    apiKeyEnv: SEAN_AGENT_KEY
+```
+
+Agent Key（角色 `rd-agent`、`propose` scope + ACL）在运行时从环境变量 `SEAN_AGENT_KEY` 读取，绝不写进 patch。
+
 ### MCP 工具
 
 | 工具                    | 状态   | 用途                                                                                     |
@@ -541,6 +557,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `EMBEDDING_DIM` | `64` | 向量维度；必须与 Embedding 模型匹配 |
 | `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — / — / `sean-hash-64` | OpenAI 兼容 Embedding；API Base 为空时回退到开发用哈希嵌入 |
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI 兼容对话模型，用于提炼；未配置时使用确定性提取 |
+| `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Hebbian 学习 / 衰减 / trace 清理维护任务的间隔 |
 | `MVP_CONFIG_SEED` | 随机 | 可复现初始 MVP 参数的固定种子；持久化，并可在管理台动态调整 |
 | `SEAN_BOOTSTRAP_KEY` | 自动生成 | 可选的固定初始管理员 Key；否则写入 `bootstrap_admin_key.txt` |
 | `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | 每个定时任务的最大尝试次数 |
@@ -548,6 +565,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | 重试退避上限 |
 | `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | 队列扫描间隔 |
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | `running` 超过此时间的任务将被重新入队 |
+
+Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型配置**）编辑，并持久化到 `model_config` 设置；下次启动时它会覆盖这些环境变量。API Key 只写不回显：控制台保存后只显示掩码提示。
 
 ### Python Worker
 
@@ -644,7 +663,7 @@ S.E.A.N/
 - ✅ **M1.1 带证据的资料导入与检索** — Docling 解析（PDF / Office / 图片 / 音频）、页码 / 工作表 / 片段定位、分块；LanceDB 向量 + 全文混合检索；`search_knowledge`
 - ✅ **M1.2 提炼与质量门** — `POST /api/events/turn-concluded`、幂等事件、每会话水位、合并窗口、LLM 提炼与每日配额 + 确定性回退、七类质量检查、复核工单、熔断与回滚
 - ✅ **M1.3 知识生命周期** — `provisional → observed → active`、观察期晋升、有效期、版本与纠错、Git 化 LLM-Wiki 的发布 / 日志 / 回滚、检索索引对账
-- ✅ **M1.4 SNN 激活层** — 加权图、带衰减与阈值的种子传播、按 scope 配置、可关闭回退、自强化保护、trace 持久化、内存缓存 + DB 邻接表 + 快照
+- ✅ **M1.4 SNN 激活层** — 加权图、带衰减与阈值的种子传播、按 scope 配置、可关闭回退、自强化保护、trace 持久化（路径/耗时/权重版本、7 天留存）、60s 热缓存 TTL、Hebbian 共现学习与 30 天衰减、权重快照版本化、内存缓存 + DB 邻接表 + 快照
 - ✅ **M1.5 Web 管理控制台** — 运行监控、资料导入、API Key、ACL、知识、复核、配置、审计与 Agent 接入指南
 - ✅ **运维加固** — Prometheus `/metrics`、Docker / Compose、CI、schema 版本化及旧 SQLite 迁移
 - ⚪ **M2** — 轻量代码索引、`search_code`、`analyze_change_impact`、工程变更分析；FDE 五条工作流（研发工程分析、交付准备、实施执行、售后处置、复盘分析）

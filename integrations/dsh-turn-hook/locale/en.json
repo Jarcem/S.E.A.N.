@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SEAN session-end hook",
+    "description": "Posts each completed turn conclusion to SEAN for distillation and shared-memory settlement."
+  }
+}

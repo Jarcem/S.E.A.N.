@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SEAN 会话结束钩子",
+    "description": "在每轮完成时把结论提交给 SEAN，经提炼与质量门后沉淀到共享记忆。",
+    "detail": "docs/DETAIL.md"
+  }
+}

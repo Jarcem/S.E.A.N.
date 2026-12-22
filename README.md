@@ -24,7 +24,7 @@ An open-source shared-memory service for agents: each turn's conclusion can beco
 
 SEAN is a Go HTTP/MCP service plus a local Python worker. One agent can submit a conclusion or a knowledge candidate; SEAN distills it, runs an automatic quality gate, publishes accepted knowledge to a Git-backed LLM-Wiki, and serves it to every other authorized agent through MCP. **Docling** parses source documents into evidence-bearing chunks, **LanceDB** runs hybrid vector + full-text retrieval, and an **SNN-inspired activation layer** spreads activation through weighted associations so related knowledge can surface even when the wording differs.
 
-It looks like a knowledge base. Underneath: server-side ACL prefiltering, per-turn distillation, evidence-gated publishing, version rollback, observation windows, a publish circuit breaker, retrieval-index reconciliation and an append-only audit trail.
+It looks like a knowledge base. Underneath: server-side ACL prefiltering, per-turn distillation, evidence-gated publishing, versioned LLM-Wiki history, observation windows, a publish circuit breaker, retrieval-index reconciliation and an append-only audit trail.
 
 **Any agent joins. Anything worth remembering converges.**
 
@@ -61,7 +61,7 @@ It looks like a knowledge base. Underneath: server-side ACL prefiltering, per-tu
 - ✅ You want **one permissioned memory** shared by Claude Code, Codex, DeepSeek Harness and other MCP clients
 - ✅ You need **evidence**: the page, sheet, cell or segment behind a conclusion, not just an answer
 - ✅ You need **central ACL, role, scope and audit control** instead of handing every agent broad credentials
-- ✅ You want agents to **auto-publish knowledge** — but only behind a quality gate, observation window and rollback
+- ✅ You want agents to **auto-publish knowledge** — but only behind a quality gate, observation window and circuit breaker
 - ✅ You want **related knowledge to surface** even when a query does not match its wording
 - ✅ You prefer **one self-hosted service** with embedded stores over a pile of external infrastructure
 
@@ -101,11 +101,11 @@ Checks required fields, owner, evidence, confidence, secrets, high-risk topics a
 <tr>
 <td align="center">
 <h3>📚 Git-backed LLM-Wiki</h3>
-Published knowledge is stored as versioned nodes in a bare Git repository. History, current content and rollback are first-class operations, not afterthoughts.
+Published knowledge is stored as versioned nodes in a bare Git repository. History and current content are first-class operations, not afterthoughts (library-level rollback exists; the HTTP/UI entry is not exposed yet).
 </td>
 <td align="center">
 <h3>⏳ Observation window &amp; lifecycle</h3>
-<code>provisional → observed → active</code> with scheduled promotion after the observation window. Expiry is evaluated by the gate; corrections and rollback keep version history.
+<code>provisional → observed → active</code> with scheduled promotion after the observation window. Expiry is evaluated by the gate; corrections keep version history.
 </td>
 <td align="center">
 <h3>🔐 Identity, ACL &amp; audit</h3>
@@ -138,7 +138,7 @@ HTTP, MCP, admin UI and background jobs live in one Go binary. SQLite and snapsh
 | ❌ Documents and decisions are scattered; keyword search misses paraphrases.                                       | ✅ Docling chunks feed hybrid vector + full-text retrieval behind one MCP call.                                    |
 | ❌ Answers point at a whole document, not at the page or cell that supports them.                                  | ✅ Evidence locators travel with knowledge; candidates without evidence stay provisional.                          |
 | ❌ Broad shared credentials mean every agent can read everything.                                                  | ✅ API keys are bound to roles, scopes and ACL policies; filtering happens server-side before results return.        |
-| ❌ Auto-publishing fills the wiki with low-quality items and has no undo.                                         | ✅ A quality gate, review tickets, observation window, circuit breaker and version rollback put brakes on publication. |
+| ❌ Auto-publishing fills the wiki with low-quality items and has no undo.                                         | ✅ A quality gate, review tickets, observation window, circuit breaker and failed-publish rollback put brakes on publication. |
 | ❌ "Who changed this?" requires digging through logs or guessing.                                                 | ✅ Admin actions, key changes, reviews, publishes and MCP calls leave an append-only audit trail.                   |
 | ❌ Retrieval and published knowledge drift apart; a failed import leaves partial index entries behind.             | ✅ Import jobs are atomic, the scheduler retries failures, and periodic reconciliation detects index drift.          |
 
@@ -151,7 +151,7 @@ HTTP, MCP, admin UI and background jobs live in one Go binary. SQLite and snapsh
 | **Shared knowledge, not shared transcripts.** | SEAN keeps distilled conclusions and evidence, not raw agent conversations. Agents query explicitly; nothing is injected into a prompt automatically. |
 | **Evidence or it stays provisional.** | A candidate without a reference or quote fails the quality gate. Evidence is part of the knowledge record, not an optional add-on. |
 | **Permissions before retrieval.**    | API key → role + scopes → ACL policy → server-side filter. The vector search never sees resources outside the caller's scope. |
-| **Auto-publish with a brake.**       | The default path is agent-driven publication, but the gate, human-review tickets, observation window, circuit breaker and Git rollback are all part of that path. |
+| **Auto-publish with a brake.**       | The default path is agent-driven publication, but the gate, human-review tickets, observation window, circuit breaker and failed-publish rollback are all part of that path. |
 | **Observation before commitment.**   | Accepted knowledge can enter an observation window first and be promoted by a scheduled job; expiry is checked before it can be published. |
 | **Association beside similarity.**   | Hybrid retrieval fuses vector and BM25 scores with optional SNN activation over a weighted knowledge graph; scope-aware config and traces make the behaviour inspectable. |
 | **One memory, many agent tools.**    | MCP over Streamable HTTP or stdio, plus HTTP event/import APIs, all share the same identity, ACL and audit model. |
@@ -240,14 +240,14 @@ Port assignments:
 </td>
 <td>
 
-**Distillation &amp; quality gate** — turn-event idempotency, per-session quiet watermark, merge window, daily LLM quota with deterministic fallback, quality checks, review tickets, circuit breaker and rollback.
+**Distillation &amp; quality gate** — turn-event idempotency, per-session quiet watermark, merge window, daily LLM quota with deterministic fallback, quality checks, review tickets, circuit breaker and failed-publish rollback.
 
 </td>
 </tr>
 <tr>
 <td>
 
-**LLM-Wiki &amp; lifecycle** — bare Git store with publish / read / log / rollback; `provisional → observed → active` lifecycles, observation-window promotion, expiry and knowledge versioning.
+**LLM-Wiki &amp; lifecycle** — bare Git store with publish / read / log (library-level rollback exists; HTTP/UI entry not exposed yet); `provisional → observed → active` lifecycles, observation-window promotion and knowledge versioning.
 
 </td>
 <td>
@@ -278,7 +278,7 @@ Port assignments:
 | ------------------------------ | ------------------------------------------------------------------------------------------- |
 | **Not a chat transcript archive.** | SEAN stores distilled knowledge and evidence, never raw agent sessions; there is no session replay. |
 | **Not an agent framework.**    | It does not tell an agent how to reason. It provides memory, retrieval, permissions, publishing and audit around any MCP client. |
-| **Not a static RAG demo.**     | Knowledge has an origin, an owner, an ACL, evidence, a confidence, a version, a lifecycle and a rollback path. |
+| **Not a static RAG demo.**     | Knowledge has an origin, an owner, an ACL, evidence, a confidence, a version and a lifecycle. |
 | **Not a workflow suite yet.**  | The FDE engineering-analysis and five delivery workflows, code index, `search_code` and `analyze_change_impact` are M2 work. |
 | **Not an automatic prompt injector.** | Agents query SEAN when they need memory; nothing is silently injected into their context. |
 | **Not a distributed cluster.** | M1 is one application container with embedded storage and a local Python worker. |
@@ -656,7 +656,7 @@ CI runs Go formatting, `go vet` and `go test`; the Python worker smoke job runs 
 No. It stores distilled conclusions, knowledge candidates and source evidence. Raw agent conversations are not persisted or replayed.
 
 **How is this different from a vector database?**
-A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence, quality gating, lifecycle states, versioned publication, rollback and audit around the retrieval step.
+A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence, quality gating, lifecycle states, versioned publication and audit around the retrieval step.
 
 **What actually gets auto-published?**
 A candidate must pass the automatic quality gate (fields, owner, evidence, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the circuit breaker.
@@ -722,8 +722,8 @@ S.E.A.N/
 
 - ✅ **M1.0 Service foundation** — API-key auth, Argon2id, Casbin roles/scopes, ACL policies, admin sessions, append-only audit, lifecycle and workflow state machines, persistent scheduler with retry/backoff and stale-run recovery
 - ✅ **M1.1 Evidence ingestion & retrieval** — Docling parsing (PDF / Office / images / audio), page / sheet / segment locators, chunking; LanceDB vector + full-text hybrid retrieval; `search_knowledge`
-- ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and rollback; DSH turn-end hook for automatic per-session capture
-- ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log / rollback, retrieval-index reconciliation
+- ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and failed-publish rollback; DSH turn-end hook for automatic per-session capture
+- ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log (library-level rollback; no HTTP/UI entry yet), retrieval-index reconciliation
 - ✅ **M1.4 SNN activation layer** — weighted graph, seed propagation with decay and threshold, per-scope settings, switchable fallback, self-reinforcement guard, trace persistence (path/duration/weight version, 7-day retention), 60s hot-cache TTL, Hebbian co-occurrence learning with 30-day decay, weight-snapshot versioning, in-memory cache + DB adjacency + snapshot
 - ✅ **M1.5 Web admin console** — fluid full-width layout; 12-column runtime monitor dashboard with LLM-Wiki and provider metrics; model-provider and storage configuration cards; sources, API keys, ACLs, knowledge, LLM-Wiki browser, review, audit and the Agent integration guide
 - ✅ **Operations hardening** — Prometheus `/metrics`, Docker / Compose, CI, schema versioning and legacy SQLite migration
@@ -735,6 +735,7 @@ S.E.A.N/
 
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
+- Wiki rollback exists at the library level and in tests but has no HTTP/UI entry yet; conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are not implemented yet.
 - Hebbian co-occurrence learning (`implicit_cooccur` edges, capped at 0.9, 30-day decay) is implemented. Explicit-link sources beyond ingestion similarity (Ontology / Wiki links / parent-child), adoption-feedback learning and low-confidence down-weighting are still future work.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) but the live PostgreSQL path is not part of the GitHub CI matrix.

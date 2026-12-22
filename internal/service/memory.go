@@ -461,6 +461,15 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if len(vec64) == 0 {
 		return s.failDistill(ctx, task, errors.New("embedding returned an empty vector"))
 	}
+	// R-03: semantic dedup on the distillation path (same scope, cosine threshold).
+	if dup, err := s.findNearDuplicate(ctx, projectID, knDomain, key.ACLPolicyID, k.Summary, vec64); err == nil && dup != nil {
+		_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
+		task.Status = "done"
+		task.UpdatedAt = domain.Now()
+		_ = s.St.UpdateDistillationTask(ctx, task)
+		_ = s.audit(ctx, "system", "distill_duplicate", "distillation_task", task.ID, "", "allow", fmt.Sprintf("duplicate of %s turns=%d..%d", dup.ID, firstSeq, lastSeq))
+		return nil
+	}
 	vec := make([]float32, len(vec64))
 	for i := range vec64 {
 		vec[i] = float32(vec64[i])

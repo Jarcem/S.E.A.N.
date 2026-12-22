@@ -60,14 +60,39 @@ func TestDefaultParams(t *testing.T) {
 	if p.MaxHops != 4 {
 		t.Errorf("default max hops = %v, want 4", p.MaxHops)
 	}
-	if p.Threshold != 0.6 {
-		t.Errorf("default threshold = %v, want 0.6", p.Threshold)
+	if p.Threshold != 0.35 {
+		t.Errorf("default threshold = %v, want 0.35", p.Threshold)
 	}
 	if p.EdgeScale != 0.4 {
 		t.Errorf("default edge scale = %v, want 0.4", p.EdgeScale)
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("DefaultParams().Validate() = %v, want nil", err)
+	}
+}
+
+func TestDefaultParamsSingleHopReachable(t *testing.T) {
+	p := activation.DefaultParams()
+	if !p.SingleHopReachable() {
+		t.Fatalf("default params must be single-hop reachable: threshold=%v limit=%v", p.Threshold, p.Alpha*activation.NormalizeWeight(activation.DefaultExplicitWeight, p.EdgeScale))
+	}
+	if p.ReachabilityWarning() != "" {
+		t.Fatalf("default params warning = %q, want empty", p.ReachabilityWarning())
+	}
+	if activation.DefaultThreshold >= activation.DefaultAlpha*activation.NormalizeWeight(activation.DefaultExplicitWeight, activation.DefaultEdgeScale) {
+		t.Fatal("invariant violated: DefaultThreshold must be < DefaultAlpha*NormalizeWeight(0.8, DefaultEdgeScale)")
+	}
+}
+
+func TestReachabilityWarning(t *testing.T) {
+	if w := (activation.Params{Alpha: 0.6, Threshold: 0.6, EdgeScale: 0.4}).ReachabilityWarning(); w == "" {
+		t.Fatal("threshold >= alpha should warn")
+	}
+	if w := (activation.Params{Alpha: 0.6, Threshold: 0.5, EdgeScale: 0.4}).ReachabilityWarning(); w == "" {
+		t.Fatal("threshold 0.5 should warn (single 0.8 edge contributes 0.40)")
+	}
+	if w := (activation.Params{Alpha: 0.6, Threshold: 0.35, EdgeScale: 0.4}).ReachabilityWarning(); w != "" {
+		t.Fatalf("threshold 0.35 should not warn, got %q", w)
 	}
 }
 

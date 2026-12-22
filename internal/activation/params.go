@@ -17,9 +17,15 @@ const (
 	// DefaultMaxHops is the default maximum number of propagation hops.
 	DefaultMaxHops = 4
 	// DefaultThreshold is the default activation threshold τ_a.
-	DefaultThreshold = 0.6
+	// R-01 lowers it from 0.6 to 0.35 so a single explicit 0.8 edge lights its
+	// neighbor (0.40 > 0.35) instead of leaving a structural single-hop dead zone.
+	DefaultThreshold = 0.35
 	// DefaultEdgeScale is the default edge-weight normalization factor c.
 	DefaultEdgeScale = 0.4
+
+	// DefaultExplicitWeight is the explicit import-similarity edge weight that
+	// the single-hop reachability invariant is defined against (design §4.2).
+	DefaultExplicitWeight = 0.8
 
 	// MinMaxHops and MaxMaxHops bound Params.MaxHops.
 	MinMaxHops = 1
@@ -45,7 +51,7 @@ type Params struct {
 	EdgeScale float64
 }
 
-// DefaultParams returns the design defaults: α=0.6, n=4, τ_a=0.6, c=0.4.
+// DefaultParams returns the design defaults: α=0.6, n=4, τ_a=0.35, c=0.4.
 func DefaultParams() Params {
 	return Params{
 		Alpha:     DefaultAlpha,
@@ -89,4 +95,25 @@ func NormalizeWeight(weight, edgeScale float64) float64 {
 		return 0
 	}
 	return w
+}
+
+// SingleHopReachable reports whether one default explicit edge (weight 0.8)
+// can light a neighbor under these params. The activation contribution of a
+// single edge is α·w', and the threshold must be strictly below it (design §4.2).
+func (p Params) SingleHopReachable() bool {
+	return p.Threshold < p.Alpha*NormalizeWeight(DefaultExplicitWeight, p.EdgeScale)
+}
+
+// ReachabilityWarning returns a human-readable configuration warning when the
+// current parameters cannot light a neighbor from a single explicit edge, or
+// an empty string when single-hop reachability holds. It is a warning, not a
+// hard rejection (design §4.2).
+func (p Params) ReachabilityWarning() string {
+	if p.Threshold >= p.Alpha {
+		return "activation_threshold >= alpha: a single edge can never light a neighbor; only multi-path summation can activate"
+	}
+	if p.Threshold >= p.Alpha*NormalizeWeight(DefaultExplicitWeight, p.EdgeScale) {
+		return "with explicit edge weight 0.8, a single edge cannot light a neighbor (threshold too high)"
+	}
+	return ""
 }

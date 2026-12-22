@@ -8,6 +8,8 @@ type ActivationConfig struct {
 	MaxHops                int     `json:"max_hops"`
 	Threshold              float64 `json:"activation_threshold"`
 	EdgeScale              float64 `json:"edge_weight_scale"`
+	SingleHopReachable     bool    `json:"single_hop_reachable"`
+	ReachabilityWarning    string  `json:"reachability_warning,omitempty"`
 	SelfReinforcementGuard bool    `json:"self_reinforcement_guard"`
 	TraceEnabled           bool    `json:"trace_enabled"`
 	Params                 string  `json:"params"`

@@ -261,6 +261,15 @@ func (s *Server) activationScope(r *http.Request) (string, string) {
 	}
 	return qt, qid
 }
+
+// enrichActivation computes the derived single-hop reachability fields for an
+// activation config before it is serialized (they are not persisted columns).
+func (s *Server) enrichActivation(c *domain.ActivationConfig) {
+	ap := activation.Params{Alpha: c.Alpha, MaxHops: c.MaxHops, Threshold: c.Threshold, EdgeScale: c.EdgeScale}
+	c.SingleHopReachable = ap.SingleHopReachable()
+	c.ReachabilityWarning = ap.ReachabilityWarning()
+}
+
 func (s *Server) handleGetActivation(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	qt, qid := s.activationScope(r)
 	c, err := s.St.GetActivationConfig(r.Context(), qt, qid)
@@ -271,6 +280,7 @@ func (s *Server) handleGetActivation(w http.ResponseWriter, r *http.Request, p a
 		writeError(w, err)
 		return
 	}
+	s.enrichActivation(&c)
 	writeJSON(w, 200, c)
 }
 func (s *Server) handleSetActivation(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -331,6 +341,7 @@ func (s *Server) handleSetActivation(w http.ResponseWriter, r *http.Request, p a
 	c.Version++
 	c.UpdatedBy = p.Subject()
 	c.UpdatedAt = domain.Now()
+	s.enrichActivation(&c)
 	if err := s.St.UpdateActivationConfig(r.Context(), c); err != nil {
 		writeError(w, err)
 		return

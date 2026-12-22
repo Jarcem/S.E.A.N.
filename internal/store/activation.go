@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jarcem/S.E.A.N/internal/activation"
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
@@ -81,7 +82,7 @@ func (s *Store) EnsureActivationConfig(ctx context.Context, scopeType, scopeID s
 		return c, err
 	}
 	now := domain.Now()
-	_, err = s.exec(ctx, "INSERT INTO activation_config("+activationCfgCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", scopeType, scopeID, 1, 0.6, 4, 0.6, 0.4, 1, 0, "{}", 1, "system", now)
+	_, err = s.exec(ctx, "INSERT INTO activation_config("+activationCfgCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", scopeType, scopeID, 1, activation.DefaultAlpha, activation.DefaultMaxHops, activation.DefaultThreshold, activation.DefaultEdgeScale, 1, 0, "{}", 1, "system", now)
 	if err != nil {
 		return c, fmt.Errorf("insert activation config: %w", err)
 	}

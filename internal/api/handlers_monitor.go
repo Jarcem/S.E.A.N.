@@ -119,12 +119,15 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	// SNN activation configuration, graph size and recent traces.
 	act := map[string]any{}
 	if acfg, err := s.St.GetActivationConfig(ctx, "global", "global"); err == nil {
+		s.enrichActivation(&acfg)
 		act["enabled"] = acfg.Enabled
 		act["alpha"] = acfg.Alpha
 		act["max_hops"] = acfg.MaxHops
 		act["activation_threshold"] = acfg.Threshold
 		act["edge_weight_scale"] = acfg.EdgeScale
 		act["self_reinforcement_guard"] = acfg.SelfReinforcementGuard
+		act["single_hop_reachable"] = acfg.SingleHopReachable
+		act["reachability_warning"] = acfg.ReachabilityWarning
 	}
 	nodes, _ := s.St.CountActivationNodes(ctx)
 	edges, _ := s.St.CountActivationEdges(ctx)

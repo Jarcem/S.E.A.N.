@@ -125,6 +125,16 @@ func (s *Store) FindDistillationTask(ctx context.Context, sessionID string, turn
 	return t, err
 }
 
+// ClaimDistillationTask atomically moves a pending distillation task to running.
+// It returns false when another worker already claimed it or it is not pending.
+func (s *Store) ClaimDistillationTask(ctx context.Context, id string) (bool, error) {
+	res, err := s.exec(ctx, "UPDATE distillation_task SET status='running', updated_at=? WHERE id=? AND status='pending'", domain.Now(), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
 func (s *Store) UpdateDistillationTask(ctx context.Context, t domain.DistillationTask) error {
 	_, err := s.exec(ctx, "UPDATE distillation_task SET status=?, error_message=?, updated_at=? WHERE id=?", t.Status, t.ErrorMessage, t.UpdatedAt, t.ID)
 	return err

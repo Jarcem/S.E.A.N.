@@ -278,22 +278,39 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if err != nil {
 		return err
 	}
-	if task.Status == "done" || task.Status == "running" {
+	if task.Status == "done" {
+		return nil
+	}
+	claimed, err := s.St.ClaimDistillationTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		// Another worker owns this task (or it completed concurrently).
 		return nil
 	}
 	task.Status = "running"
 	task.ErrorMessage = ""
 	task.UpdatedAt = domain.Now()
-	if err := s.St.UpdateDistillationTask(ctx, task); err != nil {
-		return err
-	}
 	tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq)
 	if err != nil {
 		return s.failDistill(ctx, task, err)
 	}
-	if state, ok, err := s.St.GetSessionState(ctx, task.SessionID); err != nil {
+	dcc, dccErr := s.LoadDistillConsistencyConfig(ctx)
+	if dccErr != nil {
+		dcc = DefaultDistillConsistencyConfig()
+	}
+	gapPolicy := dcc.GapPolicy
+	state, stateOK, err := s.St.GetSessionState(ctx, task.SessionID)
+	if err != nil {
 		return s.failDistill(ctx, task, err)
-	} else if ok && task.TurnSeq <= state.LastDistilledTurn {
+	}
+	watermark := 0
+	if stateOK {
+		watermark = state.LastDistilledTurn
+	}
+	if stateOK && task.TurnSeq <= watermark {
+		_ = s.audit(ctx, "system", "late_turn_ignored", "turn_conclusion", task.SessionID, "", "allow", fmt.Sprintf("turn_seq=%d <= watermark=%d", task.TurnSeq, watermark))
 		task.Status = "done"
 		task.UpdatedAt = domain.Now()
 		_ = s.St.UpdateDistillationTask(ctx, task)
@@ -328,25 +345,6 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			}
 		}
 	}
-	// R-09: explicit turn_seq gap policy — skip and audit the missing sequence(s).
-	if len(turns) > 1 {
-		minSeq, maxSeq := turns[0].TurnSeq, turns[0].TurnSeq
-		seen := map[int]bool{}
-		for _, t := range turns {
-			seen[t.TurnSeq] = true
-			if t.TurnSeq < minSeq {
-				minSeq = t.TurnSeq
-			}
-			if t.TurnSeq > maxSeq {
-				maxSeq = t.TurnSeq
-			}
-		}
-		for seq := minSeq; seq <= maxSeq; seq++ {
-			if !seen[seq] {
-				_ = s.audit(ctx, "system", "turn_seq_gap", "turn_conclusion", task.SessionID, "", "allow", fmt.Sprintf("missing turn_seq=%d (skip)", seq))
-			}
-		}
-	}
 	var contents, digests []string
 	for _, t := range turns {
 		c := strings.TrimSpace(t.Content)
@@ -366,8 +364,29 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return s.failDistill(ctx, task, errors.New("turn conclusion has no content to distill"))
 	}
 	lastSeq := turns[len(turns)-1].TurnSeq
+	firstSeq := turns[0].TurnSeq
+	// R-09: audit boundary turn_seq gaps (from watermark+1 through lastSeq).
+	seenSeq := map[int]bool{}
+	for _, t := range turns {
+		seenSeq[t.TurnSeq] = true
+	}
+	for seq := watermark + 1; seq <= lastSeq; seq++ {
+		if !seenSeq[seq] {
+			_ = s.audit(ctx, "system", "turn_seq_gap", "turn_conclusion", task.SessionID, "", "allow", fmt.Sprintf("missing turn_seq=%d (gap_policy=%s)", seq, gapPolicy))
+		}
+	}
 	now := domain.Now()
-	kID := domain.NewID("k")
+	// Deterministic id so a task retry reuses the same knowledge and never inserts
+	// a duplicate row after a crash between save and watermark commit.
+	kID := "k" + sha256Hex([]byte(fmt.Sprintf("%s|%d|%d|%s", task.SessionID, firstSeq, lastSeq, digest)))[:20]
+	if existing, err := s.St.GetKnowledge(ctx, kID); err == nil {
+		_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
+		task.Status = "done"
+		task.UpdatedAt = domain.Now()
+		_ = s.St.UpdateDistillationTask(ctx, task)
+		_ = s.audit(ctx, "system", "distill_retry_dedup", "distillation_task", task.ID, "", "allow", fmt.Sprintf("knowledge=%s turns=%d..%d", existing.ID, firstSeq, lastSeq))
+		return nil
+	}
 	title := truncateRunes(strings.ReplaceAll(strings.TrimSpace(digest), "\n", " "), 200)
 	if title == "" {
 		title = "会话结论"

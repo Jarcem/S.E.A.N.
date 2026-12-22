@@ -6,6 +6,7 @@
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
   <a href="#architecture"><strong>Architecture</strong></a> &middot;
+  <a href="#admin-console"><strong>Admin console</strong></a> &middot;
   <a href="#attach-agents-mcp"><strong>MCP Agents</strong></a> &middot;
   <a href="#http-api"><strong>HTTP API</strong></a> &middot;
   <a href="#roadmap"><strong>Development Progress</strong></a> &middot;
@@ -114,7 +115,7 @@ Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL p
 <tr>
 <td align="center">
 <h3>🖥️ Embedded admin console</h3>
-No build step, no CDN: live monitor, sources, API keys, ACLs, knowledge, LLM-Wiki content browser with version history, review, configuration, audit, and an Agent integration guide — all served from the Go binary.
+No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
 </td>
 <td align="center">
 <h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
@@ -258,7 +259,7 @@ Port assignments:
 <tr>
 <td>
 
-**Admin console** — embedded HTML/CSS/JS: live runtime monitor, sources, API keys, ACLs, knowledge, review, configuration, audit and the Agent integration guide.
+**Admin console** — embedded HTML/CSS/JS with a fluid full-width layout: 12-column runtime monitor dashboard (service/provider strip, KPIs, distributions, SNN, gate, budget, governance, traces, audit), model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki browser, review and the Agent integration guide.
 
 </td>
 <td>
@@ -372,6 +373,32 @@ POST /api/events/turn-concluded
   → LLM-Wiki commit + retrieval index update
   → another agent calls search_knowledge and reuses it
 ```
+
+## Admin console
+
+Open `http://localhost:8000/admin/` and sign in with the bootstrap admin key. The console is a single embedded page with a **fluid, full-width layout**: the left navigation stays sticky while the main area uses the available viewport.
+
+Tabs: **Monitor**, **Agent guide**, **Sources**, **Knowledge**, **LLM-Wiki**, **Review**, **API keys**, **ACL policies**, **Configuration**, **Audit**.
+
+### Runtime monitor
+
+The monitor is a 12-column dashboard refreshed every 15 seconds:
+
+- **Service strip** — state, database / search backend, schema version, worker health, uptime, version, and the active embedding / LLM providers.
+- **Key metrics** — MCP search / propose calls and errors, HTTP requests, knowledge count, open reviews, observation window, imports, scheduler queue, API keys.
+- **Knowledge and queues** — knowledge by status / domain / project; import and scheduler job status.
+- **SNN activation** — global α, max hops, threshold, edge scale, graph nodes / edges and self-reinforcement guard.
+- **Quality gate and budget** — circuit-breaker rate and daily LLM distillation usage.
+- **Governance** — LLM-Wiki node count, open reviews, observation due, API key status, remaining distillations.
+- **Reconciliation, activation traces, recent audit** — last index reconcile, recent trace metadata (path, duration, weight version), audit timeline.
+
+On wide screens cards span a 12-column grid; below 1220px it falls back to two columns and below 1020px to one.
+
+### Configuration cards
+
+- **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; changes take effect after restart (embedding model/dimension changes also need a re-index).
+- **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; changes take effect after restart. Switching the database backend does **not** migrate existing data; changing the search backend or LanceDB path requires a re-index.
+- **MVP / activation** — weights, thresholds, windows, daily distillation limit and SNN settings; saved changes take effect immediately, are versioned and audited.
 
 <br/>
 
@@ -637,6 +664,12 @@ A candidate must pass the automatic quality gate (fields, owner, evidence, confi
 **What happens without an LLM or embedding provider?**
 Distillation falls back to deterministic extraction, and embeddings fall back to a development hash embedder. This keeps tests and local demos working; configure `LLM_API_BASE` / `EMBEDDING_API_BASE` for semantic quality.
 
+**What does the daily distillation monitor show?**
+It shows the daily LLM distillation quota for the UTC day: used, limit (default 160, editable in Configuration) and remaining. Only actual LLM distillation calls consume the quota; when it is exhausted the pipeline falls back to deterministic extraction. While no LLM is configured the counter stays at 0.
+
+**When does distillation run?**
+It is event-driven, not periodic. Each `POST /api/events/turn-concluded` (or the DSH turn-end hook) enqueues a distillation job that the scheduler picks up on its 1-second scan. Adjacent turns from the same session within `merge_window_seconds` (currently 60s) can be merged into one distillation. `propose_knowledge` bypasses distillation and goes straight to the quality gate.
+
 **Which databases are supported?**
 SQLite by default, PostgreSQL optionally. Both use the same portable schema. `SEARCH_BACKEND=lancedb` is the M1 production path; `embedded` is a development fallback.
 
@@ -670,14 +703,17 @@ S.E.A.N/
 ├─ python/
 │  ├─ sean_worker/           Docling + LanceDB worker
 │  └─ tests/                 worker smoke/unit tests + fake Docling
-├─ scripts/                  Windows D-drive dev helpers (env, PostgreSQL)
+├─ scripts/                  detached start/stop scripts + Windows D-drive dev helpers
+├─ integrations/
+│  └─ dsh-turn-hook/         DSH Host plugin: automatic turn-end capture via /api/events/turn-concluded
 ├─ .github/workflows/ci.yml  Go + Python worker CI
 ├─ .env.example
 ├─ docker-compose.yml
 ├─ Dockerfile
 ├─ Makefile
 ├─ requirements.txt
-└─ README.md
+├─ README.md
+└─ README.zh-CN.md
 ```
 
 <br/>
@@ -689,7 +725,7 @@ S.E.A.N/
 - ✅ **M1.2 Distillation & quality gate** — `POST /api/events/turn-concluded`, idempotent events, per-session watermark, merge window, LLM distillation with daily quota + deterministic fallback, seven-category quality gate, review tickets, circuit breaker and rollback; DSH turn-end hook for automatic per-session capture
 - ✅ **M1.3 Knowledge lifecycle** — `provisional → observed → active`, observation-window promotion, expiry, versions and corrections, Git-backed LLM-Wiki publish / log / rollback, retrieval-index reconciliation
 - ✅ **M1.4 SNN activation layer** — weighted graph, seed propagation with decay and threshold, per-scope settings, switchable fallback, self-reinforcement guard, trace persistence (path/duration/weight version, 7-day retention), 60s hot-cache TTL, Hebbian co-occurrence learning with 30-day decay, weight-snapshot versioning, in-memory cache + DB adjacency + snapshot
-- ✅ **M1.5 Web admin console** — runtime monitor, sources, API keys, ACLs, knowledge, review, configuration, audit and the Agent integration guide
+- ✅ **M1.5 Web admin console** — fluid full-width layout; 12-column runtime monitor dashboard with LLM-Wiki and provider metrics; model-provider and storage configuration cards; sources, API keys, ACLs, knowledge, LLM-Wiki browser, review, audit and the Agent integration guide
 - ✅ **Operations hardening** — Prometheus `/metrics`, Docker / Compose, CI, schema versioning and legacy SQLite migration
 - ⚪ **M2** — lightweight code index, `search_code`, `analyze_change_impact`, engineering change analysis; the five FDE workflows (R&amp;D analysis, delivery prep, implementation, after-sales, retrospective)
 - ⚪ **M3+** — enterprise communication connectors, Ontology, chat archive / review, AGI customer-service persona, SSO, complex code graph, GNN and Reverie cyclic activation
@@ -699,7 +735,7 @@ S.E.A.N/
 
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
-- Activation edges are seeded from ingestion similarity. Online Hebbian weight learning is not enabled in M1.
+- Hebbian co-occurrence learning (`implicit_cooccur` edges, capped at 0.9, 30-day decay) is implemented. Explicit-link sources beyond ingestion similarity (Ontology / Wiki links / parent-child), adoption-feedback learning and low-confidence down-weighting are still future work.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) but the live PostgreSQL path is not part of the GitHub CI matrix.
 - Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.

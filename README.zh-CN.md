@@ -6,6 +6,7 @@
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
   <a href="#architecture"><strong>架构</strong></a> &middot;
+  <a href="#管理控制台"><strong>管理控制台</strong></a> &middot;
   <a href="#attach-agents-mcp"><strong>Agent 接入</strong></a> &middot;
   <a href="#http-api"><strong>HTTP API</strong></a> &middot;
   <a href="#roadmap"><strong>开发进度</strong></a> &middot;
@@ -114,7 +115,7 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：运行监控、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核、配置、审计与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
@@ -258,7 +259,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td>
 
-**管理控制台** — 内嵌 HTML/CSS/JS：实时运行监控、资料导入、API Key、ACL、知识、复核、配置、审计与 Agent 接入指南。
+**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：12 列运行监控仪表盘（服务/模型提供方状态条、KPI、分布、SNN、熔断、预算、治理概览、traces、审计），模型配置与存储配置卡片，资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核与 Agent 接入指南。
 
 </td>
 <td>
@@ -372,6 +373,32 @@ POST /api/events/turn-concluded
   → LLM-Wiki 提交 + 检索索引更新
   → 另一个 Agent 调用 search_knowledge 并复用
 ```
+
+## 管理控制台
+
+打开 `http://localhost:8000/admin/`，用 bootstrap 管理 Key 登录。控制台是一个内嵌单页应用，采用**流式全宽布局**：左侧导航保持 sticky，主区域充分利用可视范围。
+
+标签页：**运行监控**、**Agent 接入**、**资料导入**、**知识**、**LLM-Wiki**、**复核**、**API Key**、**权限策略**、**配置**、**审计**。
+
+### 运行监控
+
+监控页是 12 列仪表盘，每 15 秒自动刷新：
+
+- **服务状态条** — 运行状态、数据库 / 检索引擎、Schema 版本、Worker 健康、运行时长、版本，以及当前 Embedding / LLM 提供方。
+- **关键指标** — MCP 检索 / 提案调用与错误、HTTP 请求、知识数、待复核、观察期、导入任务、调度队列、API Key。
+- **知识与队列** — 知识按状态 / 知识域 / 项目分布；导入任务与调度任务状态。
+- **SNN 激活层** — 全局 α、最大跳数、阈值、边权归一化、图节点 / 边数与自强化保护。
+- **质量门与预算** — 熔断器状态与每日 LLM 提炼额度使用情况。
+- **治理概览** — LLM-Wiki 节点数、待复核、观察期到期、API Key 状态、今日剩余提炼次数。
+- **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
+
+宽屏下卡片按 12 列网格铺排；低于 1220px 回退为两列，低于 1020px 回退为单列。
+
+### 配置卡片
+
+- **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；修改后需重启生效（Embedding 模型 / 维度变更还需重建索引）。
+- **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；修改后需重启生效。**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建索引。
+- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼上限与 SNN 参数；保存后即时生效并记版本与审计。
 
 <br/>
 
@@ -637,6 +664,12 @@ CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通�
 **没有 LLM 或 Embedding 提供方会怎样？**
 提炼回退到确定性提取，Embedding 回退到开发用哈希嵌入。这样测试和本地演示仍可运行；要获得语义质量，请配置 `LLM_API_BASE` / `EMBEDDING_API_BASE`。
 
+**「每日提炼次数」监控的是什么？**
+它监控 UTC 自然日内的 LLM 提炼额度：已用、上限（默认 160，可在「配置」调整）与剩余。只有实际发起 LLM 提炼调用才占用额度；额度用完后回退为本地确定性提取。未配置 LLM 时该计数保持为 0。
+
+**提炼什么时候触发、多久一次？**
+提炼不是定时批量跑，而是事件驱动：每次 `POST /api/events/turn-concluded`（或 DSH 的 `turn/end` 钩子）会立即入队一个 distillation 任务，调度器每秒扫描执行。同一 session 相邻轮次在 `merge_window_seconds`（当前 60s）内可合并提炼。`propose_knowledge` 不经过提炼，直接进入质量门。
+
 **支持哪些数据库？**
 默认 SQLite，可选 PostgreSQL，二者共用同一套可移植 schema。`SEARCH_BACKEND=lancedb` 是 M1 生产路径；`embedded` 只是开发回退。
 
@@ -670,14 +703,17 @@ S.E.A.N/
 ├─ python/
 │  ├─ sean_worker/           Docling + LanceDB Worker
 │  └─ tests/                 Worker smoke/unit 测试与 fake Docling
-├─ scripts/                  Windows D 盘开发辅助脚本（环境、PostgreSQL）
+├─ scripts/                  脱离进程的启停脚本 + Windows D 盘开发辅助脚本（环境、PostgreSQL）
+├─ integrations/
+│  └─ dsh-turn-hook/         DSH 宿主插件：自动提交每轮结论到 /api/events/turn-concluded
 ├─ .github/workflows/ci.yml  Go + Python Worker CI
 ├─ .env.example
 ├─ docker-compose.yml
 ├─ Dockerfile
 ├─ Makefile
 ├─ requirements.txt
-└─ README.md
+├─ README.md
+└─ README.zh-CN.md
 ```
 
 <br/>
@@ -686,10 +722,10 @@ S.E.A.N/
 
 - ✅ **M1.0 服务基座** — API Key 认证、Argon2id、Casbin 角色/scopes、ACL 策略、管理员会话、只追加审计、生命周期与流程状态机、持久化调度器（重试/退避、陈旧 running 恢复）
 - ✅ **M1.1 带证据的资料导入与检索** — Docling 解析（PDF / Office / 图片 / 音频）、页码 / 工作表 / 片段定位、分块；LanceDB 向量 + 全文混合检索；`search_knowledge`
-- ✅ **M1.2 提炼与质量门** — `POST /api/events/turn-concluded`、幂等事件、每会话水位、合并窗口、LLM 提炼与每日配额 + 确定性回退、七类质量检查、复核工单、熔断与回滚
+- ✅ **M1.2 提炼与质量门** — `POST /api/events/turn-concluded`、幂等事件、每会话水位、合并窗口、LLM 提炼与每日配额 + 确定性回退、七类质量检查、复核工单、熔断与回滚；DSH 会话结束钩子实现自动按会话捕获
 - ✅ **M1.3 知识生命周期** — `provisional → observed → active`、观察期晋升、有效期、版本与纠错、Git 化 LLM-Wiki 的发布 / 日志 / 回滚、检索索引对账
 - ✅ **M1.4 SNN 激活层** — 加权图、带衰减与阈值的种子传播、按 scope 配置、可关闭回退、自强化保护、trace 持久化（路径/耗时/权重版本、7 天留存）、60s 热缓存 TTL、Hebbian 共现学习与 30 天衰减、权重快照版本化、内存缓存 + DB 邻接表 + 快照
-- ✅ **M1.5 Web 管理控制台** — 运行监控、资料导入、API Key、ACL、知识、复核、配置、审计与 Agent 接入指南
+- ✅ **M1.5 Web 管理控制台** — 流式全宽布局；12 列运行监控仪表盘（含 LLM-Wiki 与模型提供方指标）；模型配置与存储配置卡片；资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核、审计与 Agent 接入指南
 - ✅ **运维加固** — Prometheus `/metrics`、Docker / Compose、CI、schema 版本化及旧 SQLite 迁移
 - ⚪ **M2** — 轻量代码索引、`search_code`、`analyze_change_impact`、工程变更分析；FDE 五条工作流（研发工程分析、交付准备、实施执行、售后处置、复盘分析）
 - ⚪ **M3+** — 企业通讯连接、Ontology、聊天归档 / 复盘、AGI 客服岗位分身、SSO、复杂代码图谱、GNN 与 Reverie 循环激活
@@ -699,7 +735,7 @@ S.E.A.N/
 
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据、置信度、敏感信息模式、高风险主题与有效期。完整领域例外清单与自动回滚启发式仍在扩展。
-- 激活边由导入时的相似度生成；M1 尚未启用在线 Hebbian 权重学习。
+- 已实现 Hebbian 共现学习（`implicit_cooccur` 隐式边，封顶 0.9，30 天衰减）。除导入相似度外的显式边来源（Ontology / Wiki 链接 / 父子块）、采纳反馈学习与低置信度降权仍待后续补齐。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），但 GitHub CI 尚未包含真实 PostgreSQL 集成测试。
 - 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。

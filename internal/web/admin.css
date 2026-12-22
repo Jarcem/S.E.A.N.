@@ -1121,3 +1121,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .tab-panel { animation: none; }
   .toast { animation: none; }
 }
+
+
+/* 配置页分组标题：让相邻配置卡语义聚合 */
+.config-group-eyebrow { margin: 26px 0 12px; }
+.config-group-eyebrow:first-child { margin-top: 4px; }
+
+
+/* 监控页分组：语义分区 + 各自 12 列栅格 */
+.monitor-group + .monitor-group { margin-top: 22px; }
+.monitor-group > .eyebrow { margin: 0 0 10px; }

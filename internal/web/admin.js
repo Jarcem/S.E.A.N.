@@ -4293,19 +4293,18 @@
     root.setAttribute('aria-busy', 'false');
     var distributions = renderMonitorDistributions(m);
     root.replaceChildren(
-      el('div', { class: 'monitor-grid' },
-        renderMonitorStatus(m),
-        kpiSection,
-        distributions[0],
-        distributions[1],
-        renderMonitorActivation(m),
-        renderMonitorGate(m),
-        renderMonitorBudget(m),
-        renderMonitorGovernance(m),
-        renderMonitorFeedback(m),
-        renderMonitorReconcile(m),
-        renderMonitorTraces(m),
-        renderMonitorAudit(m)));
+      el('div', { class: 'monitor-group' },
+        el('h3', { class: 'eyebrow' }, '健康与调用'),
+        el('div', { class: 'monitor-grid' }, renderMonitorStatus(m), kpiSection)),
+      el('div', { class: 'monitor-group' },
+        el('h3', { class: 'eyebrow' }, '资产与治理'),
+        el('div', { class: 'monitor-grid' }, distributions[0], distributions[1], renderMonitorGovernance(m), renderMonitorFeedback(m), renderMonitorReconcile(m))),
+      el('div', { class: 'monitor-group' },
+        el('h3', { class: 'eyebrow' }, '激活与质量门'),
+        el('div', { class: 'monitor-grid' }, renderMonitorActivation(m), renderMonitorGate(m), renderMonitorBudget(m))),
+      el('div', { class: 'monitor-group' },
+        el('h3', { class: 'eyebrow' }, '审计与追踪'),
+        el('div', { class: 'monitor-grid' }, renderMonitorTraces(m), renderMonitorAudit(m))));
   }
 
   function updateMonitorUpdated() {

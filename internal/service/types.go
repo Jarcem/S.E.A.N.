@@ -32,6 +32,7 @@ type SearchItem struct {
 	SourceType      string            `json:"source_type"`
 	Confidence      float64           `json:"confidence"`
 	LowConfidence   bool              `json:"low_confidence,omitempty"`
+	ConflictOpen    bool              `json:"conflict_open,omitempty"`
 	ACLPolicyID     string            `json:"acl_policy_id"`
 	Status          string            `json:"status"`
 	ValidTo         *string           `json:"valid_to,omitempty"`

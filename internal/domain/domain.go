@@ -205,6 +205,25 @@ type ActivationCooccurrence struct {
 	LastSeenAt string `json:"last_seen_at"`
 }
 
+// KnowledgeConflict records a conflict between a candidate knowledge item and an
+// existing one (R-03 governance). Open conflicts block auto-publish until resolved.
+type KnowledgeConflict struct {
+	ID               string `json:"id"`
+	KnowledgeID      string `json:"knowledge_id"`
+	OtherKnowledgeID string `json:"other_knowledge_id"`
+	ProjectID        string `json:"project_id,omitempty"`
+	KnowledgeDomain  string `json:"knowledge_domain,omitempty"`
+	ConflictType     string `json:"conflict_type"`
+	DetectedBy       string `json:"detected_by"`
+	Status           string `json:"status"`
+	Resolution       string `json:"resolution,omitempty"`
+	DecisionTicketID string `json:"decision_ticket_id,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	ResolvedBy       string `json:"resolved_by,omitempty"`
+	ResolvedAt       string `json:"resolved_at,omitempty"`
+	CreatedAt        string `json:"created_at"`
+}
+
 type DecisionTicket struct {
 	ID          string `json:"id"`
 	KnowledgeID string `json:"knowledge_id"`

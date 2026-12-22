@@ -15,14 +15,16 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
 
-// duplicateSimilarityThreshold is the cosine similarity above which a proposal is
-// treated as a near-duplicate of existing knowledge in the same scope (R-03).
-const duplicateSimilarityThreshold = 0.9
-
 // findNearDuplicate returns an active/provisional knowledge item in the same
 // project/domain whose first chunk embedding is near-identical to the proposal,
-// or nil when no duplicate is found.
+// or nil when no duplicate is found. The threshold comes from the R-03 governance
+// config (dedup_threshold).
 func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, aclID, summary string, vec []float64) (*domain.Knowledge, error) {
+	gcfg, err := s.LoadGovernanceConfig(ctx)
+	if err != nil {
+		gcfg = DefaultGovernanceConfig()
+	}
+	threshold := gcfg.DedupThreshold
 	all, err := s.St.ListKnowledge(ctx, []string{aclID}, projectID, domainName, false)
 	if err != nil {
 		return nil, err
@@ -40,7 +42,7 @@ func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, 
 		if len(ov) != len(vec) {
 			continue
 		}
-		if search.CosineSimilarity(vec, ov) >= duplicateSimilarityThreshold {
+		if search.CosineSimilarity(vec, ov) >= threshold {
 			return k, nil
 		}
 	}
@@ -598,6 +600,20 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	}
 	if idemKey != "" {
 		_ = s.St.SetSetting(ctx, idemKey, id)
+	}
+	// R-03 governance hard gate: unresolved conflicts block auto-publish.
+	if k.Status == "active" || k.Status == "observed" {
+		openCount, cerr := s.DetectConflicts(ctx, k, vec64, "key:"+apiKeyID)
+		if cerr != nil {
+			// A detection failure must not silently publish conflicting knowledge.
+			openCount = 1
+			_ = s.audit(ctx, "key:"+apiKeyID, "conflict_detect_error", "knowledge", k.ID, aclPolicyID, "allow", cerr.Error())
+		}
+		if openCount > 0 {
+			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
+			_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+			return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: "provisional", Next: "conflict"}, nil
+		}
 	}
 	if k.Status == "active" {
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {

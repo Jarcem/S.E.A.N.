@@ -208,6 +208,23 @@ CREATE INDEX IF NOT EXISTS idx_source_document_hash ON source_document(content_h
 CREATE INDEX IF NOT EXISTS idx_import_job_source ON source_import_job(source_document_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_knowledge_acl_status ON knowledge(acl_policy_id, status);
 CREATE INDEX IF NOT EXISTS idx_knowledge_project_domain ON knowledge(project_id, knowledge_domain);
+CREATE TABLE IF NOT EXISTS knowledge_conflict (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  other_knowledge_id TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  conflict_type TEXT NOT NULL DEFAULT 'contradiction',
+  detected_by TEXT NOT NULL DEFAULT 'rule',
+  status TEXT NOT NULL DEFAULT 'open',
+  resolution TEXT NOT NULL DEFAULT '',
+  decision_ticket_id TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  resolved_by TEXT NOT NULL DEFAULT '',
+  resolved_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conflict_knowledge ON knowledge_conflict(knowledge_id, status);
 CREATE TABLE IF NOT EXISTS decision_ticket (
   id TEXT PRIMARY KEY,
   knowledge_id TEXT NOT NULL,

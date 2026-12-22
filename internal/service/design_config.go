@@ -214,6 +214,23 @@ func (p WikiMaintenancePlanConfig) Validate() error {
 	return nil
 }
 
+// governanceForSearch returns the effective low-confidence down-weight factor and
+// the low-confidence threshold used when ranking/marking search results.
+func (s *Service) governanceForSearch(ctx context.Context) (lowFactor, lowThreshold float64) {
+	cfg, err := s.LoadGovernanceConfig(ctx)
+	if err != nil {
+		cfg = DefaultGovernanceConfig()
+	}
+	lowFactor = cfg.LowConfidenceFactor
+	if lowFactor <= 0 || lowFactor > 1 {
+		lowFactor = 0.5
+	}
+	lowThreshold = s.MVP.ConfidencePublish
+	if cfg.LowConfidenceThreshold != nil && *cfg.LowConfidenceThreshold > 0 && *cfg.LowConfidenceThreshold <= 1 {
+		lowThreshold = *cfg.LowConfidenceThreshold
+	}
+	return
+}
 func (s *Service) LoadGovernanceConfig(ctx context.Context) (GovernanceConfig, error) {
 	cfg := DefaultGovernanceConfig()
 	raw, ok, err := s.St.GetSetting(ctx, governanceConfigSetting)

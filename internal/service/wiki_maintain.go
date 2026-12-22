@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/S.E.A.N/internal/store"
 )
 
 // ReconcileWiki ensures every active knowledge item has a corresponding LLM-Wiki
@@ -28,6 +31,30 @@ func (s *Service) ReconcileWiki(ctx context.Context) (int, error) {
 			return n, err
 		}
 		n++
+	}
+	return n, nil
+}
+
+// RecordWikiChange enqueues a knowledge change for the Wiki-M maintenance track.
+func (s *Service) RecordWikiChange(ctx context.Context, knowledgeID, kind, projectID, domainName string) error {
+	e := store.WikiChangeEvent{ID: domain.NewID("wce"), KnowledgeID: knowledgeID, Kind: kind, ProjectID: projectID, KnowledgeDomain: domainName, CreatedAt: domain.Now()}
+	return s.St.InsertWikiChangeEvent(ctx, e)
+}
+
+// RunWikiMaintenance drains pending wiki change events and runs the deterministic
+// reconciliation baseline. LLM-driven patch generation is layered on top later.
+func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
+	events, err := s.St.ListPendingWikiChangeEvents(ctx, 200)
+	if err != nil {
+		return 0, err
+	}
+	runID := domain.NewID("wrun")
+	for _, e := range events {
+		_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+	}
+	n, err := s.ReconcileWiki(ctx)
+	if err != nil {
+		return n, err
 	}
 	return n, nil
 }

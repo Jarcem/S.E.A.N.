@@ -208,6 +208,17 @@ CREATE INDEX IF NOT EXISTS idx_source_document_hash ON source_document(content_h
 CREATE INDEX IF NOT EXISTS idx_import_job_source ON source_import_job(source_document_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_knowledge_acl_status ON knowledge(acl_policy_id, status);
 CREATE INDEX IF NOT EXISTS idx_knowledge_project_domain ON knowledge(project_id, knowledge_domain);
+CREATE TABLE IF NOT EXISTS wiki_change_event (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'update',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  consumed_at TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_change_pending ON wiki_change_event(consumed_at, created_at);
 CREATE TABLE IF NOT EXISTS knowledge_classification (
   id TEXT PRIMARY KEY,
   knowledge_id TEXT NOT NULL,

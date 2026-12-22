@@ -256,6 +256,7 @@ func (s *Service) publishWiki(ctx context.Context, k domain.Knowledge) error {
 	if err != nil {
 		return err
 	}
+	_ = s.RecordWikiChange(ctx, k.ID, "update", k.ProjectID, k.KnowledgeDomain)
 	return s.audit(ctx, "system", "wiki_publish", "knowledge", k.ID, k.ACLPolicyID, "allow", "commit="+hash)
 }
 

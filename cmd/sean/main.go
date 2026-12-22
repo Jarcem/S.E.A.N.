@@ -205,6 +205,55 @@ func run() error {
 		return enqueueWikiReconcile()
 	})
 	_ = enqueueWikiReconcile()
+	ops, _ := svc.LoadOperationsConfig(ctx)
+	backupInterval := time.Duration(ops.BackupIntervalHours) * time.Hour
+	if v := os.Getenv("SEAN_BACKUP_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			backupInterval = d
+		}
+	}
+	enqueueBackup := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "backup", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(backupInterval)})
+	}
+	exec.Register("backup", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.RunScheduledBackup(ctx); err != nil {
+			return err
+		}
+		return enqueueBackup()
+	})
+	_ = enqueueBackup()
+	alertInterval := time.Duration(ops.AlertEvalSeconds) * time.Second
+	if v := os.Getenv("SEAN_ALERT_EVAL_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			alertInterval = d
+		}
+	}
+	enqueueAlert := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "alert_eval", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(alertInterval)})
+	}
+	exec.Register("alert_eval", func(ctx context.Context, payload json.RawMessage) error {
+		if err := svc.RunAlertEvaluation(ctx, "system"); err != nil {
+			return err
+		}
+		return enqueueAlert()
+	})
+	_ = enqueueAlert()
+	wikiMaintenanceInterval := time.Hour
+	if v := os.Getenv("SEAN_WIKI_MAINTENANCE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			wikiMaintenanceInterval = d
+		}
+	}
+	enqueueWikiMaintenance := func() error {
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "wiki_maintenance", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(wikiMaintenanceInterval)})
+	}
+	exec.Register("wiki_maintenance", func(ctx context.Context, payload json.RawMessage) error {
+		if _, err := svc.RunWikiMaintenance(ctx); err != nil {
+			return err
+		}
+		return enqueueWikiMaintenance()
+	})
+	_ = enqueueWikiMaintenance()
 	exec.Start(ctx)
 	defer exec.Stop()
 

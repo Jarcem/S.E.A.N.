@@ -188,6 +188,8 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/admin/wiki/{id}/rollback", s.adminHandler(s.handleRollbackWiki))
 	s.Mux.HandleFunc("POST /api/admin/wiki/reconcile", s.adminHandler(s.handleReconcileWiki))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/approve", s.adminHandler(s.handleDecideTicket))
+	s.Mux.HandleFunc("GET /api/admin/activation/weights", s.adminHandler(s.handleExportActivationWeights))
+	s.Mux.HandleFunc("POST /api/admin/activation/weights/import", s.adminHandler(s.handleImportActivationWeights))
 	s.Mux.HandleFunc("GET /api/admin/conflicts", s.adminHandler(s.handleListConflicts))
 	s.Mux.HandleFunc("GET /api/admin/knowledge/{id}/classification", s.adminHandler(s.handleGetClassification))
 	s.Mux.HandleFunc("POST /api/admin/knowledge/{id}/classification/replan", s.adminHandler(s.handleReclassifyKnowledge))

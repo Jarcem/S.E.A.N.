@@ -270,6 +270,13 @@ func (s *Store) Claim(ctx context.Context, id string, now time.Time) (Job, bool,
 
 // Reschedule returns a running job to pending with a new next_run_at and
 // lastErr. ok is false when the job is not running.
+
+// CountByStatus returns the number of jobs in one status (used for queue metrics).
+func (s *Store) CountByStatus(ctx context.Context, status Status) (int64, error) {
+	var n int64
+	err := s.queryRow(ctx, "SELECT COUNT(*) FROM scheduler_job WHERE status = ?", string(status)).Scan(&n)
+	return n, err
+}
 func (s *Store) Reschedule(ctx context.Context, id string, nextRunAt time.Time, lastErr string) (bool, error) {
 	res, err := s.exec(ctx, "UPDATE scheduler_job SET status='pending', last_error=?, next_run_at=?, updated_at=? WHERE id=? AND status='running'",
 		lastErr, formatTime(nextRunAt), formatTime(time.Now().UTC()), id)

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 )
 
 // AlertEvent is one evaluated alert condition (R-12).
@@ -29,6 +31,11 @@ func (s *Service) EvaluateAlerts(ctx context.Context) ([]AlertEvent, error) {
 		}
 		if stale {
 			events = append(events, AlertEvent{Rule: "backup_stale", Severity: "P1", Message: "no successful backup in the last 26 hours"})
+		}
+	}
+	if s.Sched != nil {
+		if n, err := s.Sched.CountByStatus(ctx, scheduler.StatusPending); err == nil && n > 500 {
+			events = append(events, AlertEvent{Rule: "queue_backlog", Severity: "P2", Message: fmt.Sprintf("pending scheduler jobs = %d", n)})
 		}
 	}
 	return events, nil

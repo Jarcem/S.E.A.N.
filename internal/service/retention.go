@@ -37,11 +37,12 @@ func (s *Service) DeleteKnowledge(ctx context.Context, id, actor string) error {
 // write; turn_conclusion content is cleared at distillation time.
 func (s *Service) RunRetention(ctx context.Context) (int64, error) {
 	cutoff := time.Now().UTC().Add(-auditRetentionDays * 24 * time.Hour).Format(time.RFC3339)
-	n, err := s.St.DeleteAuditBefore(ctx, cutoff)
+	archiveDir := filepath.Join(s.Cfg.DataDir, "audit-archive")
+	path, n, err := s.St.ArchiveAuditBefore(ctx, cutoff, archiveDir)
 	if err != nil {
 		return 0, err
 	}
-	_ = s.audit(ctx, "system", "retention_cleanup", "audit_log", "", "", "allow", "")
+	_ = s.audit(ctx, "system", "retention_cleanup", "audit_log", "", "", "allow", "archived="+path)
 	return n, nil
 }
 

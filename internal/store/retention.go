@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
@@ -46,6 +50,58 @@ func (s *Store) ClearTurnConclusionContent(ctx context.Context, id string) error
 
 // DeleteAuditBefore removes audit events older than cutoff (RFC3339) and returns
 // the number of rows removed (R-05 retention cleanup).
+// ArchiveAuditBefore writes audit rows older than cutoff to an NDJSON file under
+// destDir and then deletes them. It never deletes unless the archive file is non-empty.
+func (s *Store) ArchiveAuditBefore(ctx context.Context, cutoff, destDir string) (string, int64, error) {
+	rows, err := s.query(ctx, "SELECT id,ts,actor,actor_type,action,resource_type,resource_id,acl_policy_id,decision,detail,ip FROM audit_log WHERE ts < ? ORDER BY ts, id", cutoff)
+	if err != nil {
+		return "", 0, err
+	}
+	defer rows.Close()
+	var events []domain.AuditEvent
+	for rows.Next() {
+		var e domain.AuditEvent
+		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.ActorType, &e.Action, &e.ResourceType, &e.ResourceID, &e.ACLPolicyID, &e.Decision, &e.Detail, &e.IP); err != nil {
+			return "", 0, err
+		}
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		return "", 0, err
+	}
+	if len(events) == 0 {
+		return "", 0, nil
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return "", 0, err
+	}
+	name := "audit-" + time.Now().UTC().Format("20060102T150405Z") + ".ndjson"
+	path := filepath.Join(destDir, name)
+	f, err := os.Create(path)
+	if err != nil {
+		return "", 0, err
+	}
+	enc := json.NewEncoder(f)
+	for _, e := range events {
+		if err := enc.Encode(e); err != nil {
+			f.Close()
+			return "", 0, err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return "", 0, err
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
+		return path, 0, fmt.Errorf("audit archive is empty")
+	}
+	res, err := s.exec(ctx, "DELETE FROM audit_log WHERE ts < ?", cutoff)
+	if err != nil {
+		return path, 0, err
+	}
+	n, _ := res.RowsAffected()
+	return path, n, nil
+}
+
 func (s *Store) DeleteAuditBefore(ctx context.Context, cutoff string) (int64, error) {
 	res, err := s.exec(ctx, "DELETE FROM audit_log WHERE ts < ?", cutoff)
 	if err != nil {

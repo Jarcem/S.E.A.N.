@@ -1,10 +1,45 @@
-# Changelog
+# Changelog / 变更日志
 
-## v1.0.0 — 2026-12-23 · 首个正式版本
+## v1.0.0 — 2026-12-23 · First Official Release / 首个正式版本
+
+### English
+
+The first official release of SEAN (shared memory service). This release implements the M1.1 Focus Pack designs (governance, consistency, observability, periodic maintenance) and freezes the reference deployment parameters as defaults.
+
+#### New features and improvements
+
+- **Knowledge governance (R-03)** — conflict detection and decision tickets; authority levels; LLM auto conflict resolution (disable to route to humans); semantic dedupe (propose + distill); low-confidence down-weighting/flagging; `valid_to` expiry filtering and marking.
+- **Session consistency (R-09)** — per-session single-flight claim and lease; turn_seq gap/late audit; deterministic idempotent distillation (retries do not duplicate knowledge); propose idempotency key; empty-embedding guard.
+- **Observability and operations (R-12)** — labeled HTTP metrics with latency histogram; service-level search/activation metrics; gauges; alert evaluation (`backup_stale` / `queue_backlog` + webhook + audit); scheduled backups and retention; archive audit before deletion; activation-weight import/export; SQLite to PostgreSQL migration command `sean-migrate`; PostgreSQL CI and PG integration tests.
+- **Periodic LLM-Wiki maintenance (Wiki-M)** — `wiki_change_event` change queue; `wiki_draft` draft area; LLM summary-refinement patches with auto/manual apply; deterministic per-knowledge rewrite; reconcile fallback; `source_cursor` / last-run watermark; risk policy.
+- **Taxonomy Replan** — LLM re-planning of `project_id` / `knowledge_domain`; human correction and locks; `knowledge_classification` history; SNN vector-weight relatedness scoring (disabled by default pending offline validation).
+- **Activation layer / SNN** — default threshold 0.35 with single-hop reachability invariant; online A/B experiment arms; `search_event` experiment fields; feedback aggregation by arm.
+- **Quality gate / lifecycle** — default observation window 1h; auto-publish kill switch; rollback on publish failure; knowledge erasure and retention; scheduled expiry job; self-reinforcement guard fail-safe and provisional down-weighting; rollback API/UI.
+- **Security** — import SSRF validation, upload type allowlist, per-IP rate limiting for login/import, LLM/MCP usage contract (instructions + `/api/agent/guide`).
+- **Admin UI** — monitor page grouped into Health and Calls / Assets and Governance / Activation and Quality Gate / Audit and Tracking; new config cards for knowledge governance, distillation consistency, taxonomy replanning, observability and operations, Wiki maintenance plans in a two-column layout; admin assets served with `Cache-Control: no-store`.
+
+#### Defaults (match the reference deployment)
+
+- MVP: `search_vector_weight=0.411`, `search_bm25_weight=0.393`, `search_activation_weight=0.196`, `confidence_publish_threshold=0.6`, `observation_window_hours=1`, `merge_window_seconds=360`, `daily_distill_limit=160`, `circuit_breaker_failure_rate=0.5`, `auto_publish_enabled=true`.
+- Activation (global): `enabled=true`, `alpha=0.6`, `max_hops=4`, `activation_threshold=0.35`, `edge_weight_scale=0.4`, `self_reinforcement_guard=true`, `trace_enabled=true`.
+- Knowledge governance: `dedup_threshold=0.9`, `conflict_similarity=0.75`, `low_confidence_threshold=null` (reuse publish threshold), `low_confidence_factor=0.5`, `llm_conflict_resolution=true`, `llm_conflict_min_confidence=0.7`, `expiry_review_days=7`.
+- Distillation consistency: `gap_policy=skip`, `gap_wait_timeout_sec=300`, `session_lease_minutes=10`, `distill_max_retries=3`.
+- Taxonomy Replan: `llm_taxonomy_replan_enabled=true`, `min_confidence=0.7`, `allow_new_project=false`, `allow_new_knowledge_domain=true`, `human_override_locks=true`, `snn_relatedness_enabled=false`, `snn_relatedness_weight=0`.
+- Observability and operations: `backup_interval_hours=24`, `backup_keep=14`, `log_retention_days=14`, `audit_retention_days=90`, `alert_eval_seconds=30`.
+
+> Note: **model configuration (Embedding/LLM endpoint, model, API key) and storage_config.json are not part of the defaults** — credentials are never shipped with a release; fill them in on the admin Model configuration / Storage configuration pages after first startup.
+
+#### Upgrade notes
+
+- Database upgrades run automatically at startup (create tables, add columns, then create indexes). Back up before upgrading (`POST /api/admin/backup` or copy `data/sean.db`).
+- Run on Windows: `sean.exe` (or `scripts\start-sean.ps1`); default listen `0.0.0.0:8000`, data directory `data/`.
+- First startup generates the bootstrap admin key (console/log); sign in at `/admin/`.
+
+### 中文
 
 SEAN（共享记忆平台）第一个正式发布版本。此版本将 M1.1 Focus Pack 的治理/一致性/可观测/周期维护等设计全部落地，并把参考部署的原生参数固化为默认值。
 
-### 新功能与改进
+#### 新功能与改进
 
 - **知识治理（R-03）**：冲突检测与决策单、权威等级、LLM 自动冲突裁决（可关闭转人工）、语义去重（提案 + 蒸馏）、低置信度降权/标记、`valid_to` 过期过滤与标记。
 - **会话一致性（R-09）**：同 session 单飞 claim 与租约、turn_seq 缺号/迟到审计、蒸馏确定性幂等（重试不重复写知识）、propose 幂等键、embedding 空向量守卫。
@@ -16,7 +51,7 @@ SEAN（共享记忆平台）第一个正式发布版本。此版本将 M1.1 Focu
 - **安全**：导入来源 SSRF 校验、上传类型白名单、登录/导入按 IP 限流；LLM/MCP 使用契约（instructions + `/api/agent/guide`）。
 - **管理端 UI**：监控页按「健康与调用 / 资产与治理 / 激活与质量门 / 审计与追踪」分组；配置页新增知识治理、蒸馏一致性、归属重规划、可观测与运维、Wiki 维护计划等配置卡并两栏排布；静态资源 `Cache-Control: no-store`。
 
-### 默认参数（与参考部署一致）
+#### 默认参数（与参考部署一致）
 
 - MVP：`search_vector_weight=0.411`、`search_bm25_weight=0.393`、`search_activation_weight=0.196`、`confidence_publish_threshold=0.6`、`observation_window_hours=1`、`merge_window_seconds=360`、`daily_distill_limit=160`、`circuit_breaker_failure_rate=0.5`、`auto_publish_enabled=true`。
 - 激活层（global）：`enabled=true`、`alpha=0.6`、`max_hops=4`、`activation_threshold=0.35`、`edge_weight_scale=0.4`、`self_reinforcement_guard=true`、`trace_enabled=true`。
@@ -27,7 +62,7 @@ SEAN（共享记忆平台）第一个正式发布版本。此版本将 M1.1 Focu
 
 > 注意：**模型配置（Embedding/LLM 地址、模型、API Key）与 storage_config.json 不含在默认值内**——凭据不随版本发布；首次启动后在管理端「模型配置 / 存储配置」填入。
 
-### 升级说明
+#### 升级说明
 
 - 旧库升级在启动时自动执行迁移（先建表 → 补列 → 建索引）；建议升级前先做一次备份（`POST /api/admin/backup` 或复制 `data/sean.db`）。
 - 运行：Windows 直接运行 `sean.exe`（或 `scripts\start-sean.ps1`）；默认监听 `0.0.0.0:8000`，数据目录 `data/`。

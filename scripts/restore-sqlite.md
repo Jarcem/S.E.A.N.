@@ -25,3 +25,35 @@
 
 - 定时备份：`POST /api/admin/backup`（或 `backup` 调度任务，默认 24h）。
 - 保留份数由配置页「可观测与运维」的 `backup_keep` 控制（默认 14）。
+
+---
+
+## English
+
+# SQLite Backup Restore and Monthly Drill (R-12)
+
+## Restore steps (write-freeze window)
+
+1. Stop the service (or drain the instance; `/ready` should return 503).
+2. Back up the current database: `copy sean.db sean.db.pre-restore-<UTC>.db` (rollback anchor).
+3. Overwrite with the backup: `copy data\backups\sean-<UTC>.db sean.db`.
+4. Remove leftover WAL/SHM files: `del sean.db-wal`, `del sean.db-shm` (if present).
+5. Start the service; `/ready` should return 200; spot-check `GET /api/knowledge` and `GET /api/admin/monitor`.
+
+## Verification
+
+- `PRAGMA integrity_check` (ok);
+- spot-check row counts and non-emptiness of `knowledge` / `audit_log` / `session_state`;
+- the sha256 of the most recent file produced by `/api/admin/backup` matches.
+
+## Monthly restore drill
+
+1. In a temporary directory, start a read-only instance from the latest backup (`DB_BACKEND=sqlite` + temporary `SEAN_DATA_DIR`).
+2. Verify integrity_check + row counts.
+3. Record a `backup_drill` audit entry: time, backup path, sha256, row counts, pass/fail.
+4. On failure, trigger the alert in section 3 (backup_stale / drill failure).
+
+## Automation notes
+
+- Scheduled backup: `POST /api/admin/backup` (or the `backup` scheduler job, default every 24h).
+- Retention is controlled by `backup_keep` on the admin Observability and Operations page (default 14).

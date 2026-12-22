@@ -131,3 +131,136 @@ err := enf.Reload(rows, bindings) // 原子替换全部策略；校验失败时�
 
 `go test ./internal/auth`（表驱动）：key 格式/解析、Argon2id PHC 与 key_hash、角色矩阵全组合、域隔离、
 显式 deny 覆盖、动态 Add/Remove/Reload、失败 Reload 原子性、scopes 匹配表、Principal/Actor、会话生命周期与过期。
+
+---
+
+## English
+
+# internal/auth — Authentication and Authorization core
+
+Aligned with the Permission Model Detailed Design and the MCP Tools and API Contract Design. Implements:
+
+- API Key: `sean_<kid>.<secret>` generation/parsing (kid=16B, secret=32B, base64url without padding);
+- Argon2id PHC hash/verify and `key_hash = <16hex SHA-256(raw_key)>:<phc>` generation/verification/parsing;
+- role permission matrix (5 built-in roles, 8 actions, resource patterns) and a Casbin v2-based embedded model;
+- `api_key.scopes` allowlist intersected with the Casbin decision;
+- `Principal`/`Actor`, `PrincipalFromAPIKey(domain.APIKey)`, and session tokens / in-memory session store.
+
+The package does not access the database; `PolicyRow`/`RoleBindingRow` are neutral mappings for `casbin_policy`/`role_binding` rows. DB rows can be passed to `Reload`, or added directly via `AddPolicy`/`AddRoleBinding`.
+
+## M1 typical usage (direct role decision)
+
+In M1, API keys take effect directly via `api_key.role`; the default role matrix is written per ACL domain:
+
+```go
+// At startup: write default role policies for existing ACL domains (admin global rule is always written).
+enf, err := auth.NewEnforcerWithDefaults(aclIDs...) // = NewEnforcer(WithDefaultRoles(aclIDs...))
+
+// After creating an ACL, idempotently fill in its default role policies:
+err = enf.EnsureDomain(aclID)
+
+// Inspect current policies:
+rules := enf.Policies()
+
+// Authorize (equivalent to design Enforce("role:"+p.Role, p.ACLPolicyID, obj, act)):
+ok, err := enf.Enforce(auth.RoleSubject(p.Role), p.ACLPolicyID, obj, act)
+
+// Recommended: scopes allowlist intersect Casbin; direct role decision plus key-level explicit deny override:
+ok, err = enf.Allowed(p, p.ACLPolicyID, obj, act, tool)
+
+// Pre-filter readable ACL domains (design §6.2; results keep candidate order and dedupe):
+ids, err := enf.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, allACLIDs)
+```
+
+`dom` in `Enforce`/`Allowed` is the `acl_policy_id` string (`""` normalizes to `"*"`).
+`EnforcePrincipal` evaluates both `key:<id>` (or `user:<id>`) and `role:<Role>` subjects: any deny rejects (a key-level deny can override a role allow); otherwise any allow passes.
+
+## Built-in role matrix (design §4.3)
+
+| Role | Actions | Default obj range |
+|---|---|---|
+| `rd-agent` | search / read / propose | `knowledge/*`, `code_repo/*` |
+| `reviewer` | search / read / propose / publish / approve | `knowledge/*` |
+| `web-user` | search / read / propose | `knowledge/*` |
+| `maintenance-bot` | search / read / maintain | `knowledge/*`, `system/*` |
+| `admin` | all 8 actions | `*` (all domains, global) |
+
+Notes: design §4.3 gives one default obj range per row, so each action of that role applies to all of its obj ranges.
+`admin` is a global wildcard rule `p, role:admin, *, *, *, allow`. Requests outside the default matrix are denied by default.
+`knowledge_domain` is a resource vocabulary in design §4.2 but is not granted to built-in roles by default (only the admin wildcard covers it).
+
+## API Key and key_hash
+
+```go
+key, err := auth.GenerateAPIKey() // key.Raw / key.KID / key.Secret; String() is redacted
+stored, err := auth.HashAPIKey(key.Raw) // <fp>:<phc>, length 114 <= varchar(128)
+ok, err := auth.VerifyAPIKey(rawHeader, stored) // fingerprint mismatch or bad password -> false, nil
+
+fp := auth.Fingerprint(rawHeader) // 16 hex, used for WHERE key_hash LIKE ?
+pattern := auth.KeyHashLookupPattern(rawHeader) // fp + ":%"
+kh, err := auth.ParseKeyHash(stored) // kh.Fingerprint / kh.PHC
+```
+
+- Default Argon2id: `$argon2id$v=19$m=65536,t=3,p=2$<b64salt>$<b64hash>`, salt 16B, hash 32B, standard base64 without padding;
+- The generated `key_hash` is a lowercase 16 hex fingerprint + `:` + PHC; `ParseKeyHash` validates fingerprint length/hex and PHC (version 19, parameter caps to prevent DoS);
+- `ParseAPIKey` strictly validates canonical base64url, length and the `sean_` prefix; `HashAPIKey`/`VerifyAPIKey` do not require raw to match the `sean_` format;
+- `HashAPIKeyWithRand` / `HashArgon2idWithRand` are for deterministic tests.
+
+## scopes allowlist
+
+`ScopeSet` (`api_key.scopes`, `[]string`) empty/`nil` or containing `"*"` -> no extra restriction; otherwise it can only narrow:
+
+- Entries can be a tool name (`search_knowledge`), `resource:action` (`knowledge:read`, action may be `*`), an action word (`read`) or `*`;
+- `scope.Allows(ScopeRequest{Tool, Action, Resource})`; tool names/actions can be completed via the built-in `LookupTool` mapping (`search_knowledge`->search/knowledge, `get_evidence`->read/knowledge, `commit_knowledge`->publish/knowledge, etc.; 14 documented tools);
+- `Enforcer.Allowed(p, dom, obj, act, tool)` = `p.Scopes.Allows(...)` && `EnforcePrincipal(...)`;
+- M2 tools without an action mapping in the docs (e.g. `analyze_change_impact`) are not in the `LookupTool` table; pass `act` explicitly or use a tool-name entry;
+- `ParseScopes([]byte)` rejects non-string members (e.g. `[null]`, `[1]`).
+
+## Principal / Actor / Session
+
+```go
+p := auth.PrincipalFromAPIKey(k) // domain.APIKey: ID/Name/Owner/Role/ACLPolicyID/Scopes/Status/ExpiresAt
+if !p.IsActive(time.Now()) { /* 401: status != active or now >= expires_at */ }
+actor := p.Actor() // audit_log actor_type=api_key / actor=name / subject=key:<id>
+
+store := auth.NewSessionStore(0) // 0 -> DefaultSessionTTL (24h), in-memory, not persisted
+sess, err := store.Create(p)
+got, ok := store.Get(sess.Token) // expired sessions are deleted and return false
+store.RevokeAPIKey(k.ID) // revoking a key immediately clears its web sessions
+```
+
+- `Principal.Subject()`: API Key -> `key:<ID>`; user -> `user:<ID>`; system -> `system`;
+- `Principal.IsActive(now)`: an API key requires `status == active` and `now < expires_at` (no expiry means unrestricted);
+- `ExpiresAt` is `*time.Time`; `PrincipalFromAPIKey` parses the store value with `ParseTimestamp` (RFC3339Nano/RFC3339); unparsable fails closed (treated as expired);
+- `EffectiveStatus(now)` can lazily mark an expired active key as `expired`;
+- `SessionStore.Get` only validates the session TTL and does not check key status: call `RevokeAPIKey`/`RevokeSubject` on revocation;
+- Session token: `sean_sess_` + 32 bytes of crypto/rand base64url (43 chars); `GenerateRandomToken(n)` for generic random tokens.
+
+## Dynamic policies and Reload
+
+```go
+// casbin_policy rows: ACLPolicyID="" means the global domain "*"; ptype=p uses v0..v3, ptype=g uses v0/v1.
+rows := []auth.PolicyRow{
+    {ACLPolicyID: "", PType: "p", V0: "role:admin", V1: "*", V2: "*", V3: "allow"},
+    {ACLPolicyID: "acl_1", PType: "p", V0: "role:reviewer", V1: "knowledge/*", V2: "publish", V3: "allow"},
+}
+bindings := []auth.RoleBindingRow{{Subject: "key:key_abc", Role: "reviewer", ACLPolicyID: "acl_1"}}
+err := enf.Reload(rows, bindings) // atomically replaces all policies; keeps old policies on validation failure
+```
+
+- `Reload` is a full replacement: old rules (including the default matrix) are cleared: merge `DefaultPolicyRowsForDomains(domains...)` into rows if you need the defaults, or call `EnsureDomains` after `Reload`;
+- `AddPolicy(PolicyRule)` / `AddPolicies` / `RemovePolicy` / `AddRoleBinding` / `RemoveRoleBinding` support incremental changes;
+- `Reload` returns an error wrapping `ErrInvalidPolicy` for invalid ptype, empty fields, invalid eft, etc., without changing current policies;
+- `role_binding.subject` already namespaced (`key:`/`user:`/`role:` etc.) is kept as-is; a bare value is auto-prefixed with `key:`;
+- A `g` binding whose domain is `"*"` is a global binding (equivalent to "global bindings expand to all ACL domains" in the design); `p.dom="*"` is a global rule;
+- Concurrency: reads use `RLock`, writes use `Lock`; `Reload` builds the new enforcer outside the lock and swaps the pointer atomically.
+
+## Key constants
+
+- Roles: `RoleRDAgent`, `RoleReviewer`, `RoleWebUser`, `RoleMaintenanceBot`, `RoleAdmin`;
+- Actions: `ActionSearch`, `ActionRead`, `ActionPropose`, `ActionPublish`, `ActionApprove`, `ActionConfig`, `ActionMaintain`, `ActionManage`;
+- Resources: `ResourceKnowledge`, `ResourceCodeRepo`, `ResourceConfig`, `ResourceIAM`, `ResourceAudit`, `ResourceSystem`, `ResourceKnowledgeDomain`.
+
+## Tests
+
+`go test ./internal/auth` (table-driven): key format/parsing, Argon2id PHC and key_hash, role matrix combinations, domain isolation, explicit deny override, dynamic Add/Remove/Reload, failure Reload atomicity, scopes matching table, Principal/Actor, session lifecycle and expiry.

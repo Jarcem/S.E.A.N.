@@ -337,7 +337,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		if score <= 0 {
 			continue
 		}
-		item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, VectorScore: h.VectorScore, BM25Score: h.BM25Score, ActivationScore: activationScore, SourceType: k.SourceType, Confidence: k.Confidence, LowConfidence: k.Confidence < lowThreshold, ConflictOpen: openConflicts[k.ID], ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
+		item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, VectorScore: h.VectorScore, BM25Score: h.BM25Score, ActivationScore: activationScore, SourceType: k.SourceType, ProjectID: k.ProjectID, KnowledgeDomain: k.KnowledgeDomain, Confidence: k.Confidence, LowConfidence: k.Confidence < lowThreshold, ConflictOpen: openConflicts[k.ID], ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
 		if opts.IncludeEvidence {
 			if ev, err := s.St.GetEvidenceForKnowledge(ctx, kid); err == nil {
 				item.Evidence = ev
@@ -509,7 +509,7 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		if v.Knowledge.Status == "provisional" {
 			score *= lowFactor
 		}
-		item := SearchItem{KnowledgeID: v.Knowledge.ID, NodeID: v.Knowledge.NodeID, Title: v.Knowledge.Title, Summary: v.Knowledge.Summary, Score: score, VectorScore: r.VectorScore, BM25Score: r.BM25Score, ActivationScore: r.ActivationScore, SourceType: v.Knowledge.SourceType, Confidence: v.Knowledge.Confidence, LowConfidence: v.Knowledge.Confidence < lowThreshold, ConflictOpen: openConflicts[v.Knowledge.ID], ACLPolicyID: v.Knowledge.ACLPolicyID, Status: v.Knowledge.Status, ValidTo: v.Knowledge.ValidTo, Evidence: []domainEvidence{}}
+		item := SearchItem{KnowledgeID: v.Knowledge.ID, NodeID: v.Knowledge.NodeID, Title: v.Knowledge.Title, Summary: v.Knowledge.Summary, Score: score, VectorScore: r.VectorScore, BM25Score: r.BM25Score, ActivationScore: r.ActivationScore, SourceType: v.Knowledge.SourceType, ProjectID: v.Knowledge.ProjectID, KnowledgeDomain: v.Knowledge.KnowledgeDomain, Confidence: v.Knowledge.Confidence, LowConfidence: v.Knowledge.Confidence < lowThreshold, ConflictOpen: openConflicts[v.Knowledge.ID], ACLPolicyID: v.Knowledge.ACLPolicyID, Status: v.Knowledge.Status, ValidTo: v.Knowledge.ValidTo, Evidence: []domainEvidence{}}
 		item.ActivationOnly = item.ActivationScore > 0 && item.VectorScore == 0 && item.BM25Score == 0
 		if opts.IncludeEvidence {
 			if ev, err := s.St.GetEvidenceForKnowledge(ctx, r.KnowledgeID); err == nil {

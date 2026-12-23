@@ -19,6 +19,15 @@ type MVPConfig struct {
 	DailyDistillLimit  int     `json:"daily_distill_limit"`
 	CircuitBreakerPct  float64 `json:"circuit_breaker_failure_rate"`
 	AutoPublishEnabled bool    `json:"auto_publish_enabled"`
+	// Wiki-Hint narrow exception (Owner 2026-12-23): default on, only non-citable
+	// Wiki summary hints are injected; search remains agent-initiated.
+	WikiHintEnabled      bool    `json:"wiki_hint_enabled"`
+	WikiHintLimit        int     `json:"wiki_hint_limit"`
+	WikiHintSummaryChars int     `json:"wiki_hint_summary_chars"`
+	// Knowledge-QC (Owner 2026-12-23): reusability gate + default validity for
+	// auto-distilled (hybrid) knowledge.
+	ReusableMinConfidence float64 `json:"reusable_min_confidence"`
+	HybridDefaultValidDays int    `json:"hybrid_default_valid_days"`
 	M1ConfigVersion    int     `json:"version"`
 }
 
@@ -47,6 +56,11 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		DailyDistillLimit:  20 + r.IntN(181),
 		CircuitBreakerPct:  round3(0.15 + r.Float64()*0.30),
 		AutoPublishEnabled: true,
+		WikiHintEnabled:      true,
+		WikiHintLimit:        3,
+		WikiHintSummaryChars: 120,
+		ReusableMinConfidence: 0.7,
+		HybridDefaultValidDays: 30,
 		M1ConfigVersion:    1,
 	}
 }
@@ -67,6 +81,11 @@ func DefaultMVPConfig() MVPConfig {
 		DailyDistillLimit:  160,
 		CircuitBreakerPct:  0.5,
 		AutoPublishEnabled: true,
+		WikiHintEnabled:      true,
+		WikiHintLimit:        3,
+		WikiHintSummaryChars: 120,
+		ReusableMinConfidence: 0.7,
+		HybridDefaultValidDays: 30,
 		M1ConfigVersion:    1,
 	}
 }
@@ -86,6 +105,18 @@ func (c MVPConfig) Validate() error {
 	}
 	if c.CircuitBreakerPct <= 0 || c.CircuitBreakerPct > 1 {
 		return fmt.Errorf("circuit_breaker_failure_rate must be in (0,1]")
+	}
+	if c.WikiHintLimit < 0 || c.WikiHintLimit > 50 {
+		return fmt.Errorf("wiki_hint_limit must be in [0,50]")
+	}
+	if c.WikiHintSummaryChars < 0 || c.WikiHintSummaryChars > 1000 {
+		return fmt.Errorf("wiki_hint_summary_chars must be in [0,1000]")
+	}
+	if c.ReusableMinConfidence < 0 || c.ReusableMinConfidence > 1 {
+		return fmt.Errorf("reusable_min_confidence must be in [0,1]")
+	}
+	if c.HybridDefaultValidDays < 0 {
+		return fmt.Errorf("hybrid_default_valid_days must be non-negative")
 	}
 	return nil
 }
@@ -107,6 +138,21 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 		// preserve the previous behavior.
 		if _, ok := rawMap["auto_publish_enabled"]; !ok {
 			c.AutoPublishEnabled = true
+		}
+		if _, ok := rawMap["wiki_hint_enabled"]; !ok {
+			c.WikiHintEnabled = true
+		}
+		if c.WikiHintLimit == 0 {
+			c.WikiHintLimit = 3
+		}
+		if c.WikiHintSummaryChars == 0 {
+			c.WikiHintSummaryChars = 120
+		}
+		if c.ReusableMinConfidence == 0 {
+			c.ReusableMinConfidence = 0.7
+		}
+		if c.HybridDefaultValidDays == 0 {
+			c.HybridDefaultValidDays = 30
 		}
 		if c.DailyDistillLimit == 0 {
 			if v, ok := rawMap["daily_token_budget"]; ok {

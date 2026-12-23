@@ -1779,6 +1779,71 @@
     container.replaceChildren(wrap);
   }
 
+  function wikiBodyOf(raw) {
+    var lines = String(raw || '').split('\n');
+    if (lines.length && /^#\s+/.test(lines[0])) lines.shift();
+    while (lines.length && lines[0].trim() === '') lines.shift();
+    return lines.join('\n');
+  }
+
+  function buildKnowledgeEditSection(k, kId, onDone) {
+    var section = el('section', { class: 'subsection' });
+    section.appendChild(el('h3', null, '人工编辑 / 删除（Web UI）'));
+    var actions = el('div', { class: 'form-actions' });
+    var toggle = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '编辑');
+    var del = el('button', { class: 'btn btn-danger btn-sm', type: 'button' }, '删除');
+    actions.appendChild(toggle); actions.appendChild(del);
+    section.appendChild(actions);
+    var edit = el('div', { hidden: true });
+    var title = el('input', { type: 'text', placeholder: '标题' }); title.value = s(pick(k, 'title')) || '';
+    var summary = el('textarea', { rows: '4', placeholder: '摘要' }); summary.value = s(pick(k, 'summary')) || '';
+    var project = el('input', { type: 'text', placeholder: '项目 ID' }); project.value = s(pick(k, 'project_id', 'project')) || '';
+    var domain = el('input', { type: 'text', placeholder: '知识域' }); domain.value = s(pick(k, 'knowledge_domain', 'domain')) || '';
+    var validTo = el('input', { type: 'text', placeholder: '有效期 RFC3339（留空=不变）' }); validTo.value = s(pick(k, 'valid_to')) || '';
+    var err = el('p', { class: 'form-error', role: 'alert', hidden: true });
+    var save = el('button', { class: 'btn btn-primary btn-sm', type: 'button' }, '保存');
+    [title, summary, project, domain, validTo].forEach(function (f) { edit.appendChild(el('div', { class: 'field' }, f)); });
+    edit.appendChild(err);
+    edit.appendChild(save);
+    section.appendChild(edit);
+    toggle.addEventListener('click', function () { edit.hidden = !edit.hidden; });
+    save.addEventListener('click', function () {
+      var payload = { title: title.value, summary: summary.value, project_id: project.value, knowledge_domain: domain.value };
+      if (validTo.value.trim()) payload.valid_to = validTo.value.trim();
+      api('/api/admin/knowledge/' + encodeURIComponent(kId), { method: 'PATCH', json: payload })
+        .then(function () { toast('已保存知识编辑（新版本）。', 'success'); if (onDone) onDone(); })
+        .catch(function (e) { err.textContent = '保存失败：' + ((e && e.message) || '未知错误'); err.hidden = false; });
+    });
+    del.addEventListener('click', function () {
+      if (typeof window.confirm === 'function' && !window.confirm('确认删除该知识（连同索引与 Wiki 关联，历史审计保留）？')) return;
+      api('/api/admin/knowledge/' + encodeURIComponent(kId), { method: 'DELETE' })
+        .then(function () { toast('已删除知识。', 'success'); closeKnowledgeDetail(); return loadKnowledge(); })
+        .catch(function (e) { toast('删除失败：' + ((e && e.message) || '未知错误'), 'error'); });
+    });
+    return section;
+  }
+
+  function buildWikiEditSection(data, nodeId, onDone) {
+    var section = el('section', { class: 'subsection' });
+    section.appendChild(el('h3', null, '人工编辑 Wiki（新提交，保留历史）'));
+    var edit = el('div');
+    var title = el('input', { type: 'text', placeholder: '标题' }); title.value = s(pick(data, 'title')) || '';
+    var summary = el('textarea', { rows: '5', placeholder: '摘要 / 正文' }); summary.value = wikiBodyOf(pick(data, 'content'));
+    var err = el('p', { class: 'form-error', role: 'alert', hidden: true });
+    var save = el('button', { class: 'btn btn-primary btn-sm', type: 'button' }, '保存为新版本');
+    edit.appendChild(el('div', { class: 'field' }, title));
+    edit.appendChild(el('div', { class: 'field' }, summary));
+    edit.appendChild(err);
+    edit.appendChild(save);
+    section.appendChild(edit);
+    save.addEventListener('click', function () {
+      api('/api/admin/wiki/' + encodeURIComponent(nodeId) + '/edit', { method: 'POST', json: { title: title.value, summary: summary.value } })
+        .then(function () { toast('已写入新的 Wiki 版本。', 'success'); if (onDone) onDone(); })
+        .catch(function (e) { err.textContent = '保存失败：' + ((e && e.message) || '未知错误'); err.hidden = false; });
+    });
+    return section;
+  }
+
   async function openKnowledge(id) {
     if (!id) return;
     var key = String(id);
@@ -2211,6 +2276,10 @@
       relSection.appendChild(el('p', { class: 'empty' }, '该 LLM-Wiki 节点暂无关联的知识条目（可能已被删除，或仅有 Wiki 历史内容）。'));
     }
     wrap.appendChild(relSection);
+
+    if (!isHistorical) {
+      wrap.appendChild(buildWikiEditSection(data, nodeId, function () { openContent(nodeId, null, { noFallback: true }); }));
+    }
 
     var jsonDetails = el('details', { class: 'raw-details' });
     jsonDetails.appendChild(el('summary', null, '查看原始 JSON 响应'));

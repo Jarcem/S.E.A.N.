@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.0.0</strong> · <a href="RELEASE_NOTES_v1.0.0.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.0">Download</a></p>
+<p align="center"><strong>v1.0.1</strong> · <a href="RELEASE_NOTES_v1.0.1.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.1">Download</a></p>
 
 <br/>
 
@@ -43,11 +43,11 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
 3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall is a hypothesis until validated; periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
-v1.0.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
 
 `turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
 
-**What SEAN is not**: not a chatbot, not document management, not raw-session replay; it does not inject prompts, bypass permissions or replace business systems.
+**What SEAN is not**: not a chatbot, not document management, not raw-session replay; it does not auto-inject raw sessions, knowledge bodies or citable evidence (Wiki-Hint may inject non-citable Wiki summary hints — on by default, off-able), bypass permissions or replace business systems.
 
 **Not proven yet**: stage gates G0–G4 are not passed and SNN-V is not validated. A software release is not evidence of business value — see Known boundaries.
 
@@ -79,6 +79,15 @@ v1.0.0 turns this intent into a **governed, measurable, self-maintaining memory 
 </div>
 
 <br/>
+
+## What's new in v1.0.1
+
+A patch release that adds the cross-platform Wiki-Hint direction, the knowledge-capture quality gate, and manual Web editing. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES_v1.0.1.md](RELEASE_NOTES_v1.0.1.md).
+
+- **Wiki-Hint (narrow exception, default on)** — `POST /api/agent/wiki-hint` returns non-citable Wiki summary hints (title + ≤120-char summary + `knowledge_id`, ACL-filtered) so an agent knows an item exists before it decides to call `search_knowledge`. Never counts as a retrieval.
+- **Knowledge-QC reusability gate** — distillation discards non-reusable turns and holds unverifiable turns as `provisional` instead of auto-publishing; auto-distilled knowledge gets a default `valid_to` (30 days).
+- **Manual Web editing / deletion** — edit/delete knowledge and edit LLM-Wiki nodes from the admin UI (versioned, re-indexed, audited).
+- **DSH turn hook** — `minChars` 40 → 120 and posts only a bounded candidate conclusion.
 
 ## What's new in v1.0.0
 

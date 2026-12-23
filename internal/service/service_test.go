@@ -109,8 +109,10 @@ func TestTurnEventDistillsAndPublishes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 1 || all[0].Status != "active" {
-		t.Fatalf("expected one auto-published knowledge: %+v", all)
+	// Knowledge-QC reusability gate: without an LLM the deterministic fallback is
+	// conservative and holds the item as provisional (never auto-published).
+	if len(all) != 1 || all[0].Status != "provisional" {
+		t.Fatalf("expected one provisional (reusability-unverified) knowledge: %+v", all)
 	}
 	r2, err := s.SubmitTurnConclusion(ctx, TurnEventInput{SessionID: "sess-1", TurnSeq: 1, ConclusionDigest: "Weekly deployment checklist prevents rollback", Content: "We learned that the weekly deployment checklist prevents rollbacks after a failed release.", ProjectID: "proj", KnowledgeDomain: "delivery"}, "key_test", acl)
 	if err != nil || !r2.Duplicate {

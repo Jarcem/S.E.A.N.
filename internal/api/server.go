@@ -174,6 +174,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/knowledge", s.authHandler(s.handlePropose))
 	s.Mux.HandleFunc("DELETE /api/admin/knowledge/{id}", s.adminHandler(s.handleDeleteKnowledge))
 	s.Mux.HandleFunc("POST /api/knowledge/{id}", s.adminHandler(s.handleCorrectKnowledge))
+	s.Mux.HandleFunc("PATCH /api/admin/knowledge/{id}", s.adminHandler(s.handleEditKnowledge))
 	s.Mux.HandleFunc("GET /api/config/mvp", s.authHandler(s.handleGetMVPConfig))
 	s.Mux.HandleFunc("POST /api/config/mvp", s.adminHandler(s.handleSetMVPConfig))
 	s.Mux.HandleFunc("GET /api/config/activation", s.authHandler(s.handleGetActivation))
@@ -203,6 +204,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/admin/wiki", s.adminHandler(s.handleListWiki))
 	s.Mux.HandleFunc("GET /api/admin/wiki/{id}", s.adminHandler(s.handleGetWiki))
 	s.Mux.HandleFunc("POST /api/admin/wiki/{id}/rollback", s.adminHandler(s.handleRollbackWiki))
+	s.Mux.HandleFunc("POST /api/admin/wiki/{id}/edit", s.adminHandler(s.handleEditWiki))
 	s.Mux.HandleFunc("POST /api/admin/wiki/reconcile", s.adminHandler(s.handleReconcileWiki))
 	s.Mux.HandleFunc("GET /api/admin/wiki/drafts", s.adminHandler(s.handleListWikiDrafts))
 	s.Mux.HandleFunc("POST /api/admin/wiki/drafts/{id}/apply", s.adminHandler(s.handleApplyWikiDraft))
@@ -218,12 +220,13 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))
 	s.Mux.HandleFunc("POST /api/search/feedback", s.authHandler(s.handleSearchFeedback))
 	s.Mux.HandleFunc("GET /api/agent/guide", s.handleAgentGuide)
+	s.Mux.HandleFunc("POST /api/agent/wiki-hint", s.authHandler(s.handleWikiHint))
 	s.registerMCP()
 	s.registerWeb()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "1.0.0"})
+	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "1.0.1"})
 }
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	state := "READY"

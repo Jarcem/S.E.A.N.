@@ -23,7 +23,9 @@ export function apply(ctx, config) {
   const knowledgeDomain = String(cfg.knowledgeDomain || "general").trim() || "general"
   const apiKeyEnv = String(cfg.apiKeyEnv || "SEAN_AGENT_KEY").trim() || "SEAN_AGENT_KEY"
   const apiKey = String(cfg.apiKey || "").trim() || (process.env[apiKeyEnv] || "").trim()
-  const minChars = Number(cfg.minChars) || 40
+  const minChars = Number(cfg.minChars) || 120
+  // Knowledge-QC (2026-12-23): send a bounded candidate conclusion, not the full answer.
+  const contentMax = Number(cfg.contentMax) || 2000
   const timeoutMs = Number(cfg.timeoutMs) || 10000
 
   const perSession = new Map()
@@ -107,7 +109,7 @@ export function apply(ctx, config) {
       if (!reason || reason.kind !== "completed") return
       const assistant = (turn != null && st.assistant.get(turn)) || ""
       if (assistant.trim().length < minChars) return
-      void postTurn(String(session.id), turn, makeDigest(assistant, 200), assistant.trim())
+      void postTurn(String(session.id), turn, makeDigest(assistant, 200), assistant.trim().slice(0, contentMax))
       return
     }
   }

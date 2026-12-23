@@ -1,5 +1,24 @@
 # Changelog / 变更日志
 
+## v1.0.1 — 2026-12-23 · Wiki-Hint + Knowledge-QC + Web 人工编辑 / Wiki-Hint, knowledge reusability gate, manual Web editing
+
+### English
+
+Patch release implementing the cross-platform "Wiki-Hint" memory-utilization direction, the knowledge-capture quality gate, and manual Web editing of knowledge and LLM-Wiki content.
+
+- **Wiki-Hint (narrow exception, default on)** — new `POST /api/agent/wiki-hint` returns non-citable Wiki summary hints (title + ≤120-char summary + `knowledge_id`, ACL-filtered, no body/evidence) so an agent knows the knowledge base contains an item before it decides to call `search_knowledge`. Persisted in a dedicated `wiki_hint_event` table (never `search_event`, so `search_task_coverage` is unaffected); `wiki_summary_card` read model maintained on publish. Config: `wiki_hint_enabled` (default `true`), `wiki_hint_limit` (3), `wiki_hint_summary_chars` (120).
+- **Knowledge-QC reusability gate** — distillation now asks the LLM to classify each turn as a reusable conclusion versus transient process/chat content; non-reusable turns are discarded (`turn_conclusion.status=discarded`) and never create knowledge. When the LLM is unavailable or the reusability confidence is below `reusable_min_confidence` (default 0.7), the deterministic fallback holds the item as `provisional` instead of auto-publishing. Auto-distilled (hybrid) knowledge now carries a default `valid_to` (`hybrid_default_valid_days`, default 30).
+- **Manual Web editing / deletion** — new `PATCH /api/admin/knowledge/{id}` edits title/summary/project/domain/`valid_to` (version bump, re-embed, re-index, new wiki commit); new `POST /api/admin/wiki/{id}/edit` edits an LLM-Wiki node title + summary as a new git commit while keeping the linked knowledge item in sync. The admin UI now offers edit/delete for knowledge and edit for Wiki pages.
+- **DSH turn hook** — `minChars` default raised 40 → 120 and only a bounded candidate conclusion (≤2000 chars by default, `contentMax`) is posted instead of the full assistant answer.
+
+### 中文
+
+补丁版本，落地跨平台「Wiki-Hint」记忆利用方向、知识捕获质量闸门，以及知识与 LLM-Wiki 的 Web 人工编辑。
+
+- **Wiki-Hint（窄例外，默认开启）**：新增 `POST /api/agent/wiki-hint`，只返回不可引用的 Wiki 概要提示（标题 + ≤120 字摘要 + `knowledge_id`，经 ACL 过滤，无正文/证据），让模型在自行决定是否调用 `search_knowledge` 前先知道知识库存在相关内容。单独写入 `wiki_hint_event`（不写 `search_event`，不虚增 `search_task_coverage`）；发布时维护 `wiki_summary_card` 读模型。配置：`wiki_hint_enabled`（默认 true）、`wiki_hint_limit`（3）、`wiki_hint_summary_chars`（120）。
+- **Knowledge-QC 可复用性闸门**：蒸馏时让 LLM 判定本轮是「可复用结论」还是「临时过程/聊天」；不可复用的轮次直接丢弃（`turn_conclusion.status=discarded`），不建知识。LLM 不可用或可复用置信度低于 `reusable_min_confidence`（默认 0.7）时，确定性回退只建 `provisional`、不再自动发布。自动蒸馏（hybrid）知识带默认有效期 `hybrid_default_valid_days`（默认 30 天）。
+- **Web 人工编辑/删除**：新增 `PATCH /api/admin/knowledge/{id}`（标题/摘要/项目/知识域/有效期，版本号 +1、重嵌入、重索引、写新 Wiki 提交）；新增 `POST /api/admin/wiki/{id}/edit`（以新 git 提交编辑 Wiki 节点标题 + 摘要，并同步关联知识）。管理端 UI 增加知识与 Wiki 的编辑/删除入口。
+- **DSH turn hook**：`minChars` 默认 40 → 120；只提交受限候选结论（默认 ≤2000 字，`contentMax`），不再提交整段回答。
 ## v1.0.0 — 2026-12-23 · First Official Release / 首个正式版本
 
 ### English

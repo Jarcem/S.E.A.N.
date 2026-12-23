@@ -26,7 +26,7 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/worker"
 )
 
-const version = "1.0.0"
+const version = "1.0.1"
 
 func main() {
 	if err := run(); err != nil {

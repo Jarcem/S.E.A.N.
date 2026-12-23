@@ -177,9 +177,12 @@ func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold flo
 }
 
 type distillResult struct {
-	Title      string  `json:"title"`
-	Summary    string  `json:"summary"`
-	Confidence float64 `json:"confidence"`
+	Title              string  `json:"title"`
+	Summary            string  `json:"summary"`
+	Confidence         float64 `json:"confidence"`
+	Reusable           bool    `json:"reusable"`
+	ReusableConfidence float64 `json:"reusable_confidence"`
+	Reason             string  `json:"reason,omitempty"`
 }
 
 // canUseDailyDistillQuota reports whether the daily LLM distillation count
@@ -220,7 +223,7 @@ func (s *Service) consumeDailyDistillQuota(ctx context.Context, usage llm.Usage)
 // compact, publishable knowledge entry. Any failure is reported to the caller,
 // which then falls back to the deterministic extraction.
 func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (distillResult, llm.Usage, error) {
-	system := "You distill an agent turn conclusion into one factual shared-memory entry. Respond with JSON only: {\"title\": string, \"summary\": string, \"confidence\": number 0..1}. Never include credentials, secrets, or raw personal data."
+	system := "You distill an agent turn conclusion into one factual shared-memory entry. First judge whether the turn contains a reusable, generalizable conclusion (a fact, decision, convention, pitfall, checklist, or SOP) versus transient process narration, one-off task status, or chat filler. Respond with JSON only: {\"reusable\": bool, \"reusable_confidence\": number 0..1, \"reason\": string, \"title\": string, \"summary\": string, \"confidence\": number 0..1}. If not reusable set reusable=false, title=\"\" and summary=\"\". Never include credentials, secrets, or raw personal data."
 	user := "turn_digest: " + digest + "\ncontent: " + truncateRunes(content, 8000)
 	out, usage, err := s.LLM.Complete(ctx, system, user)
 	if err != nil {
@@ -412,12 +415,21 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	summary := truncateRunes(content, 4000)
 	confidence := max(s.MVP.ConfidencePublish, 0.7)
+	// Knowledge-QC reusability gate (Owner 2026-12-23). Only a reusable turn may
+	// auto-publish. Non-reusable turns are discarded; unverifiable turns (no LLM,
+	// or low reusability confidence) stay provisional for human review.
+	reusable := false
 	if s.LLM != nil && s.canUseDailyDistillQuota(ctx) {
-		if r, usage, err := s.distillWithLLM(ctx, digest, content); err == nil && r.Title != "" && r.Summary != "" {
-			title = truncateRunes(r.Title, 200)
-			summary = truncateRunes(r.Summary, 4000)
-			confidence = r.Confidence
-			s.consumeDailyDistillQuota(ctx, usage)
+		if r, usage, err := s.distillWithLLM(ctx, digest, content); err == nil {
+			if r.Reusable && r.Title != "" && r.Summary != "" {
+				title = truncateRunes(r.Title, 200)
+				summary = truncateRunes(r.Summary, 4000)
+				confidence = r.Confidence
+				reusable = r.ReusableConfidence >= s.MVP.ReusableMinConfidence
+				s.consumeDailyDistillQuota(ctx, usage)
+			} else {
+				return s.discardDistill(ctx, task, turns, firstSeq, lastSeq, r.Reason)
+			}
 		}
 	}
 	projectID := tc.ProjectID
@@ -457,7 +469,13 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if owner == "" {
 		owner = "key:" + task.APIKeyID
 	}
-	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, Owner: owner, SourceSessionID: tc.SessionID, CreatedAt: now, UpdatedAt: now}
+	// Knowledge-QC: auto-distilled (hybrid) knowledge gets a default validity window.
+	var validToPtr *string
+	if s.MVP.HybridDefaultValidDays > 0 {
+		vt := time.Now().UTC().Add(time.Duration(s.MVP.HybridDefaultValidDays) * 24 * time.Hour).Format(time.RFC3339Nano)
+		validToPtr = &vt
+	}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, Owner: owner, SourceSessionID: tc.SessionID, ValidTo: validToPtr, CreatedAt: now, UpdatedAt: now}
 	ref := fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq)
 	if len(turns) > 1 {
 		ref = fmt.Sprintf("session:%s#turn-%d..%d", tc.SessionID, turns[0].TurnSeq, turns[len(turns)-1].TurnSeq)
@@ -482,6 +500,10 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: 0, Content: k.Summary, ContentHash: sha256Hex([]byte(k.Summary)), Embedding: vec, ACLPolicyID: k.ACLPolicyID}
 	decision := EvaluateQualityGate(k, []domain.Evidence{ev}, s.MVP.ConfidencePublish)
+	if !reusable {
+		decision.Passed = false
+		decision.Reasons = append(decision.Reasons, "reusability unverified (LLM unavailable or low confidence); held for review")
+	}
 	if decision.Passed && !s.gate.allow() {
 		decision.Passed = false
 		decision.Reasons = append(decision.Reasons, "auto-publish circuit breaker is open")
@@ -538,6 +560,22 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return err
 	}
 	_ = s.audit(ctx, "system", "knowledge_distilled", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s status=%s turns=%d..%d", task.ID, k.Status, turns[0].TurnSeq, lastSeq))
+	return nil
+}
+
+// discardDistill marks a turn conclusion as non-reusable and advances the session
+// watermark without creating knowledge. This implements the Knowledge-QC
+// reusability gate: chat/process-only turns never enter the knowledge base.
+func (s *Service) discardDistill(ctx context.Context, task domain.DistillationTask, turns []domain.TurnConclusion, firstSeq, lastSeq int, reason string) error {
+	for _, tc := range turns {
+		_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "discarded")
+		_ = s.St.ClearTurnConclusionContent(ctx, tc.ID)
+	}
+	_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
+	task.Status = "done"
+	task.UpdatedAt = domain.Now()
+	_ = s.St.UpdateDistillationTask(ctx, task)
+	_ = s.audit(ctx, "system", "distill_discarded", "distillation_task", task.ID, "", "allow", fmt.Sprintf("turns=%d..%d reason=%s", firstSeq, lastSeq, truncateRunes(reason, 200)))
 	return nil
 }
 

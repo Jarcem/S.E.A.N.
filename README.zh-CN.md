@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.0.0</strong> · <a href="RELEASE_NOTES_v1.0.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.0">下载</a></p>
+<p align="center"><strong>v1.0.1</strong> · <a href="RELEASE_NOTES_v1.0.1.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.1">下载</a></p>
 
 <br/>
 
@@ -43,11 +43,11 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回在被验证前不宣称价值，周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.0.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
-**SEAN 不做什么**：不是聊天机器人，不是文档管理 / 原始会话回放；不自动注入 Prompt，不越权检索，不替代业务系统。
+**SEAN 不做什么**：不是聊天机器人，不是文档管理 / 原始会话回放；不自动注入原始会话、知识正文或可引用证据（Wiki-Hint 窄例外仅注入不可引用的 Wiki 概要提示，默认开启、可关闭），不越权检索，不替代业务系统。
 
 **尚未证明**：G0–G4 阶段门未通过，SNN-V 价值门未验证。软件版本不等于业务价值成立——见「已知边界」。
 
@@ -79,6 +79,15 @@ v1.0.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 </div>
 
 <br/>
+
+## v1.0.1 新增内容
+
+补丁版本：落地跨平台 Wiki-Hint 方向、知识捕获质量闸门，以及知识与 LLM-Wiki 的 Web 人工编辑。详见 [CHANGELOG.md](CHANGELOG.md) 与 [RELEASE_NOTES_v1.0.1.md](RELEASE_NOTES_v1.0.1.md)。
+
+- **Wiki-Hint（窄例外，默认开启）**：`POST /api/agent/wiki-hint` 只返回不可引用的 Wiki 概要提示（标题 + ≤120 字摘要 + `knowledge_id`，经 ACL 过滤），让模型在决定是否调用 `search_knowledge` 前先知道知识库存在相关内容；不计入检索。
+- **Knowledge-QC 可复用性闸门**：蒸馏丢弃不可复用轮次；LLM 不可用或置信度不足时只建 `provisional` 不自动发布；自动蒸馏知识带默认有效期（30 天）。
+- **Web 人工编辑/删除**：在管理端编辑/删除知识、编辑 LLM-Wiki 节点（版本化、重索引、可审计）。
+- **DSH turn hook**：`minChars` 40 → 120，只提交受限候选结论。
 
 ## v1.0.0 新增内容
 

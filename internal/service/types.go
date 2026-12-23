@@ -30,6 +30,8 @@ type SearchItem struct {
 	ActivationScore float64           `json:"activation_score"`
 	ActivationOnly  bool              `json:"activation_only,omitempty"`
 	SourceType      string            `json:"source_type"`
+	ProjectID       string            `json:"project_id,omitempty"`
+	KnowledgeDomain string            `json:"knowledge_domain,omitempty"`
 	Confidence      float64           `json:"confidence"`
 	LowConfidence   bool              `json:"low_confidence,omitempty"`
 	ConflictOpen    bool              `json:"conflict_open,omitempty"`

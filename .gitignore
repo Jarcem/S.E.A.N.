@@ -1,5 +1,6 @@
 # build output
 /sean.exe
+/sean-new.exe
 /sean
 /sean.test
 /coverage.out

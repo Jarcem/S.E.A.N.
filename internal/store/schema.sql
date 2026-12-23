@@ -342,3 +342,30 @@ CREATE TABLE IF NOT EXISTS search_feedback (
 
 CREATE INDEX IF NOT EXISTS idx_search_feedback_search ON search_feedback(search_id);
 CREATE INDEX IF NOT EXISTS idx_search_feedback_created ON search_feedback(created_at);
+
+CREATE TABLE IF NOT EXISTS wiki_summary_card (
+  knowledge_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  confidence REAL NOT NULL DEFAULT 0.5,
+  status TEXT NOT NULL DEFAULT 'active',
+  updated_at TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_summary_card_scope ON wiki_summary_card(project_id, knowledge_domain);
+CREATE INDEX IF NOT EXISTS idx_wiki_summary_card_active ON wiki_summary_card(active, updated_at);
+
+CREATE TABLE IF NOT EXISTS wiki_hint_event (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL DEFAULT '',
+  turn_id TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  query TEXT NOT NULL DEFAULT '',
+  hints TEXT NOT NULL DEFAULT '[]',
+  hint_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_hint_event_session_turn ON wiki_hint_event(session_id, turn_id);
+CREATE INDEX IF NOT EXISTS idx_wiki_hint_event_created ON wiki_hint_event(created_at);

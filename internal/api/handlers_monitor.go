@@ -44,7 +44,7 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	svc := map[string]any{
 		"db_backend":     s.St.Backend,
 		"search_backend": s.Cfg.SearchBackend,
-		"version":        "1.0.1",
+		"version":        "1.0.2",
 	}
 	if s.Lifecycle != nil {
 		st, reason, _, started := s.Lifecycle.Snapshot()

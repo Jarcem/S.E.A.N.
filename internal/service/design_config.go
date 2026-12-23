@@ -33,7 +33,7 @@ type GovernanceConfig struct {
 }
 
 func DefaultGovernanceConfig() GovernanceConfig {
-	return GovernanceConfig{DedupThreshold: 0.9, ConflictSimilarity: 0.75, LowConfidenceThreshold: nil, LowConfidenceFactor: 0.5, LLMConflictResolution: true, LLMConflictMinConfidence: 0.7, AuthorityRules: []map[string]any{}, ExpiryReviewDays: 7}
+	return GovernanceConfig{DedupThreshold: 0.9, ConflictSimilarity: 0.6, LowConfidenceThreshold: nil, LowConfidenceFactor: 0.5, LLMConflictResolution: true, LLMConflictMinConfidence: 0.6, AuthorityRules: []map[string]any{}, ExpiryReviewDays: 7}
 }
 
 func validateUnitInterval(name string, v float64) error {
@@ -118,7 +118,7 @@ type TaxonomyReplanConfig struct {
 }
 
 func DefaultTaxonomyReplanConfig() TaxonomyReplanConfig {
-	return TaxonomyReplanConfig{LLMTaxonomyReplanEnabled: true, MinConfidence: 0.7, AllowNewProject: false, AllowNewKnowledgeDomain: true, HumanOverrideLocks: true, SNNRelatednessEnabled: false, SNNRelatednessWeight: 0}
+	return TaxonomyReplanConfig{LLMTaxonomyReplanEnabled: true, MinConfidence: 0.6, AllowNewProject: true, AllowNewKnowledgeDomain: true, HumanOverrideLocks: true, SNNRelatednessEnabled: true, SNNRelatednessWeight: 0}
 }
 
 func (c TaxonomyReplanConfig) Validate() error {
@@ -142,7 +142,7 @@ type OperationsConfig struct {
 }
 
 func DefaultOperationsConfig() OperationsConfig {
-	return OperationsConfig{BackupIntervalHours: 24, BackupKeep: 14, LogRetentionDays: 14, AuditRetentionDays: 90, AlertEvalSeconds: 30}
+	return OperationsConfig{BackupIntervalHours: 24, BackupKeep: 14, LogRetentionDays: 30, AuditRetentionDays: 90, AlertEvalSeconds: 30}
 }
 
 func (c OperationsConfig) Validate() error {

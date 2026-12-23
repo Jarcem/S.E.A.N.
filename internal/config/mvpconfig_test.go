@@ -82,7 +82,7 @@ func TestDefaultMVPConfigIsValid(t *testing.T) {
 	if c.SearchVector != 0.411 || c.SearchBM25 != 0.393 || c.SearchActivation != 0.196 {
 		t.Fatalf("unexpected default weights: %+v", c)
 	}
-	if !c.AutoPublishEnabled || c.ConfidencePublish != 0.6 || c.ObservationHours != 1 || c.MergeWindowSec != 360 || c.DailyDistillLimit != 160 || c.CircuitBreakerPct != 0.5 {
+	if !c.AutoPublishEnabled || c.ConfidencePublish != 0.6 || c.ObservationHours != 1 || c.MergeWindowSec != 600 || c.DailyDistillLimit != 160 || c.CircuitBreakerPct != 0.5 {
 		t.Fatalf("unexpected default values: %+v", c)
 	}
 	if c.JSON() == "" {

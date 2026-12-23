@@ -77,7 +77,7 @@ func DefaultMVPConfig() MVPConfig {
 		SearchActivation:   0.196,
 		ConfidencePublish:  0.6,
 		ObservationHours:   1,
-		MergeWindowSec:     360,
+		MergeWindowSec:     600,
 		DailyDistillLimit:  160,
 		CircuitBreakerPct:  0.5,
 		AutoPublishEnabled: true,

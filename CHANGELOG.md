@@ -1,5 +1,28 @@
 # Changelog / 变更日志
 
+## v1.0.2 — 2026-12-23 · Freeze deployment parameters as defaults / 固化部署参数为默认值
+
+### English
+
+Patch release: freeze the current reference-deployment parameters into the shipped defaults.
+
+- `merge_window_seconds` default 360 → **600**.
+- Governance defaults: `conflict_similarity` 0.75 → **0.6**, `llm_conflict_min_confidence` 0.7 → **0.6**.
+- Operations default: `log_retention_days` 14 → **30**.
+- Taxonomy Replan defaults: `min_confidence` 0.7 → **0.6**, `allow_new_project` false → **true**, `snn_relatedness_enabled` false → **true**.
+
+Fresh installs now start with exactly the reference-deployment configuration (model/storage credentials remain user-supplied and are never shipped).
+
+### 中文
+
+补丁版本：将当前参考部署的参数固化进内置默认值。
+
+- `merge_window_seconds` 默认 360 → **600**。
+- 治理默认：`conflict_similarity` 0.75 → **0.6**、`llm_conflict_min_confidence` 0.7 → **0.6**。
+- 运维默认：`log_retention_days` 14 → **30**。
+- Taxonomy Replan 默认：`min_confidence` 0.7 → **0.6**、`allow_new_project` false → **true**、`snn_relatedness_enabled` false → **true**。
+
+全新安装将以参考部署配置启动（模型/存储凭据仍由用户提供，绝不随版本发布）。
 ## v1.0.1 — 2026-12-23 · Wiki-Hint + Knowledge-QC + Web 人工编辑 / Wiki-Hint, knowledge reusability gate, manual Web editing
 
 ### English

@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.0.1</strong> · <a href="RELEASE_NOTES_v1.0.1.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.1">Download</a></p>
+<p align="center"><strong>v1.0.2</strong> · <a href="RELEASE_NOTES_v1.0.2.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.2">Download</a></p>
 
 <br/>
 

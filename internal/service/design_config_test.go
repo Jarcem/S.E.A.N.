@@ -12,7 +12,7 @@ func TestGovernanceConfigDefaultsAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DedupThreshold != 0.9 || cfg.ConflictSimilarity != 0.75 || cfg.LowConfidenceFactor != 0.5 || !cfg.LLMConflictResolution || cfg.LLMConflictMinConfidence != 0.7 || cfg.ExpiryReviewDays != 7 {
+	if cfg.DedupThreshold != 0.9 || cfg.ConflictSimilarity != 0.6 || cfg.LowConfidenceFactor != 0.5 || !cfg.LLMConflictResolution || cfg.LLMConflictMinConfidence != 0.6 || cfg.ExpiryReviewDays != 7 {
 		t.Fatalf("unexpected governance defaults: %+v", cfg)
 	}
 	if cfg.LowConfidenceThreshold != nil || cfg.AuthorityRules == nil {
@@ -72,7 +72,7 @@ func TestTaxonomyReplanConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.LLMTaxonomyReplanEnabled || cfg.MinConfidence != 0.7 || cfg.AllowNewProject || !cfg.AllowNewKnowledgeDomain || !cfg.HumanOverrideLocks || cfg.SNNRelatednessEnabled || cfg.SNNRelatednessWeight != 0 {
+	if !cfg.LLMTaxonomyReplanEnabled || cfg.MinConfidence != 0.6 || !cfg.AllowNewProject || !cfg.AllowNewKnowledgeDomain || !cfg.HumanOverrideLocks || !cfg.SNNRelatednessEnabled || cfg.SNNRelatednessWeight != 0 {
 		t.Fatalf("unexpected taxonomy replan defaults: %+v", cfg)
 	}
 	cfg.SNNRelatednessEnabled = true
@@ -93,7 +93,7 @@ func TestOperationsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.BackupIntervalHours != 24 || cfg.BackupKeep != 14 || cfg.LogRetentionDays != 14 || cfg.AuditRetentionDays != 90 || cfg.AlertEvalSeconds != 30 {
+	if cfg.BackupIntervalHours != 24 || cfg.BackupKeep != 14 || cfg.LogRetentionDays != 30 || cfg.AuditRetentionDays != 90 || cfg.AlertEvalSeconds != 30 {
 		t.Fatalf("unexpected operations defaults: %+v", cfg)
 	}
 	cfg.AlertEvalSeconds = 10

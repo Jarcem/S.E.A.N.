@@ -5,6 +5,7 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
+  <a href="#intent"><strong>Intent</strong></a> &middot;
   <a href="#architecture"><strong>Architecture</strong></a> &middot;
   <a href="#admin-console"><strong>Admin console</strong></a> &middot;
   <a href="#attach-agents-mcp"><strong>MCP Agents</strong></a> &middot;
@@ -29,6 +30,28 @@ SEAN is a Go HTTP/MCP service plus a local Python worker. One agent can submit a
 It looks like a knowledge base. Underneath: server-side ACL prefiltering, per-turn distillation, evidence-gated publishing, versioned LLM-Wiki history, observation windows, a publish circuit breaker, retrieval-index reconciliation and an append-only audit trail.
 
 **Any agent joins. Anything worth remembering converges.**
+
+<a id="intent"></a>
+
+## Our intent
+
+**Turn each agent turn's conclusion into organizational memory that the next agent can reuse.**
+
+SEAN is not about looking up documents. It is about memory that is kept, trusted and gets better with use:
+
+1. **Remember** — every turn's conclusion is distilled into evidence-backed knowledge with scope and expiry, without manual curation.
+2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
+3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall is a hypothesis until validated; periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
+
+v1.0.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+
+`turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
+
+**What SEAN is not**: not a chatbot, not document management, not raw-session replay; it does not inject prompts, bypass permissions or replace business systems.
+
+**Not proven yet**: stage gates G0–G4 are not passed and SNN-V is not validated. A software release is not evidence of business value — see Known boundaries.
+
+<br/>
 
 |        | Step                  | Example                                                                                                                         |
 | ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -780,6 +803,7 @@ S.E.A.N/
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
 - Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.
+- v1.0.0 is a software release, not a stage-gate result: G0–G4 are not passed, SNN-V is not validated, and there is no real pilot data yet. R-08 covers only the global daily distillation quota and token accounting (no per-scope budgets); Wiki-M covers the summary-refinement and rewrite loop, not every Patch type in the design.
 
 <br/>
 

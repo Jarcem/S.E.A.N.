@@ -852,6 +852,41 @@ Content-Type: application/json
                     <span class="field-hint">每日允许调用 LLM 提炼的次数上限，0 表示不限制；按 UTC 日统计实际调用次数，达到上限后回退为本地确定性提炼。保存后即时生效，无需重启。</span>
                   </div>
                 </div>
+                <fieldset class="field">
+                  <legend class="field-label">知识质量与提示（Knowledge-QC / Wiki-Hint）</legend>
+                  <div class="field-grid-3">
+                    <div class="field">
+                      <label class="field-label" for="mvp-reusable-min">可复用性最低置信度 <code>reusable_min_confidence</code></label>
+                      <input id="mvp-reusable-min" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                      <span class="field-hint">LLM 判 reusable=true 且 reusable_confidence 达到该阈值才允许自动发布；低于阈值进入人工复核。范围 [0,1]，默认 0.7。</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mvp-hybrid-valid-days">自动蒸馏知识有效期（天） <code>hybrid_default_valid_days</code></label>
+                      <input id="mvp-hybrid-valid-days" type="number" step="1" min="0" inputmode="numeric">
+                      <span class="field-hint">自动蒸馏（hybrid）知识默认有效期天数；0 表示不设默认有效期，默认 30。</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mvp-wiki-hint-limit">Wiki-Hint 条数上限 <code>wiki_hint_limit</code></label>
+                      <input id="mvp-wiki-hint-limit" type="number" step="1" min="0" max="50" inputmode="numeric">
+                      <span class="field-hint">每轮最多注入的不可引用 Wiki 概要提示条数 [0,50]，默认 3。</span>
+                    </div>
+                  </div>
+                  <div class="field-grid-3">
+                    <div class="field">
+                      <label class="field-label" for="mvp-wiki-hint-chars">Wiki-Hint 摘要字数 <code>wiki_hint_summary_chars</code></label>
+                      <input id="mvp-wiki-hint-chars" type="number" step="1" min="0" max="1000" inputmode="numeric">
+                      <span class="field-hint">每条提示的摘要字数上限 [0,1000]，默认 120。</span>
+                    </div>
+                    <div class="field">
+                      <label class="switch" for="mvp-auto-publish"><input id="mvp-auto-publish" type="checkbox"><span>自动发布开关 <code>auto_publish_enabled</code></span></label>
+                      <span class="field-hint">关闭后通过质量门的新知识也不再自动发布，转人工复核。</span>
+                    </div>
+                    <div class="field">
+                      <label class="switch" for="mvp-wiki-hint-enabled"><input id="mvp-wiki-hint-enabled" type="checkbox"><span>启用 Wiki-Hint <code>wiki_hint_enabled</code></span></label>
+                      <span class="field-hint">每轮注入不可引用的 Wiki 概要提示（默认开启，可关闭）。</span>
+                    </div>
+                  </div>
+                </fieldset>
                 <p class="form-error" id="mvp-error" role="alert" hidden></p>
                 <div class="form-actions">
                   <button class="btn btn-primary" id="mvp-submit" type="submit">保存 MVP 参数</button>

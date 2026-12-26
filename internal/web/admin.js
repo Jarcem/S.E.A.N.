@@ -43,7 +43,13 @@
     { key: 'observation_window_hours', id: 'mvp-observation', int: true },
     { key: 'merge_window_seconds', id: 'mvp-merge-window', int: true },
     { key: 'daily_distill_limit', id: 'mvp-budget', int: true },
-    { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' }
+    { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' },
+    { key: 'reusable_min_confidence', id: 'mvp-reusable-min' },
+    { key: 'hybrid_default_valid_days', id: 'mvp-hybrid-valid-days', int: true },
+    { key: 'wiki_hint_limit', id: 'mvp-wiki-hint-limit', int: true },
+    { key: 'wiki_hint_summary_chars', id: 'mvp-wiki-hint-chars', int: true },
+    { key: 'auto_publish_enabled', id: 'mvp-auto-publish', type: 'checkbox' },
+    { key: 'wiki_hint_enabled', id: 'mvp-wiki-hint-enabled', type: 'checkbox' }
   ];
 
 
@@ -2687,6 +2693,7 @@
       var input = $(f.id);
       if (!input) return;
       var v = isObj(cfg) ? cfg[f.key] : undefined;
+      if (f.type === 'checkbox') { input.checked = !!v; return; }
       input.value = (v === undefined || v === null) ? '' : String(v);
     });
     var pre = $('mvp-raw');
@@ -2738,6 +2745,7 @@
       var f = MVP_FIELDS[i];
       var input = $(f.id);
       if (!input) continue;
+      if (f.type === 'checkbox') { values[f.key] = !!input.checked; continue; }
       var raw = input.value.trim();
       if (raw === '') continue;
       var num = Number(raw);
@@ -2759,7 +2767,16 @@
     if (values.circuit_breaker_failure_rate !== undefined && !(values.circuit_breaker_failure_rate > 0 && values.circuit_breaker_failure_rate <= 1)) {
       problems.push({ id: 'mvp-circuit', msg: '熔断失败率需在 (0, 1] 范围内。' });
     }
-    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget']].forEach(function (pair) {
+    if (values.reusable_min_confidence !== undefined && (values.reusable_min_confidence < 0 || values.reusable_min_confidence > 1)) {
+      problems.push({ id: 'mvp-reusable-min', msg: '可复用性最低置信度需在 [0, 1] 范围内。' });
+    }
+    if (values.wiki_hint_limit !== undefined && (values.wiki_hint_limit < 0 || values.wiki_hint_limit > 50)) {
+      problems.push({ id: 'mvp-wiki-hint-limit', msg: 'Wiki-Hint 条数上限需在 [0, 50] 范围内。' });
+    }
+    if (values.wiki_hint_summary_chars !== undefined && (values.wiki_hint_summary_chars < 0 || values.wiki_hint_summary_chars > 1000)) {
+      problems.push({ id: 'mvp-wiki-hint-chars', msg: 'Wiki-Hint 摘要字数需在 [0, 1000] 范围内。' });
+    }
+    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
       if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '时间窗口与每日预算不能为负数。' });
     });
     if (values.seed !== undefined && values.seed < 0) problems.push({ id: 'mvp-seed', msg: 'Seed 必须为非负整数。' });

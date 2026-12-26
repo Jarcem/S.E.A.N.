@@ -6,11 +6,13 @@
 
 - LLM client now sends a `User-Agent` and a stable `x-opencode-session` header: distillation reuses the SEAN session id, and `LLM_SESSION_ID` can override the process-wide default. This makes OpenCode Go chat models work at `https://opencode.ai/inference/go/openai/v1` (the generic `/inference/openai/v1` endpoint is balance-billed and returns 402 when the balance is empty).
 - Documented the OpenCode Go chat / embedding endpoint and the session-header requirement in both READMEs and `.env.example`.
+- Admin console: the MVP configuration form now exposes `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_enabled`, `wiki_hint_limit`, `wiki_hint_summary_chars` and `auto_publish_enabled` (previously only available through the API), so the reusability threshold can be tuned in the Web UI.
 
 ### 中文
 
 - LLM 客户端现在会发送 `User-Agent` 与稳定的 `x-opencode-session` 请求头：蒸馏复用 SEAN 的 session id，`LLM_SESSION_ID` 可覆盖进程级默认值。这样 `https://opencode.ai/inference/go/openai/v1` 的 OpenCode Go 对话模型即可使用（通用入口 `/inference/openai/v1` 按余额计费，余额为空时返回 402）。
 - 中英文 README 与 `.env.example` 补充了 OpenCode Go 对话 / Embedding 入口及请求头要求。
+- 管理端：MVP 配置表单补齐 `reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_enabled`、`wiki_hint_limit`、`wiki_hint_summary_chars`、`auto_publish_enabled`（此前只能通过 API 设置），可复用性阈值现在可在 Web UI 直接调整。
 
 ## v1.0.2 — 2026-12-23 · Freeze deployment parameters as defaults / 固化部署参数为默认值
 

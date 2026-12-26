@@ -674,6 +674,7 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `EMBEDDING_DIM` | `64` | Vector dimension; must match the embedding model |
 | `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — / — / `sean-hash-64` | OpenAI-compatible embeddings; empty base falls back to the development hash embedder |
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat provider for distillation; without it, deterministic extraction is used |
+| `LLM_SESSION_ID` | generated | Optional process-wide default for the `x-opencode-session` header; distillation calls override it with `sean-<session_id>` |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Interval of the Hebbian learning / decay / trace-pruning maintenance job |
 | `MVP_CONFIG_SEED` | random | Fixed seed for reproducible initial MVP parameters; persisted and adjustable in the console |
 | `SEAN_BOOTSTRAP_KEY` | generated | Optional fixed first admin key; otherwise written to `bootstrap_admin_key.txt` |
@@ -684,6 +685,8 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Requeue a job that has been `running` longer than this |
 
 The embedding and LLM provider settings are also editable in the admin console (**Configuration → Model providers**) and are persisted in the `model_config` setting, which overrides these environment variables on the next start. API keys are write-only: the console stores them and shows only a masked hint.
+
+**OpenCode Go chat endpoint**: set the LLM base to `https://opencode.ai/inference/go/openai/v1`. OpenCode Go requires an `x-opencode-session` header on chat requests, so SEAN sends a stable session id automatically (the SEAN session for distillation, otherwise a process-scoped id; override the default with `LLM_SESSION_ID`) plus its own `User-Agent`. The generic `https://opencode.ai/inference/openai/v1` endpoint is billed against the OpenCode balance and returns 402 when that balance is empty. Go embedding models use the same Go base URL and do not need the header.
 
 The storage layout (`DB_BACKEND`, `SQLITE_PATH`, `POSTGRES_DSN`, `SEARCH_BACKEND`, `LANCEDB_PATH`) is editable in **Configuration → Storage**. It is persisted in `<SEAN_DATA_DIR>/storage_config.json` (read before the database opens) and overrides these environment variables on the next start. Storage changes require a restart; switching DB backend does **not** migrate existing data, and changing the search backend or LanceDB path requires rebuilding the retrieval index. The PostgreSQL DSN is write-only in the console.
 

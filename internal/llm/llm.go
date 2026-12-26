@@ -7,6 +7,8 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +40,9 @@ type Client struct {
 	apiKey  string
 	model   string
 	client  *http.Client
+	// sessionID is a stable identifier for providers that route chat traffic by
+	// a per-conversation session header (OpenCode Go: x-opencode-session).
+	sessionID string
 }
 
 // NewClient builds a Client. An empty APIBase yields a client whose Complete
@@ -47,12 +52,36 @@ func NewClient(cfg Config) *Client {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	return &Client{
-		apiBase: strings.TrimRight(strings.TrimSpace(cfg.APIBase), "/"),
-		apiKey:  strings.TrimSpace(cfg.APIKey),
-		model:   strings.TrimSpace(cfg.Model),
-		client:  &http.Client{Timeout: timeout},
+	sessionID := strings.TrimSpace(os.Getenv("LLM_SESSION_ID"))
+	if sessionID == "" {
+		sessionID = newSessionID()
 	}
+	return &Client{
+		apiBase:   strings.TrimRight(strings.TrimSpace(cfg.APIBase), "/"),
+		apiKey:    strings.TrimSpace(cfg.APIKey),
+		model:     strings.TrimSpace(cfg.Model),
+		client:    &http.Client{Timeout: timeout},
+		sessionID: sessionID,
+	}
+}
+
+// newSessionID returns a process-scoped identifier used when a provider needs
+// a stable chat session header and no conversation id is available.
+func newSessionID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("sean-%d", time.Now().UnixNano())
+	}
+	return "sean-" + hex.EncodeToString(b[:])
+}
+
+type sessionIDKey struct{}
+
+// WithSession attaches a conversation identifier to ctx. Providers that route
+// chat traffic by session (OpenCode Go: x-opencode-session) receive it on the
+// next Complete call instead of the process-scoped default.
+func WithSession(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, sessionIDKey{}, sessionID)
 }
 
 // NewFromEnv builds a Client from LLM_API_BASE, LLM_API_KEY and LLM_MODEL.
@@ -116,6 +145,17 @@ func (c *Client) Complete(ctx context.Context, system, user string) (string, Usa
 		return "", Usage{}, fmt.Errorf("llm: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// Identify the client and provide the stable per-conversation session id
+	// required by the OpenCode Go chat endpoint (x-opencode-session). Other
+	// OpenAI-compatible providers ignore these headers.
+	req.Header.Set("User-Agent", "sean-llm/1.0")
+	sessionID := c.sessionID
+	if v, ok := ctx.Value(sessionIDKey{}).(string); ok && strings.TrimSpace(v) != "" {
+		sessionID = strings.TrimSpace(v)
+	}
+	if sessionID != "" {
+		req.Header.Set("x-opencode-session", sessionID)
+	}
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}

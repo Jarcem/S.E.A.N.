@@ -294,6 +294,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if err != nil {
 		return err
 	}
+	// OpenCode Go routes chat traffic by a stable conversation id; use the SEAN
+	// session so each distillation conversation keeps one x-opencode-session value.
+	if task.SessionID != "" {
+		ctx = llm.WithSession(ctx, "sean-"+task.SessionID)
+	}
 	if task.Status == "done" {
 		return nil
 	}

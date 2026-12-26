@@ -674,6 +674,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `EMBEDDING_DIM` | `64` | 向量维度；必须与 Embedding 模型匹配 |
 | `EMBEDDING_API_BASE` / `_KEY` / `EMBEDDING_MODEL` | — / — / `sean-hash-64` | OpenAI 兼容 Embedding；API Base 为空时回退到开发用哈希嵌入 |
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI 兼容对话模型，用于提炼；未配置时使用确定性提取 |
+| `LLM_SESSION_ID` | 自动生成 | 可选的进程级 `x-opencode-session` 默认值；蒸馏调用会用 `sean-<session_id>` 覆盖 |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Hebbian 学习 / 衰减 / trace 清理维护任务的间隔 |
 | `MVP_CONFIG_SEED` | 随机 | 可复现初始 MVP 参数的固定种子；持久化，并可在管理台动态调整 |
 | `SEAN_BOOTSTRAP_KEY` | 自动生成 | 可选的固定初始管理员 Key；否则写入 `bootstrap_admin_key.txt` |
@@ -684,6 +685,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | `running` 超过此时间的任务将被重新入队 |
 
 Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型配置**）编辑，并持久化到 `model_config` 设置；下次启动时它会覆盖这些环境变量。API Key 只写不回显：控制台保存后只显示掩码提示。
+
+**OpenCode Go 对话入口**：LLM API Base 应设为 `https://opencode.ai/inference/go/openai/v1`。OpenCode Go 要求对话请求携带 `x-opencode-session` 请求头，SEAN 会自动发送稳定的会话标识（蒸馏使用 SEAN 的 session，其余使用进程级 ID，可用 `LLM_SESSION_ID` 覆盖默认值），并带自己的 `User-Agent`。通用入口 `https://opencode.ai/inference/openai/v1` 按 OpenCode 余额计费，余额为空时返回 402。Go 的 Embedding 模型使用同一个 Go base URL，不需要该请求头。
 
 存储方式（`DB_BACKEND`、`SQLITE_PATH`、`POSTGRES_DSN`、`SEARCH_BACKEND`、`LANCEDB_PATH`）可在 **配置 → 存储配置** 中编辑，持久化到 `<SEAN_DATA_DIR>/storage_config.json`（在打开数据库前读取），下次启动时覆盖这些环境变量。存储配置修改后需重启生效；**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建检索索引。PostgreSQL DSN 只写不回显。
 

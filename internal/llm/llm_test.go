@@ -114,3 +114,66 @@ func TestCompleteContextTimeout(t *testing.T) {
 		t.Fatal("expected timeout error")
 	}
 }
+
+func TestCompleteSendsSessionAndUserAgent(t *testing.T) {
+	t.Setenv("LLM_SESSION_ID", "ses_env")
+	var gotUA, gotSession string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		gotSession = r.Header.Get("x-opencode-session")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "ok"}}},
+		})
+	}))
+	defer srv.Close()
+	c := NewClient(Config{APIBase: srv.URL})
+	if _, _, err := c.Complete(context.Background(), "s", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if gotUA == "" {
+		t.Fatal("missing User-Agent header")
+	}
+	if gotSession != "ses_env" {
+		t.Fatalf("x-opencode-session = %q, want ses_env", gotSession)
+	}
+}
+
+func TestCompleteSessionFromContext(t *testing.T) {
+	t.Setenv("LLM_SESSION_ID", "")
+	var gotSession string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSession = r.Header.Get("x-opencode-session")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "ok"}}},
+		})
+	}))
+	defer srv.Close()
+	c := NewClient(Config{APIBase: srv.URL})
+	if _, _, err := c.Complete(WithSession(context.Background(), "ses_conv"), "s", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if gotSession != "ses_conv" {
+		t.Fatalf("x-opencode-session = %q, want ses_conv", gotSession)
+	}
+}
+
+func TestCompleteDefaultSessionIsStable(t *testing.T) {
+	t.Setenv("LLM_SESSION_ID", "")
+	var sessions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sessions = append(sessions, r.Header.Get("x-opencode-session"))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "ok"}}},
+		})
+	}))
+	defer srv.Close()
+	c := NewClient(Config{APIBase: srv.URL})
+	for i := 0; i < 2; i++ {
+		if _, _, err := c.Complete(context.Background(), "s", "u"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sessions) != 2 || sessions[0] == "" || sessions[0] != sessions[1] {
+		t.Fatalf("default session not stable/non-empty: %q", sessions)
+	}
+}

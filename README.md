@@ -827,7 +827,7 @@ Issues and PRs are welcome. This repository contains engineering code, tests, ru
 
 ## License
 
-SEAN is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See [LICENSE](LICENSE) for the full text and commercial-licensing contact.
+SEAN is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. [LICENSE](LICENSE) contains the full AGPL-3.0 text; see [COMMERCIAL.md](COMMERCIAL.md) for commercial licensing information.
 
 ```text
 SPDX-License-Identifier: AGPL-3.0-or-later
@@ -841,7 +841,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 **Key AGPL obligation**: if you modify the software and make it available to users over a network, you must offer the corresponding source under AGPL. Purely internal use without exposing a network service follows the usual GPL-family boundary.
 
-**Commercial licensing**: contact `leo@leosindustry.com`; terms are noted in [LICENSE](LICENSE).
+**Commercial licensing**: contact `leo@leosindustry.com`; see [COMMERCIAL.md](COMMERCIAL.md).
 
 **Third-party components**: Docling, LanceDB, FastAPI, uvicorn, Casbin, pgx, modernc.org/sqlite and others remain under their own licenses and are not covered by this project's AGPL. Keep their copyright and license notices when distributing binaries.
 

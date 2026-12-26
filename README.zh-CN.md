@@ -827,7 +827,7 @@ S.E.A.N/
 
 ## License
 
-SEAN 以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布。完整协议文本与商业授权联系方式见 [LICENSE](LICENSE)。
+SEAN 以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布。[LICENSE](LICENSE) 为完整的 AGPL-3.0 协议正文，商业授权说明见 [COMMERCIAL.md](COMMERCIAL.md)。
 
 ```text
 SPDX-License-Identifier: AGPL-3.0-or-later
@@ -841,7 +841,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 **AGPL 的关键义务**：如果你修改了软件并通过网络向用户提供服务，必须按 AGPL 提供对应源码。纯内部使用且不暴露网络服务，通常仍按 GPL 家族的边界处理。
 
-**商业授权**：联系 `leo@leosindustry.com`；条款摘要见 [LICENSE](LICENSE)。
+**商业授权**：联系 `leo@leosindustry.com`；说明见 [COMMERCIAL.md](COMMERCIAL.md)。
 
 **第三方组件**：Docling、LanceDB、FastAPI、uvicorn、Casbin、pgx、modernc.org/sqlite 等保留各自许可证，不由本项目的 AGPL 覆盖。分发二进制时请保留其版权与许可声明。
 

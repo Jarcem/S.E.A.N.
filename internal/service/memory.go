@@ -167,6 +167,27 @@ func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold flo
 			break
 		}
 	}
+	// Evidence authenticity is an independent gate from the self-reported
+	// confidence: at least one verified_* item (chunk/source/digest) must back
+	// the candidate, any mismatch blocks auto-publication, and self-attested
+	// external references or legacy unverified rows never pass on their own.
+	verifiedCount := 0
+	for _, e := range ev {
+		v := strings.TrimSpace(e.Verification)
+		switch {
+		case v == VerificationMismatch:
+			add("evidence %s failed verification (mismatch)", evidenceLabel(e))
+		case IsVerifiedEvidence(v):
+			verifiedCount++
+		case v == VerificationSelfAttested:
+			// Supplemental only; cannot satisfy the verified_* requirement.
+		default:
+			add("evidence %s has no verification status", evidenceLabel(e))
+		}
+	}
+	if len(ev) > 0 && verifiedCount == 0 {
+		add("at least one verified evidence is required; self-attested or unverified evidence cannot auto-publish")
+	}
 	if k.Confidence < threshold {
 		add("confidence %.3f is below threshold %.3f", k.Confidence, threshold)
 	}
@@ -182,6 +203,16 @@ func EvaluateQualityGate(k domain.Knowledge, ev []domain.Evidence, threshold flo
 		}
 	}
 	return d
+}
+
+func evidenceLabel(e domain.Evidence) string {
+	if id := strings.TrimSpace(e.ID); id != "" {
+		return id
+	}
+	if ref := strings.TrimSpace(e.RefPath); ref != "" {
+		return ref
+	}
+	return "evidence"
 }
 
 type distillResult struct {
@@ -677,7 +708,14 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if len(turns) > 1 {
 		ref = fmt.Sprintf("session:%s#turn-%d..%d", tc.SessionID, turns[0].TurnSeq, turns[len(turns)-1].TurnSeq)
 	}
-	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: ref, Quote: truncateRunes(digest, 500)}
+	// The quote is the full conclusion digest (never a truncated digest) so the
+	// evidence chain can be re-verified against turn_conclusion even after the
+	// long-lived raw content is cleared.
+	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: ref, Quote: digest}
+	ev, verr := s.VerifyEvidenceChain(ctx, ev, key.ACLPolicyID)
+	if verr != nil {
+		return fail(verr)
+	}
 	vec64 := s.Embedder.Embed(k.Summary)
 	if len(vec64) == 0 {
 		return fail(errors.New("embedding returned an empty vector"))
@@ -938,9 +976,13 @@ type ProposeInput struct {
 }
 
 type ProposeEvidence struct {
-	EvidenceType string `json:"evidence_type"`
-	RefPath      string `json:"ref_path"`
-	Quote        string `json:"quote"`
+	EvidenceType     string `json:"evidence_type"`
+	RefPath          string `json:"ref_path"`
+	Quote            string `json:"quote"`
+	ChunkID          string `json:"chunk_id,omitempty"`
+	SourceDocumentID string `json:"source_document_id,omitempty"`
+	PageNo           int    `json:"page_no,omitempty"`
+	ContentHash      string `json:"content_hash,omitempty"`
 }
 
 type ProposeResult struct {
@@ -953,7 +995,10 @@ type ProposeResult struct {
 // ProposeKnowledge stores a caller-supplied knowledge candidate. Evidence is
 // never fabricated: a proposal without caller-supplied evidence fails the
 // quality gate and stays provisional for human review. Caller-supplied
-// Confidence is treated as self-reported and is capped at the server's
+// evidence is verified against stored chunks/source documents/turn digests at
+// proposal time and the resulting verification metadata is persisted; only a
+// verified_* chain can satisfy the evidence gate. Caller-supplied Confidence
+// is treated as self-reported and is capped at the server's
 // MVP.ConfidencePublish threshold, so it cannot self-promote a candidate past
 // the gate; lower values are preserved.
 func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyID, aclPolicyID string) (ProposeResult, error) {
@@ -1001,7 +1046,22 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	// evidence row from the summary: a proposal without evidence must fail the
 	// quality gate, stay provisional and receive a review ticket.
 	for _, e := range in.Evidence {
-		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: e.EvidenceType, RefPath: e.RefPath, Quote: e.Quote})
+		candidate := domain.Evidence{
+			ID:               domain.NewID("ev"),
+			KnowledgeID:      id,
+			ChunkID:          strings.TrimSpace(e.ChunkID),
+			EvidenceType:     e.EvidenceType,
+			RefPath:          e.RefPath,
+			PageNo:           e.PageNo,
+			Quote:            e.Quote,
+			SourceDocumentID: strings.TrimSpace(e.SourceDocumentID),
+			ContentHash:      strings.TrimSpace(e.ContentHash),
+		}
+		verified, verr := s.VerifyEvidenceChain(ctx, candidate, aclPolicyID)
+		if verr != nil {
+			return ProposeResult{}, verr
+		}
+		evs = append(evs, verified)
 	}
 	decision := EvaluateQualityGate(k, evs, s.MVP.ConfidencePublish)
 	if decision.Passed && !s.gate.allow() {

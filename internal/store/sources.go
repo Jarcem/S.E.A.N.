@@ -108,6 +108,27 @@ func (s *Store) FindSourceByHash(ctx context.Context, hash string) (domain.Sourc
 	return d, err
 }
 
+// ListSourceDocumentsByReference returns source documents whose id,
+// original_filename or source_url equals ref, across all ACLs. Evidence
+// verification filters the result by ACL and uses the cross-ACL matches to
+// distinguish a claimed internal source from an external/manual reference.
+func (s *Store) ListSourceDocumentsByReference(ctx context.Context, ref string) ([]domain.SourceDocument, error) {
+	rows, err := s.query(ctx, "SELECT "+sourceDocCols+" FROM source_document WHERE id = ? OR original_filename = ? OR source_url = ? ORDER BY created_at, id", ref, ref, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.SourceDocument{}
+	for rows.Next() {
+		d, err := scanSource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ReindexSource(ctx context.Context, id, actor string) (domain.SourceImportJob, error) {
 	if _, err := s.GetSourceDocument(ctx, id); err != nil {
 		return domain.SourceImportJob{}, fmt.Errorf("source %s: %w", id, err)

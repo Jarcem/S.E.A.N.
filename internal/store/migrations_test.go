@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
 func TestActivationDefaultsMigration(t *testing.T) {
@@ -115,5 +116,78 @@ func TestMigrateAddsObservationColumnToLegacySQLite(t *testing.T) {
 	v, err := st.SchemaVersion(ctx)
 	if err != nil || v != "4" {
 		t.Fatalf("schema version = %q err=%v", v, err)
+	}
+}
+
+func TestMigrateAddsEvidenceVerificationColumnsToLegacySQLite(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy-evidence.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDDL := `CREATE TABLE evidence (
+  id TEXT PRIMARY KEY,
+  knowledge_id TEXT NOT NULL,
+  chunk_id TEXT NOT NULL DEFAULT '',
+  evidence_type TEXT NOT NULL DEFAULT 'doc',
+  ref_path TEXT NOT NULL DEFAULT '',
+  page_no INTEGER NOT NULL DEFAULT 0,
+  quote TEXT NOT NULL DEFAULT ''
+);`
+	if _, err := raw.Exec(legacyDDL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO evidence(id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote) VALUES('ev_legacy','k_legacy','','manual','doc://legacy',0,'legacy quote')`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	cfg := config.Config{DBBackend: "sqlite", SQLitePath: path}
+	st, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	defer st.Close()
+	for _, column := range []string{"source_document_id", "content_hash", "verification", "verified_at"} {
+		ok, err := st.hasColumn(ctx, "evidence", column)
+		if err != nil || !ok {
+			t.Fatalf("evidence.%s not added: ok=%v err=%v", column, ok, err)
+		}
+	}
+	legacy, err := st.GetEvidenceForKnowledge(ctx, "k_legacy")
+	if err != nil || len(legacy) != 1 {
+		t.Fatalf("legacy evidence = %+v err=%v, want 1 preserved row", legacy, err)
+	}
+	if legacy[0].ID != "ev_legacy" || legacy[0].Quote != "legacy quote" || legacy[0].Verification != "" || legacy[0].ContentHash != "" || legacy[0].SourceDocumentID != "" || legacy[0].VerifiedAt != "" {
+		t.Fatalf("legacy evidence row not preserved back-compatibly: %+v", legacy[0])
+	}
+	// Re-running migrations must be idempotent.
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+
+	// New evidence fields round-trip through SaveKnowledgeBundle/GetEvidence.
+	now := "2026-12-27T00:00:00Z"
+	k := domain.Knowledge{
+		ID: "k_new_ev", NodeID: "k_new_ev", Title: "t", Summary: "s", ProjectID: "p",
+		KnowledgeDomain: "d", ACLPolicyID: "acl", Status: "active", Confidence: 0.9,
+		SourceType: "rag", Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	ev := domain.Evidence{
+		ID: "ev_new", KnowledgeID: k.ID, ChunkID: "chunk_new", EvidenceType: "doc",
+		RefPath: "handbook.pdf", PageNo: 3, Quote: "verified quote",
+		SourceDocumentID: "src_new", ContentHash: "hash_new",
+		Verification: "verified_chunk", VerifiedAt: now,
+	}
+	if err := st.SaveKnowledgeBundle(ctx, k, nil, []domain.Evidence{ev}, "test"); err != nil {
+		t.Fatalf("save evidence with verification fields: %v", err)
+	}
+	got, err := st.GetEvidenceForKnowledge(ctx, k.ID)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("new evidence = %+v err=%v", got, err)
+	}
+	if got[0].SourceDocumentID != "src_new" || got[0].ContentHash != "hash_new" || got[0].Verification != "verified_chunk" || got[0].VerifiedAt != now {
+		t.Fatalf("verification fields did not round-trip: %+v", got[0])
 	}
 }

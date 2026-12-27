@@ -17,6 +17,7 @@ import (
 
 const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at,owner,source_session_id,observation_until"
 const chunkCols = "id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id"
+const evidenceCols = "id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote,source_document_id,content_hash,verification,verified_at"
 
 func scanKnowledge(sc rowScanner) (domain.Knowledge, error) {
 	var k domain.Knowledge
@@ -208,6 +209,37 @@ func (s *Store) GetKnowledgeChunks(ctx context.Context, knowledgeID string) ([]d
 	return out, rows.Err()
 }
 
+// GetKnowledgeChunk returns one chunk by id. Evidence verification resolves
+// chunk-linked evidence through this lookup, never through the raw source blob.
+func (s *Store) GetKnowledgeChunk(ctx context.Context, id string) (domain.KnowledgeChunk, error) {
+	c, err := scanChunk(s.queryRow(ctx, "SELECT "+chunkCols+" FROM knowledge_chunk WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	return c, err
+}
+
+// ListChunksBySourceDocument returns the chunks belonging to one source
+// document within one ACL. Chunks written by the importer carry source_doc_id;
+// legacy/backfilled chunks are resolved through their knowledge row's
+// source_document_id as well. The ACL filter is always applied server-side.
+func (s *Store) ListChunksBySourceDocument(ctx context.Context, sourceDocID, aclID string) ([]domain.KnowledgeChunk, error) {
+	rows, err := s.query(ctx, "SELECT "+chunkCols+" FROM knowledge_chunk c WHERE c.acl_policy_id = ? AND (c.source_doc_id = ? OR c.knowledge_id IN (SELECT k.id FROM knowledge k WHERE k.source_document_id = ? AND k.acl_policy_id = ?)) ORDER BY c.knowledge_id, c.chunk_index, c.id", aclID, sourceDocID, sourceDocID, aclID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.KnowledgeChunk{}
+	for rows.Next() {
+		c, err := scanChunk(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 type SearchChunk struct {
 	Knowledge domain.Knowledge
 	Chunk     domain.KnowledgeChunk
@@ -315,7 +347,7 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 		}
 	}
 	for _, e := range evidence {
-		_, err = tx.ExecContext(ctx, q("INSERT INTO evidence(id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote) VALUES(?,?,?,?,?,?,?)"), e.ID, e.KnowledgeID, e.ChunkID, e.EvidenceType, e.RefPath, e.PageNo, e.Quote)
+		_, err = tx.ExecContext(ctx, q("INSERT INTO evidence("+evidenceCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?)"), e.ID, e.KnowledgeID, e.ChunkID, e.EvidenceType, e.RefPath, e.PageNo, e.Quote, e.SourceDocumentID, e.ContentHash, e.Verification, e.VerifiedAt)
 		if err != nil {
 			return fmt.Errorf("insert evidence: %w", err)
 		}
@@ -414,7 +446,7 @@ func (s *Store) UpdateKnowledgeChunk(ctx context.Context, c domain.KnowledgeChun
 }
 
 func (s *Store) GetEvidenceForKnowledge(ctx context.Context, knowledgeID string) ([]domain.Evidence, error) {
-	rows, err := s.query(ctx, "SELECT id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote FROM evidence WHERE knowledge_id = ? ORDER BY id", knowledgeID)
+	rows, err := s.query(ctx, "SELECT "+evidenceCols+" FROM evidence WHERE knowledge_id = ? ORDER BY id", knowledgeID)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +454,7 @@ func (s *Store) GetEvidenceForKnowledge(ctx context.Context, knowledgeID string)
 	out := []domain.Evidence{}
 	for rows.Next() {
 		var e domain.Evidence
-		if err := rows.Scan(&e.ID, &e.KnowledgeID, &e.ChunkID, &e.EvidenceType, &e.RefPath, &e.PageNo, &e.Quote); err != nil {
+		if err := rows.Scan(&e.ID, &e.KnowledgeID, &e.ChunkID, &e.EvidenceType, &e.RefPath, &e.PageNo, &e.Quote, &e.SourceDocumentID, &e.ContentHash, &e.Verification, &e.VerifiedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

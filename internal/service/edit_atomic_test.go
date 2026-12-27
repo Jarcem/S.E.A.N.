@@ -126,7 +126,7 @@ func seedChunklessKnowledge(t *testing.T, s *Service, id, acl, status string) do
 	if status == "active" {
 		k.Owner = "alice"
 		k.Confidence = 0.9
-		evidence = []domain.Evidence{{ID: id + "_ev", KnowledgeID: id, EvidenceType: "doc", RefPath: "doc://" + id, Quote: "seed quote"}}
+		evidence = []domain.Evidence{verifiedFixtureEvidence(id+"_ev", id)}
 	}
 	if err := s.St.SaveKnowledgeBundle(context.Background(), k, nil, evidence, "seed"); err != nil {
 		t.Fatalf("seed chunkless knowledge: %v", err)

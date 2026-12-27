@@ -74,6 +74,10 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"distillation_task", "attempt", "INTEGER NOT NULL DEFAULT 0"},
 		{"turn_conclusion", "acl_policy_id", "TEXT NOT NULL DEFAULT ''"},
 		{"distillation_task", "acl_policy_id", "TEXT NOT NULL DEFAULT ''"},
+		{"evidence", "source_document_id", "TEXT NOT NULL DEFAULT ''"},
+		{"evidence", "content_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"evidence", "verification", "TEXT NOT NULL DEFAULT ''"},
+		{"evidence", "verified_at", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {

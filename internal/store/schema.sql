@@ -118,7 +118,11 @@ CREATE TABLE IF NOT EXISTS evidence (
   evidence_type TEXT NOT NULL DEFAULT 'doc',
   ref_path TEXT NOT NULL DEFAULT '',
   page_no INTEGER NOT NULL DEFAULT 0,
-  quote TEXT NOT NULL DEFAULT ''
+  quote TEXT NOT NULL DEFAULT '',
+  source_document_id TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL DEFAULT '',
+  verification TEXT NOT NULL DEFAULT '',
+  verified_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS turn_conclusion (

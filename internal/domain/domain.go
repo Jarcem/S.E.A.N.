@@ -93,13 +93,17 @@ type KnowledgeChunk struct {
 }
 
 type Evidence struct {
-	ID           string `json:"id"`
-	KnowledgeID  string `json:"knowledge_id"`
-	ChunkID      string `json:"chunk_id,omitempty"`
-	EvidenceType string `json:"evidence_type"`
-	RefPath      string `json:"ref_path,omitempty"`
-	PageNo       int    `json:"page_no,omitempty"`
-	Quote        string `json:"quote,omitempty"`
+	ID               string `json:"id"`
+	KnowledgeID      string `json:"knowledge_id"`
+	ChunkID          string `json:"chunk_id,omitempty"`
+	EvidenceType     string `json:"evidence_type"`
+	RefPath          string `json:"ref_path,omitempty"`
+	PageNo           int    `json:"page_no,omitempty"`
+	Quote            string `json:"quote,omitempty"`
+	SourceDocumentID string `json:"source_document_id,omitempty"`
+	ContentHash      string `json:"content_hash,omitempty"`
+	Verification     string `json:"verification,omitempty"`
+	VerifiedAt       string `json:"verified_at,omitempty"`
 }
 
 type KnowledgeVersion struct {

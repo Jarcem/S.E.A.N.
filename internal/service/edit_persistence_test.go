@@ -102,7 +102,12 @@ func seedEditableKnowledge(t *testing.T, s *Service, f editFixture) domain.Knowl
 	}
 	var evidence []domain.Evidence
 	if f.withEvidence {
-		evidence = []domain.Evidence{{ID: f.id + "_ev", KnowledgeID: f.id, ChunkID: f.id + "_chunk0", EvidenceType: "doc", RefPath: "doc://" + f.id, PageNo: f.chunkPage, Quote: "seed quote"}}
+		evidence = []domain.Evidence{{
+			ID: f.id + "_ev", KnowledgeID: f.id, ChunkID: f.id + "_chunk0", EvidenceType: "doc",
+			RefPath: "doc://" + f.id, PageNo: f.chunkPage, Quote: f.summary,
+			SourceDocumentID: f.chunkSource, ContentHash: evidenceHashForQuote(f.summary),
+			Verification: VerificationVerifiedChunk, VerifiedAt: now,
+		}}
 	}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, chunks, evidence, "seed"); err != nil {
 		t.Fatalf("seed knowledge: %v", err)

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -88,6 +89,45 @@ type parsedPiece struct {
 	text    string
 	page    int
 	locator map[string]any
+}
+
+// parsedPieceGroup is one knowledge item's worth of Docling pieces: either all
+// pieces of a single-page/embedded document (multi=false, legacy behavior) or
+// all pieces belonging to one page of a multi-page document (multi=true).
+type parsedPieceGroup struct {
+	page   int
+	pieces []parsedPiece
+	multi  bool
+}
+
+// groupPiecesByPage splits parsed pieces into one import group per positive
+// Docling page number when a document spans multiple pages. Single-page
+// documents, and documents from the embedded parser whose pieces carry page 0,
+// keep the legacy single-knowledge grouping.
+func groupPiecesByPage(pieces []parsedPiece) []parsedPieceGroup {
+	positivePages := make(map[int]struct{})
+	for _, p := range pieces {
+		if p.page > 0 {
+			positivePages[p.page] = struct{}{}
+		}
+	}
+	if len(positivePages) < 2 {
+		return []parsedPieceGroup{{pieces: pieces}}
+	}
+	byPage := make(map[int][]parsedPiece, len(positivePages))
+	for _, p := range pieces {
+		byPage[p.page] = append(byPage[p.page], p)
+	}
+	pages := make([]int, 0, len(byPage))
+	for page := range byPage {
+		pages = append(pages, page)
+	}
+	sort.Ints(pages)
+	groups := make([]parsedPieceGroup, 0, len(pages))
+	for _, page := range pages {
+		groups = append(groups, parsedPieceGroup{page: page, pieces: byPage[page], multi: true})
+	}
+	return groups
 }
 
 // parseWithDocling runs the document through the Docling worker and splits its
@@ -270,33 +310,67 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 	if len(pieces) == 0 {
 		return s.failJob(ctx, job, errors.New("no chunks produced"))
 	}
-	kID := domain.NewID("k")
 	now = domain.Now()
-	title := strings.TrimSuffix(doc.OriginalFilename, filepath.Ext(doc.OriginalFilename))
-	if strings.TrimSpace(title) == "" {
-		title = doc.OriginalFilename
+	baseTitle := strings.TrimSuffix(doc.OriginalFilename, filepath.Ext(doc.OriginalFilename))
+	if strings.TrimSpace(baseTitle) == "" {
+		baseTitle = doc.OriginalFilename
 	}
-	summary := strings.TrimSpace(doc.OriginalFilename)
-	if len(pieces) > 0 {
-		summary = pieces[0].text
+	// SNN-V2 multi-knowledge importer: a multi-page Docling document becomes
+	// one knowledge item per page group, while single-page/embedded documents
+	// keep the legacy one-knowledge-per-document shape.
+	type importBundle struct {
+		knowledge domain.Knowledge
+		chunks    []domain.KnowledgeChunk
+		evidence  []domain.Evidence
 	}
-	k := domain.Knowledge{ID: kID, NodeID: kID, Title: truncateRunes(title, 200), Summary: truncateRunes(summary, 1200), ProjectID: doc.ProjectID, KnowledgeDomain: doc.KnowledgeDomain, ACLPolicyID: doc.ACLPolicyID, Status: "active", Confidence: 0.8, SourceType: "rag", SourceDocumentID: doc.ID, Version: 1, CreatedAt: now, UpdatedAt: now}
-	if k.Confidence < s.MVP.ConfidencePublish {
-		k.Confidence = s.MVP.ConfidencePublish
-	}
-	chunks := make([]domain.KnowledgeChunk, 0, len(pieces))
-	evs := make([]domain.Evidence, 0, len(pieces))
+	groups := groupPiecesByPage(pieces)
+	bundles := make([]importBundle, 0, len(groups))
 	indexChunks := make([]backend.IndexChunk, 0, len(pieces))
-	for i, p := range pieces {
-		vec64 := s.Embedder.Embed(p.text)
-		vec := make([]float32, len(vec64))
-		for j := range vec64 {
-			vec[j] = float32(vec64[j])
+	knowledgeIDs := make([]string, 0, len(groups))
+	for _, group := range groups {
+		kID := domain.NewID("k")
+		title := baseTitle
+		if group.multi {
+			title = fmt.Sprintf("%s · P%d", doc.OriginalFilename, group.page)
 		}
-		ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: i, Content: p.text, ContentHash: sha256Hex([]byte(p.text)), Embedding: vec, ACLPolicyID: doc.ACLPolicyID, PageNo: p.page, SourceDocID: doc.ID}
-		chunks = append(chunks, ch)
-		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, ChunkID: ch.ID, EvidenceType: "doc", RefPath: doc.OriginalFilename, PageNo: p.page, Quote: truncateRunes(p.text, 300)})
-		indexChunks = append(indexChunks, backend.IndexChunk{ID: ch.ID, KnowledgeID: kID, Text: ch.Content, Embedding: vec64, ACLPolicyID: doc.ACLPolicyID, Page: p.page, Metadata: p.locator})
+		summary := strings.TrimSpace(doc.OriginalFilename)
+		if len(group.pieces) > 0 {
+			summary = group.pieces[0].text
+		}
+		k := domain.Knowledge{ID: kID, NodeID: kID, Title: truncateRunes(title, 200), Summary: truncateRunes(summary, 1200), ProjectID: doc.ProjectID, KnowledgeDomain: doc.KnowledgeDomain, ACLPolicyID: doc.ACLPolicyID, Status: "active", Confidence: 0.8, SourceType: "rag", SourceDocumentID: doc.ID, Version: 1, CreatedAt: now, UpdatedAt: now}
+		if k.Confidence < s.MVP.ConfidencePublish {
+			k.Confidence = s.MVP.ConfidencePublish
+		}
+		chunks := make([]domain.KnowledgeChunk, 0, len(group.pieces))
+		evs := make([]domain.Evidence, 0, len(group.pieces))
+		for i, p := range group.pieces {
+			vec64 := s.Embedder.Embed(p.text)
+			vec := make([]float32, len(vec64))
+			for j := range vec64 {
+				vec[j] = float32(vec64[j])
+			}
+			ch := domain.KnowledgeChunk{ID: domain.NewID("chunk"), KnowledgeID: kID, ChunkIndex: i, Content: p.text, ContentHash: sha256Hex([]byte(p.text)), Embedding: vec, ACLPolicyID: doc.ACLPolicyID, PageNo: p.page, SourceDocID: doc.ID}
+			chunks = append(chunks, ch)
+			// Docling import evidence is server-verified against the chunk text
+			// it was created from; the full chunk quote keeps the chain
+			// re-verifiable after the raw source blob is removed.
+			evs = append(evs, domain.Evidence{
+				ID:               domain.NewID("ev"),
+				KnowledgeID:      kID,
+				ChunkID:          ch.ID,
+				EvidenceType:     "doc",
+				RefPath:          doc.OriginalFilename,
+				PageNo:           p.page,
+				Quote:            p.text,
+				SourceDocumentID: doc.ID,
+				ContentHash:      evidenceHashForQuote(p.text),
+				Verification:     VerificationVerifiedChunk,
+				VerifiedAt:       now,
+			})
+			indexChunks = append(indexChunks, backend.IndexChunk{ID: ch.ID, KnowledgeID: kID, Text: ch.Content, Embedding: vec64, ACLPolicyID: doc.ACLPolicyID, Page: p.page, Metadata: p.locator})
+		}
+		bundles = append(bundles, importBundle{knowledge: k, chunks: chunks, evidence: evs})
+		knowledgeIDs = append(knowledgeIDs, kID)
 	}
 	job.Status = "indexing"
 	_ = s.St.UpdateImportJob(ctx, job)
@@ -312,16 +386,22 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 	if err := s.St.DeleteKnowledgeBySource(ctx, doc.ID); err != nil {
 		return s.failJob(ctx, job, err)
 	}
-	if err := s.St.SaveKnowledgeBundle(ctx, k, chunks, evs, doc.CreatedBy); err != nil {
-		return s.failJob(ctx, job, err)
+	for _, b := range bundles {
+		if err := s.St.SaveKnowledgeBundle(ctx, b.knowledge, b.chunks, b.evidence, doc.CreatedBy); err != nil {
+			return s.failJob(ctx, job, err)
+		}
 	}
 	if s.Search != nil {
 		if err := s.Search.Index(ctx, indexChunks); err != nil {
 			return s.failJob(ctx, job, err)
 		}
 	}
-	if err := s.connectKnowledge(ctx, k, chunks); err != nil {
-		return s.failJob(ctx, job, err)
+	// All knowledge rows/chunks are persisted and indexed before any edges are
+	// connected, so structure edges see every page member of the document.
+	for _, b := range bundles {
+		if err := s.connectKnowledge(ctx, b.knowledge, b.chunks); err != nil {
+			return s.failJob(ctx, job, err)
+		}
 	}
 	fin := domain.Now()
 	job.Status = "ready"
@@ -331,7 +411,7 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 		return err
 	}
 	_ = s.St.UpdateSourceDocumentStatus(ctx, doc.ID, "active")
-	_ = s.audit(ctx, "system", "source_import", "source_document", doc.ID, doc.ACLPolicyID, "allow", fmt.Sprintf("job=%s knowledge=%s", job.ID, k.ID))
+	_ = s.audit(ctx, "system", "source_import", "source_document", doc.ID, doc.ACLPolicyID, "allow", fmt.Sprintf("job=%s knowledge=%s", job.ID, strings.Join(knowledgeIDs, ",")))
 	return nil
 }
 
@@ -383,6 +463,12 @@ func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chun
 		if other.ID == k.ID || other.ACLPolicyID != k.ACLPolicyID {
 			continue
 		}
+		// Same-document members are linked by SNN-V2 structure edges; keep
+		// embedding similarity for cross-document discovery so a similarity
+		// link never masks an adjacent-page structure edge.
+		if k.SourceDocumentID != "" && other.SourceDocumentID == k.SourceDocumentID {
+			continue
+		}
 		if guard && k.SourceSessionID != "" && other.SourceSessionID == k.SourceSessionID {
 			continue
 		}
@@ -420,9 +506,9 @@ func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chun
 		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: c.id, DstID: k.ID, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
 	}
 	// SNN-V2: connect knowledge sharing the same non-empty source_document_id
-	// within this ACL (explicit_link/source=structure). The current importer
-	// emits one knowledge item per source document, so this is normally a
-	// no-op; it materializes when multiple knowledge rows share a document.
+	// within this ACL (explicit_link/source=structure). Multi-page imports emit
+	// one knowledge item per page, so adjacent pages materialize 0.6 structure
+	// edges here; callers must invoke this after all members are saved.
 	scope := map[string]bool{k.ID: true}
 	for _, c := range top {
 		scope[c.id] = true

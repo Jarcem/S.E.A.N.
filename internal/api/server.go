@@ -244,6 +244,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/agent/selftest", s.authHandler(s.handleAgentSelftest))
 	s.Mux.HandleFunc("POST /api/agent/wiki-hint", s.authHandler(s.handleWikiHint))
 	s.Mux.HandleFunc("POST /api/agent/turn", s.authHandler(s.handleAgentTurn))
+	s.Mux.HandleFunc("GET /api/admin/experiments/report", s.adminHandler(adminKnowledgeReadScope, s.handleExperimentReport))
 	s.registerMCP()
 	s.registerWeb()
 }

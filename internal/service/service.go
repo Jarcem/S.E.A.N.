@@ -366,15 +366,15 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			seedIDs = append(seedIDs, id)
 		}
 		var lit []activation.LitNode
+		started := time.Now()
 		if traceRequested {
-			started := time.Now()
 			lit, pathSteps, err = g.PropagateWithTrace(seeds, activationParams(acfg), allowedForActivation, true)
-			propagationDuration = time.Since(started)
-			if err != nil {
-				return nil, err
-			}
 		} else {
 			lit = propagateActivation(g, seeds, activationParams(acfg), allowedForActivation)
+		}
+		propagationDuration = time.Since(started)
+		if err != nil {
+			return nil, err
 		}
 		for _, n := range lit {
 			act[n.ID] = n.Activation
@@ -382,6 +382,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		}
 		if s.Metrics != nil {
 			s.Metrics.ObserveHistogram("activation_lit_nodes", map[string]string{}, float64(len(litIDs)))
+			s.Metrics.ObserveHistogram("activation_propagation_duration_ms", map[string]string{}, float64(propagationDuration)/float64(time.Millisecond))
 		}
 	}
 	items := make([]SearchItem, 0, len(allowedOrder))
@@ -532,15 +533,15 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 			seedIDs = append(seedIDs, r.KnowledgeID)
 		}
 		var lit []activation.LitNode
+		started := time.Now()
 		if traceRequested {
-			started := time.Now()
 			lit, pathSteps, err = g.PropagateWithTrace(seeds, activationParams(acfg), func(id string) bool { _, ok := byID[id]; return ok }, true)
-			propagationDuration = time.Since(started)
-			if err != nil {
-				return nil, err
-			}
 		} else {
 			lit = propagateActivation(g, seeds, activationParams(acfg), func(id string) bool { _, ok := byID[id]; return ok })
+		}
+		propagationDuration = time.Since(started)
+		if err != nil {
+			return nil, err
 		}
 		for _, n := range lit {
 			act[n.ID] = n.Activation
@@ -548,6 +549,7 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		}
 		if s.Metrics != nil {
 			s.Metrics.ObserveHistogram("activation_lit_nodes", map[string]string{}, float64(len(litIDs)))
+			s.Metrics.ObserveHistogram("activation_propagation_duration_ms", map[string]string{}, float64(propagationDuration)/float64(time.Millisecond))
 		}
 	}
 	finalChunks := make([]search.Chunk, len(chunks))

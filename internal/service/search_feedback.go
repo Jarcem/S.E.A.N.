@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -222,6 +223,17 @@ func (s *Service) SubmitSearchFeedback(ctx context.Context, in SearchFeedbackInp
 	}
 	if err := s.St.ReplaceSearchFeedback(ctx, ev.ID, rows); err != nil {
 		return nil, err
+	}
+	if s.Metrics != nil {
+		// Count submitted verdict rows by verdict and activation_only flag.
+		// Re-submitting feedback replaces stored state but is a new feedback
+		// event, so the counter is monotonic like other *_total metrics.
+		for _, row := range rows {
+			s.Metrics.IncLabeled("search_feedback_total", map[string]string{
+				"verdict":         row.Verdict,
+				"activation_only": strconv.FormatBool(row.ActivationOnly),
+			})
+		}
 	}
 	_ = s.audit(ctx, actor, "search_feedback", "search", ev.ID, "", "allow",
 		fmt.Sprintf("task_outcome=%s returned=%d adopted=%d rejected=%d unused=%d", taskOutcome, len(rows), counts[SearchVerdictAdopted], counts[SearchVerdictRejected], counts[SearchVerdictUnused]))

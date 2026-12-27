@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/store"
@@ -25,9 +26,9 @@ type WikiHintInput struct {
 
 // WikiHintResult is the response of a wiki-hint request.
 type WikiHintResult struct {
-	HintID   string             `json:"hint_id"`
+	HintID   string                `json:"hint_id"`
 	Hints    []domain.WikiHintItem `json:"hints"`
-	HintText string             `json:"hint_text"`
+	HintText string                `json:"hint_text"`
 }
 
 // WikiHint returns a small set of non-citable Wiki summary hints for a prompt.
@@ -59,6 +60,10 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 		if prev, err := s.St.GetWikiHintEventBySessionTurn(ctx, in.SessionID, in.TurnID); err == nil {
 			hints, derr := store.HintsDecode(prev.Hints)
 			if derr == nil {
+				// The replay cache is keyed by session/turn, not by API key.
+				// Re-check every cached knowledge item against the current
+				// caller's ACL and scope before returning it.
+				hints = s.filterReadableWikiHints(ctx, hints, aclIDs, in.ProjectID, in.KnowledgeDomain, time.Now().UTC())
 				return &WikiHintResult{HintID: prev.ID, Hints: hints, HintText: buildWikiHintText(prev.ID, hints)}, nil
 			}
 		}
@@ -124,6 +129,21 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 	return &WikiHintResult{HintID: hintID, Hints: hints, HintText: buildWikiHintText(hintID, hints)}, nil
 }
 
+// filterReadableWikiHints drops cached hints whose knowledge is no longer
+// readable by the caller. It applies the same governance predicate as a fresh
+// search so the session/turn replay cache cannot bypass ACL or scope changes.
+func (s *Service) filterReadableWikiHints(ctx context.Context, hints []domain.WikiHintItem, aclIDs []string, projectID, knowledgeDomain string, now time.Time) []domain.WikiHintItem {
+	out := make([]domain.WikiHintItem, 0, len(hints))
+	for _, h := range hints {
+		k, err := s.St.GetKnowledge(ctx, h.KnowledgeID)
+		if err != nil || !searchGovernanceAllows(k, aclIDs, projectID, knowledgeDomain, now) {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
 func buildWikiHintText(hintID string, hints []domain.WikiHintItem) string {
 	if len(hints) == 0 {
 		return ""
@@ -155,4 +175,3 @@ func buildWikiHintText(hintID string, hints []domain.WikiHintItem) string {
 	b.WriteString("</sean-wiki-hints>")
 	return b.String()
 }
-

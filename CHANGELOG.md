@@ -5,7 +5,7 @@
 ### English
 
 - **ACL isolation**: non-admin API keys are now confined to their own `acl_policy_id` across `Allowed`, `EnforcePrincipal`, `AllowedDomains` and the REST/MCP read prefilters; the old test that expected cross-ACL reads was corrected and two-ACL API isolation tests were added.
-- **Search governance filters**: LanceDB hits, activation seeds and activation-only results are re-checked for ACL, `active|provisional` status, `valid_to`, project and knowledge-domain scope; an empty ACL list fails closed without calling the worker. Wiki-Hint inherits the same filters.
+- **Search governance filters**: LanceDB hits, activation seeds and activation-only results are re-checked for ACL, `active|provisional` status, `valid_to`, project and knowledge-domain scope; an empty ACL list fails closed without calling the worker. Wiki-Hint inherits the same filters, including when replaying a cached session/turn hint event.
 - **Manual edits**: `UpdateKnowledge` now persists `project_id`, `knowledge_domain` and `valid_to`; edit, correction and Wiki-draft flows persist the first chunk to `knowledge_chunk`, so index reconciliation no longer reverts edited text.
 - **Distillation retry / lease**: `distillation_task.attempt` tracks attempts against `distill_max_retries`; failed tasks can be reclaimed, stale `running` tasks are recoverable after the session lease window, and a busy session lease returns the task to `pending` instead of leaving it `running`.
 - **Evidence gate**: `propose_knowledge` no longer fabricates manual evidence; evidence-free proposals stay `provisional` for review. Caller-supplied confidence is capped at the publish threshold.
@@ -13,7 +13,7 @@
 ### 中文
 
 - **ACL 隔离**：非 admin API Key 在 `Allowed`、`EnforcePrincipal`、`AllowedDomains` 及 REST/MCP 读预过滤中均被限制在自身的 `acl_policy_id`；修正了原先断言跨 ACL 可读的测试，并新增双 ACL 的 API 隔离测试。
-- **检索治理过滤**：LanceDB 命中、激活种子与 activation-only 结果都会重新校验 ACL、`active|provisional` 状态、`valid_to`、project 与 knowledge-domain 范围；空 ACL 列表直接失败关闭且不调用 Worker。Wiki-Hint 继承同一组过滤。
+- **检索治理过滤**：LanceDB 命中、激活种子与 activation-only 结果都会重新校验 ACL、`active|provisional` 状态、`valid_to`、project 与 knowledge-domain 范围；空 ACL 列表直接失败关闭且不调用 Worker。Wiki-Hint 继承同一组过滤，包括回放缓存的 session/turn 提示时。
 - **人工编辑落库**：`UpdateKnowledge` 现在持久化 `project_id`、`knowledge_domain` 与 `valid_to`；编辑、纠错与 Wiki 草稿流程会把首个 chunk 写回 `knowledge_chunk`，索引对账不再把编辑后的文本回退成旧值。
 - **蒸馏重试 / 租约**：`distillation_task.attempt` 按 `distill_max_retries` 记录尝试次数；失败任务可被重新领取，会话租约窗口后的陈旧 `running` 任务可恢复；租约繁忙时任务回到 `pending`，不再停在 `running`。
 - **证据门**：`propose_knowledge` 不再补造 manual evidence；无证据的提案会停留在 `provisional` 等待复核。调用方自报的 confidence 会被限制在发布阈值以内。

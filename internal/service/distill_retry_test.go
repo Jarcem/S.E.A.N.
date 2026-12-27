@@ -21,9 +21,9 @@ func insertTestAPIKey(t *testing.T, st *store.Store, id, acl string) {
 }
 
 // insertDistillTaskForTest seeds one turn conclusion and its distillation task
-// so retry behaviour can be driven deterministically through
-// ProcessDistillationTask.
-func insertDistillTaskForTest(t *testing.T, st *store.Store, sessionID string, turnSeq int, apiKeyID, status string) domain.DistillationTask {
+// (both bound to aclPolicyID) so retry behaviour can be driven deterministically
+// through ProcessDistillationTask.
+func insertDistillTaskForTest(t *testing.T, st *store.Store, sessionID string, turnSeq int, apiKeyID, aclPolicyID, status string) domain.DistillationTask {
 	t.Helper()
 	ctx := context.Background()
 	now := domain.Now()
@@ -36,6 +36,7 @@ func insertDistillTaskForTest(t *testing.T, st *store.Store, sessionID string, t
 		ContentHash:      "hash-" + sessionID + "-" + status,
 		ProjectID:        "proj",
 		KnowledgeDomain:  "delivery",
+		ACLPolicyID:      aclPolicyID,
 		Status:           "submitted",
 		CreatedAt:        now,
 	}
@@ -43,13 +44,14 @@ func insertDistillTaskForTest(t *testing.T, st *store.Store, sessionID string, t
 		t.Fatalf("insert turn conclusion: %v", err)
 	}
 	task := domain.DistillationTask{
-		ID:        domain.NewID("distill"),
-		SessionID: sessionID,
-		TurnSeq:   turnSeq,
-		APIKeyID:  apiKeyID,
-		Status:    status,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          domain.NewID("distill"),
+		SessionID:   sessionID,
+		TurnSeq:     turnSeq,
+		APIKeyID:    apiKeyID,
+		ACLPolicyID: aclPolicyID,
+		Status:      status,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 	if err := st.InsertDistillationTask(ctx, task); err != nil {
 		t.Fatalf("insert distillation task: %v", err)
@@ -62,7 +64,7 @@ func TestDistillRetryAfterDependencyFixed(t *testing.T) {
 	s, st, acl := testService(t)
 	// The task references an API key that does not exist yet, so the first
 	// attempt fails in a dependency lookup (a transient upstream failure).
-	task := insertDistillTaskForTest(t, st, "sess-retry", 1, "key_late", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-retry", 1, "key_late", acl, "pending")
 
 	if err := s.ProcessDistillationTask(ctx, task.ID); err == nil {
 		t.Fatal("first attempt should fail while the API key dependency is missing")
@@ -125,7 +127,7 @@ func TestDistillAttemptCapHonorsConfiguredRetries(t *testing.T) {
 	}, "test"); err != nil {
 		t.Fatal(err)
 	}
-	task := insertDistillTaskForTest(t, st, "sess-cap", 1, "key_missing", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-cap", 1, "key_missing", acl, "pending")
 	const wantAttempts = 3 // 1 initial attempt + 2 configured retries
 
 	for attempt := 1; attempt <= wantAttempts; attempt++ {
@@ -173,7 +175,7 @@ func TestDistillLeaseBusyRequeuesTask(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
 	insertTestAPIKey(t, st, "key_lease", acl)
-	task := insertDistillTaskForTest(t, st, "sess-lease", 1, "key_lease", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-lease", 1, "key_lease", acl, "pending")
 
 	// Another task for the same session currently holds the per-session lease.
 	if !s.sessLease.acquire("sess-lease", time.Minute) {
@@ -214,7 +216,7 @@ func TestDistillReclaimsStaleRunningTask(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
 	insertTestAPIKey(t, st, "key_stale", acl)
-	task := insertDistillTaskForTest(t, st, "sess-stale", 1, "key_stale", "running")
+	task := insertDistillTaskForTest(t, st, "sess-stale", 1, "key_stale", acl, "running")
 	task.Attempt = 1
 	task.UpdatedAt = time.Now().UTC().Add(-11 * time.Minute).Format(time.RFC3339Nano)
 	if err := st.UpdateDistillationTask(ctx, task); err != nil {
@@ -313,7 +315,7 @@ func TestDistillDoesNotReclaimFreshRunningTask(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
 	insertTestAPIKey(t, st, "key_fresh", acl)
-	task := insertDistillTaskForTest(t, st, "sess_fresh", 1, "key_fresh", "running")
+	task := insertDistillTaskForTest(t, st, "sess_fresh", 1, "key_fresh", acl, "running")
 	task.Attempt = 1
 	if err := st.UpdateDistillationTask(ctx, task); err != nil {
 		t.Fatal(err)

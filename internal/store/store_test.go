@@ -98,16 +98,16 @@ func TestPostgresDDLRewrite(t *testing.T) {
 func TestTurnConclusionIdempotencyAndConflict(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
-	tc := domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: "sess", TurnSeq: 1, ConclusionDigest: "d", Content: "c", ContentHash: "h1", ArtifactRefs: []string{"a"}, Status: "submitted", CreatedAt: domain.Now()}
+	tc := domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: "sess", TurnSeq: 1, ConclusionDigest: "d", Content: "c", ContentHash: "h1", ACLPolicyID: "acl-a", ArtifactRefs: []string{"a"}, Status: "submitted", CreatedAt: domain.Now()}
 	got, created, err := s.InsertTurnConclusionIfAbsent(ctx, tc)
 	if err != nil || !created || got.ID != tc.ID {
 		t.Fatalf("insert: %v %v %v", got, created, err)
 	}
-	dup, created, err := s.InsertTurnConclusionIfAbsent(ctx, domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: "sess", TurnSeq: 1, ContentHash: "h1", Status: "submitted", CreatedAt: domain.Now()})
+	dup, created, err := s.InsertTurnConclusionIfAbsent(ctx, domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: "sess", TurnSeq: 1, ContentHash: "h1", ACLPolicyID: "acl-a", Status: "submitted", CreatedAt: domain.Now()})
 	if err != nil || created || dup.ID != tc.ID {
 		t.Fatalf("dup: %v %v %v", dup, created, err)
 	}
-	_, _, err = s.InsertTurnConclusionIfAbsent(ctx, domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: "sess", TurnSeq: 1, ContentHash: "h2", Status: "submitted", CreatedAt: domain.Now()})
+	_, _, err = s.InsertTurnConclusionIfAbsent(ctx, domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: "sess", TurnSeq: 1, ContentHash: "h2", ACLPolicyID: "acl-a", Status: "submitted", CreatedAt: domain.Now()})
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("want conflict, got %v", err)
 	}

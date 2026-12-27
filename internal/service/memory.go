@@ -73,6 +73,7 @@ type TurnEventResult struct {
 func (s *Service) SubmitTurnConclusion(ctx context.Context, in TurnEventInput, apiKeyID, aclPolicyID string) (TurnEventResult, error) {
 	in.SessionID = strings.TrimSpace(in.SessionID)
 	in.ConclusionDigest = strings.TrimSpace(in.ConclusionDigest)
+	aclPolicyID = strings.TrimSpace(aclPolicyID)
 	if in.SessionID == "" {
 		return TurnEventResult{}, errors.New("session_id is required")
 	}
@@ -85,6 +86,9 @@ func (s *Service) SubmitTurnConclusion(ctx context.Context, in TurnEventInput, a
 	if strings.TrimSpace(in.Content) == "" && strings.TrimSpace(in.ContentRef) == "" {
 		return TurnEventResult{}, errors.New("content or content_ref is required")
 	}
+	if aclPolicyID == "" {
+		return TurnEventResult{}, errors.New("acl_policy_id is required")
+	}
 	if in.ProjectID == "" {
 		in.ProjectID = "general"
 	}
@@ -92,9 +96,12 @@ func (s *Service) SubmitTurnConclusion(ctx context.Context, in TurnEventInput, a
 		in.KnowledgeDomain = "general"
 	}
 	now := domain.Now()
-	tc := domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: in.SessionID, TurnSeq: in.TurnSeq, ConclusionDigest: in.ConclusionDigest, Content: in.Content, ContentRef: in.ContentRef, ContentHash: sha256Hex([]byte(strings.Join([]string{in.ConclusionDigest, in.Content, in.ContentRef}, "\x00"))), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ToolCallSummary: in.ToolCallSummary, ArtifactRefs: in.ArtifactRefs, Status: "submitted", CreatedAt: now}
+	tc := domain.TurnConclusion{ID: domain.NewID("turn"), SessionID: in.SessionID, TurnSeq: in.TurnSeq, ConclusionDigest: in.ConclusionDigest, Content: in.Content, ContentRef: in.ContentRef, ContentHash: sha256Hex([]byte(strings.Join([]string{in.ConclusionDigest, in.Content, in.ContentRef}, "\x00"))), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, ToolCallSummary: in.ToolCallSummary, ArtifactRefs: in.ArtifactRefs, Status: "submitted", CreatedAt: now}
 	existing, created, err := s.St.InsertTurnConclusionIfAbsent(ctx, tc)
 	if err != nil {
+		if errors.Is(err, store.ErrSessionACLConflict) {
+			return TurnEventResult{}, fmt.Errorf("session_id %q is already owned by another ACL policy; cross-ACL session reuse is not allowed: %w", in.SessionID, err)
+		}
 		if errors.Is(err, store.ErrConflict) {
 			return TurnEventResult{}, fmt.Errorf("session_id + turn_seq already exists with different content: %w", err)
 		}
@@ -103,7 +110,7 @@ func (s *Service) SubmitTurnConclusion(ctx context.Context, in TurnEventInput, a
 	if !created {
 		return TurnEventResult{EventID: existing.ID, Status: "queued", Duplicate: true}, nil
 	}
-	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: in.SessionID, TurnSeq: in.TurnSeq, APIKeyID: apiKeyID, Status: "pending", CreatedAt: now, UpdatedAt: now}
+	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: in.SessionID, TurnSeq: in.TurnSeq, APIKeyID: apiKeyID, ACLPolicyID: aclPolicyID, Status: "pending", CreatedAt: now, UpdatedAt: now}
 	if err := s.St.InsertDistillationTask(ctx, task); err != nil {
 		return TurnEventResult{}, err
 	}
@@ -290,6 +297,47 @@ func withinMergeWindow(anchor, ts string, window time.Duration) bool {
 	return d <= window
 }
 
+// validateTaskACL requires the distillation task's recorded ACL owner to match
+// the API key that is executing it. Empty ACLs (legacy/unresolved tasks, keys
+// without a policy) are rejected fail-closed rather than treated as a match.
+func validateTaskACL(task domain.DistillationTask, key domain.APIKey) error {
+	if task.ACLPolicyID == "" {
+		return fmt.Errorf("%w: distillation task %s for session %q has no recorded ACL owner; refusing to process under api key %s", store.ErrSessionACLConflict, task.ID, task.SessionID, key.ID)
+	}
+	if key.ACLPolicyID == "" {
+		return fmt.Errorf("%w: api key %s has no ACL policy; refusing to process distillation task %s", store.ErrSessionACLConflict, key.ID, task.ID)
+	}
+	if task.ACLPolicyID != key.ACLPolicyID {
+		return fmt.Errorf("%w: distillation task %s belongs to ACL %q but api key %s belongs to ACL %q; refusing cross-ACL distillation of session %q", store.ErrSessionACLConflict, task.ID, task.ACLPolicyID, key.ID, key.ACLPolicyID, task.SessionID)
+	}
+	return nil
+}
+
+// validateTurnACL requires the target turn conclusion to be owned by the same
+// ACL as the API key executing the distillation task. Legacy rows with an
+// unresolved ACL never match.
+func validateTurnACL(tc domain.TurnConclusion, key domain.APIKey) error {
+	if tc.ACLPolicyID == "" {
+		return fmt.Errorf("%w: turn conclusion session=%q turn=%d has no recorded ACL owner (legacy or unowned); refusing to distill under ACL %q", store.ErrSessionACLConflict, tc.SessionID, tc.TurnSeq, key.ACLPolicyID)
+	}
+	if tc.ACLPolicyID != key.ACLPolicyID {
+		return fmt.Errorf("%w: turn conclusion session=%q turn=%d belongs to ACL %q but api key %s belongs to ACL %q; refusing cross-ACL distillation", store.ErrSessionACLConflict, tc.SessionID, tc.TurnSeq, tc.ACLPolicyID, key.ID, key.ACLPolicyID)
+	}
+	return nil
+}
+
+// rejectDistillationTaskACL terminally fails a task that violates session ACL
+// ownership without touching the turn conclusion (which may belong to another
+// ACL or be an unowned legacy row) and without creating knowledge.
+func (s *Service) rejectDistillationTaskACL(ctx context.Context, task domain.DistillationTask, cause error) error {
+	task.Status = "failed"
+	task.ErrorMessage = truncateRunes(cause.Error(), 2000)
+	task.UpdatedAt = domain.Now()
+	_ = s.St.UpdateDistillationTask(ctx, task)
+	_ = s.audit(ctx, "system", "distill_acl_conflict", "distillation_task", task.ID, task.ACLPolicyID, "deny", cause.Error())
+	return scheduler.LimitAttempts(cause, max(task.Attempt, 1))
+}
+
 func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) error {
 	task, err := s.St.GetDistillationTask(ctx, taskID)
 	if err != nil {
@@ -348,11 +396,27 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	task.Status = "running"
 	task.ErrorMessage = ""
 	task.UpdatedAt = domain.Now()
+	// Resolve the API key and validate the task's ACL before reading or mutating
+	// any session data. A task may only process turns owned by its own ACL.
+	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
+	if err != nil {
+		return fail(err)
+	}
+	if err := validateTaskACL(task, key); err != nil {
+		return s.rejectDistillationTaskACL(ctx, task, err)
+	}
 	tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq)
 	if err != nil {
 		return fail(err)
 	}
+	if err := validateTurnACL(tc, key); err != nil {
+		return s.rejectDistillationTaskACL(ctx, task, err)
+	}
 	gapPolicy := dcc.GapPolicy
+	// session_state remains keyed by session_id only: fail-closed ownership
+	// means a session's watermark can only be advanced by tasks of its owning
+	// ACL (task/key/turn ACLs were validated above). Legacy mixed-ACL rows can
+	// at worst cause a conservative late-turn skip, never a cross-ACL merge.
 	state, stateOK, err := s.St.GetSessionState(ctx, task.SessionID)
 	if err != nil {
 		return fail(err)
@@ -385,10 +449,6 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return scheduler.SoftRetry(0, fmt.Errorf("session lease busy for %s; task requeued", task.SessionID))
 	}
 	defer s.sessLease.release(task.SessionID)
-	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
-	if err != nil {
-		return fail(err)
-	}
 	window := time.Duration(s.MVP.MergeWindowSec) * time.Second
 	turns := []domain.TurnConclusion{tc}
 	if window > 0 {
@@ -405,6 +465,12 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			}
 			var merged []domain.TurnConclusion
 			for _, t := range cands {
+				// Fail closed: only turns owned by the same ACL may be merged
+				// into this knowledge item. Legacy rows with an unresolved ('')
+				// ACL or rows from another ACL are never included.
+				if t.ACLPolicyID == "" || t.ACLPolicyID != key.ACLPolicyID {
+					continue
+				}
 				if withinMergeWindow(tc.CreatedAt, t.CreatedAt, window) {
 					merged = append(merged, t)
 				}
@@ -449,6 +515,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	// inserts a second one after a crash or a post-save finalization failure.
 	kID := "k" + sha256Hex([]byte(fmt.Sprintf("%s|%d|%d|%s", task.SessionID, firstSeq, lastSeq, digest)))[:20]
 	if existing, err := s.St.GetKnowledge(ctx, kID); err == nil {
+		if existing.ACLPolicyID != key.ACLPolicyID {
+			// Never reset or overwrite knowledge owned by another ACL, even if a
+			// legacy/direct cross-ACL row would collide on the deterministic id.
+			return s.rejectDistillationTaskACL(ctx, task, fmt.Errorf("%w: deterministic knowledge %s for session %q already exists under ACL %q; refusing to process session %q under ACL %q", store.ErrSessionACLConflict, existing.ID, task.SessionID, existing.ACLPolicyID, task.SessionID, key.ACLPolicyID))
+		}
 		// A previous attempt saved the deterministic knowledge row but did not
 		// finish finalization (for example its index/wiki step failed, or the
 		// process exited before turns/watermark/ticket were committed). Marking
@@ -695,8 +766,12 @@ func (s *Service) failDistill(ctx context.Context, task domain.DistillationTask,
 	task.ErrorMessage = truncateRunes(cause.Error(), 2000)
 	task.UpdatedAt = domain.Now()
 	_ = s.St.UpdateDistillationTask(ctx, task)
-	if tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq); err == nil {
-		_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "failed")
+	// Only reflect a failure onto a turn owned by the task's own ACL. A
+	// mismatched/legacy task must never mutate another ACL's turn status.
+	if task.ACLPolicyID != "" {
+		if tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq); err == nil && tc.ACLPolicyID == task.ACLPolicyID {
+			_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "failed")
+		}
 	}
 	return cause
 }

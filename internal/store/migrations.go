@@ -72,14 +72,58 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"search_event", "experiment_arm", "TEXT NOT NULL DEFAULT ''"},
 		{"search_event", "assignment_source", "TEXT NOT NULL DEFAULT ''"},
 		{"distillation_task", "attempt", "INTEGER NOT NULL DEFAULT 0"},
+		{"turn_conclusion", "acl_policy_id", "TEXT NOT NULL DEFAULT ''"},
+		{"distillation_task", "acl_policy_id", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {
 			return err
 		}
 	}
+	if err := s.applySessionACLBackfill(ctx); err != nil {
+		return err
+	}
 	if err := s.applyActivationDefaultsMigration(ctx); err != nil {
 		return err
+	}
+	return nil
+}
+
+// applySessionACLBackfill records the owning ACL policy on legacy turn and
+// distillation rows that predate the acl_policy_id columns. Distillation task
+// ACLs are taken from their API key; turn ACLs are taken from the matching
+// distillation task, but only when every matching task with a recorded ACL
+// agrees (ambiguous legacy data is left unresolved). Rows whose owner cannot be
+// established are left as an empty ACL; the store and service treat an empty
+// ACL as unowned and reject any cross-ACL or legacy reuse instead of merging
+// content.
+//
+// The migration is additive and idempotent: it only touches rows whose
+// acl_policy_id is still empty. It never rebuilds tables or alters the
+// UNIQUE(session_id, turn_seq) constraint.
+func (s *Store) applySessionACLBackfill(ctx context.Context) error {
+	if _, err := s.exec(ctx, `UPDATE distillation_task
+SET acl_policy_id = (SELECT a.acl_policy_id FROM api_key a WHERE a.id = distillation_task.api_key_id)
+WHERE acl_policy_id = ''
+  AND api_key_id <> ''
+  AND EXISTS (SELECT 1 FROM api_key a WHERE a.id = distillation_task.api_key_id AND a.acl_policy_id <> '')`); err != nil {
+		return fmt.Errorf("backfill distillation_task acl_policy_id: %w", err)
+	}
+	if _, err := s.exec(ctx, `UPDATE turn_conclusion
+SET acl_policy_id = (
+  SELECT MAX(t.acl_policy_id) FROM distillation_task t
+  WHERE t.session_id = turn_conclusion.session_id
+    AND t.turn_seq = turn_conclusion.turn_seq
+    AND t.acl_policy_id <> ''
+)
+WHERE acl_policy_id = ''
+  AND (
+    SELECT COUNT(DISTINCT t.acl_policy_id) FROM distillation_task t
+    WHERE t.session_id = turn_conclusion.session_id
+      AND t.turn_seq = turn_conclusion.turn_seq
+      AND t.acl_policy_id <> ''
+  ) = 1`); err != nil {
+		return fmt.Errorf("backfill turn_conclusion acl_policy_id: %w", err)
 	}
 	return nil
 }

@@ -41,7 +41,7 @@ func TestDistillIdempotencyOnRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := domain.Now()
-	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: "sess-1", TurnSeq: 1, APIKeyID: key, Status: "pending", CreatedAt: now, UpdatedAt: now}
+	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: "sess-1", TurnSeq: 1, APIKeyID: key, ACLPolicyID: acl, Status: "pending", CreatedAt: now, UpdatedAt: now}
 	if err := st.InsertDistillationTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestLateTurnIgnoredAudit(t *testing.T) {
 		return ts.Status == "done"
 	})
 	now := domain.Now()
-	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: "sess-3", TurnSeq: 1, APIKeyID: key, Status: "pending", CreatedAt: now, UpdatedAt: now}
+	task := domain.DistillationTask{ID: domain.NewID("distill"), SessionID: "sess-3", TurnSeq: 1, APIKeyID: key, ACLPolicyID: acl, Status: "pending", CreatedAt: now, UpdatedAt: now}
 	if err := st.InsertDistillationTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}

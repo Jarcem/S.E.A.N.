@@ -12,12 +12,18 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
-const turnCols = "id,session_id,turn_seq,conclusion_digest,content,content_ref,content_hash,project_id,knowledge_domain,post_id,tool_call_summary,artifact_refs,status,created_at"
+// ErrSessionACLConflict reports that a session_id already belongs to a
+// different ACL policy (or to a legacy turn with no recorded owner) and that a
+// cross-ACL reuse was rejected. It wraps ErrConflict so transport layers map it
+// to a conflict/409 response.
+var ErrSessionACLConflict = fmt.Errorf("%w: session_id is owned by another ACL policy", ErrConflict)
+
+const turnCols = "id,session_id,turn_seq,conclusion_digest,content,content_ref,content_hash,project_id,knowledge_domain,post_id,tool_call_summary,artifact_refs,status,created_at,acl_policy_id"
 
 func scanTurn(sc rowScanner) (domain.TurnConclusion, error) {
 	var t domain.TurnConclusion
 	var refs string
-	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.ConclusionDigest, &t.Content, &t.ContentRef, &t.ContentHash, &t.ProjectID, &t.KnowledgeDomain, &t.PostID, &t.ToolCallSummary, &refs, &t.Status, &t.CreatedAt)
+	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.ConclusionDigest, &t.Content, &t.ContentRef, &t.ContentHash, &t.ProjectID, &t.KnowledgeDomain, &t.PostID, &t.ToolCallSummary, &refs, &t.Status, &t.CreatedAt, &t.ACLPolicyID)
 	if err != nil {
 		return t, err
 	}
@@ -60,13 +66,50 @@ func (s *Store) MaxTurnConclusionSeq(ctx context.Context, sessionID string) (int
 	return n, err
 }
 
+// sessionACLConflictError builds a clear fail-closed ownership error for a
+// session_id that already has a row owned by another ACL (or by no recorded
+// ACL, as with unresolved legacy rows).
+func sessionACLConflictError(sessionID, existingACL, incomingACL string) error {
+	if existingACL == "" {
+		return fmt.Errorf("%w: session_id %q has legacy turn rows with no recorded ACL owner; refusing turn from ACL %q", ErrSessionACLConflict, sessionID, incomingACL)
+	}
+	return fmt.Errorf("%w: session_id %q is owned by ACL %q; refusing turn from ACL %q", ErrSessionACLConflict, sessionID, existingACL, incomingACL)
+}
+
+// checkTurnSessionACL rejects any incoming ACL that differs from an existing
+// turn row of the same session, including legacy empty-ACL rows vs non-empty ones.
+func (s *Store) checkTurnSessionACL(ctx context.Context, sessionID, incomingACL string) error {
+	var existingACL string
+	err := s.queryRow(ctx, "SELECT acl_policy_id FROM turn_conclusion WHERE session_id = ? AND acl_policy_id <> ? ORDER BY turn_seq LIMIT 1", sessionID, incomingACL).Scan(&existingACL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return sessionACLConflictError(sessionID, existingACL, incomingACL)
+}
+
 // InsertTurnConclusionIfAbsent is idempotent for identical content and returns
 // ErrConflict for the same (session_id, turn_seq) with different content.
+//
+// Session ownership is fail-closed: a session_id belongs to the ACL of its
+// first accepted turn. Before any insert, an existing row for the same session
+// with a different acl_policy_id (including a legacy empty-ACL row versus a
+// non-empty incoming ACL) returns an error wrapping ErrSessionACLConflict / ErrConflict
+// instead of appending or merging another ACL's turn. A same-ACL duplicate
+// with identical content remains idempotent.
 func (s *Store) InsertTurnConclusionIfAbsent(ctx context.Context, t domain.TurnConclusion) (domain.TurnConclusion, bool, error) {
+	if err := s.checkTurnSessionACL(ctx, t.SessionID, t.ACLPolicyID); err != nil {
+		return t, false, err
+	}
 	existing, err := s.GetTurnConclusionBySessionSeq(ctx, t.SessionID, t.TurnSeq)
 	if err == nil {
+		if existing.ACLPolicyID != t.ACLPolicyID {
+			return existing, false, sessionACLConflictError(t.SessionID, existing.ACLPolicyID, t.ACLPolicyID)
+		}
 		if existing.ContentHash != t.ContentHash {
-			return existing, false, ErrConflict
+			return existing, false, fmt.Errorf("%w: session_id %q turn_seq %d already exists with different content", ErrConflict, t.SessionID, t.TurnSeq)
 		}
 		return existing, false, nil
 	}
@@ -77,13 +120,21 @@ func (s *Store) InsertTurnConclusionIfAbsent(ctx context.Context, t domain.TurnC
 	if t.ArtifactRefs == nil {
 		refs = []byte("[]")
 	}
-	_, err = s.exec(ctx, "INSERT INTO turn_conclusion("+turnCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.ConclusionDigest, t.Content, t.ContentRef, t.ContentHash, t.ProjectID, t.KnowledgeDomain, t.PostID, t.ToolCallSummary, string(refs), t.Status, t.CreatedAt)
+	_, err = s.exec(ctx, "INSERT INTO turn_conclusion("+turnCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.ConclusionDigest, t.Content, t.ContentRef, t.ContentHash, t.ProjectID, t.KnowledgeDomain, t.PostID, t.ToolCallSummary, string(refs), t.Status, t.CreatedAt, t.ACLPolicyID)
 	if err != nil {
-		// Handle a racing duplicate insert.
+		// A racing insert may have created a row for the session between the
+		// ownership check and this insert. Detect an ownership conflict first,
+		// then handle a same-ACL duplicate.
+		if cerr := s.checkTurnSessionACL(ctx, t.SessionID, t.ACLPolicyID); cerr != nil {
+			return t, false, cerr
+		}
 		existing, gerr := s.GetTurnConclusionBySessionSeq(ctx, t.SessionID, t.TurnSeq)
 		if gerr == nil {
+			if existing.ACLPolicyID != t.ACLPolicyID {
+				return existing, false, sessionACLConflictError(t.SessionID, existing.ACLPolicyID, t.ACLPolicyID)
+			}
 			if existing.ContentHash != t.ContentHash {
-				return existing, false, ErrConflict
+				return existing, false, fmt.Errorf("%w: session_id %q turn_seq %d already exists with different content", ErrConflict, t.SessionID, t.TurnSeq)
 			}
 			return existing, false, nil
 		}
@@ -97,16 +148,16 @@ func (s *Store) SetTurnConclusionStatus(ctx context.Context, id, status string) 
 	return err
 }
 
-const taskCols = "id,session_id,turn_seq,api_key_id,status,attempt,error_message,created_at,updated_at"
+const taskCols = "id,session_id,turn_seq,api_key_id,status,attempt,error_message,created_at,updated_at,acl_policy_id"
 
 func scanDistillTask(sc rowScanner) (domain.DistillationTask, error) {
 	var t domain.DistillationTask
-	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.APIKeyID, &t.Status, &t.Attempt, &t.ErrorMessage, &t.CreatedAt, &t.UpdatedAt)
+	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.APIKeyID, &t.Status, &t.Attempt, &t.ErrorMessage, &t.CreatedAt, &t.UpdatedAt, &t.ACLPolicyID)
 	return t, err
 }
 
 func (s *Store) InsertDistillationTask(ctx context.Context, t domain.DistillationTask) error {
-	_, err := s.exec(ctx, "INSERT INTO distillation_task("+taskCols+") VALUES(?,?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.APIKeyID, t.Status, t.Attempt, t.ErrorMessage, t.CreatedAt, t.UpdatedAt)
+	_, err := s.exec(ctx, "INSERT INTO distillation_task("+taskCols+") VALUES(?,?,?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.APIKeyID, t.Status, t.Attempt, t.ErrorMessage, t.CreatedAt, t.UpdatedAt, t.ACLPolicyID)
 	return err
 }
 

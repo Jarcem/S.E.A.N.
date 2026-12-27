@@ -125,6 +125,7 @@ type TurnConclusion struct {
 	ProjectID        string   `json:"project_id,omitempty"`
 	KnowledgeDomain  string   `json:"knowledge_domain,omitempty"`
 	PostID           string   `json:"post_id,omitempty"`
+	ACLPolicyID      string   `json:"acl_policy_id"`
 	ToolCallSummary  string   `json:"tool_call_summary,omitempty"`
 	ArtifactRefs     []string `json:"artifact_refs,omitempty"`
 	Status           string   `json:"status"`
@@ -143,6 +144,7 @@ type DistillationTask struct {
 	SessionID    string `json:"session_id"`
 	TurnSeq      int    `json:"turn_seq"`
 	APIKeyID     string `json:"api_key_id"`
+	ACLPolicyID  string `json:"acl_policy_id"`
 	Status       string `json:"status"`
 	Attempt      int    `json:"attempt"`
 	ErrorMessage string `json:"error_message,omitempty"`

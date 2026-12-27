@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS turn_conclusion (
   artifact_refs TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'submitted',
   created_at TEXT NOT NULL,
+  acl_policy_id TEXT NOT NULL DEFAULT '',
   UNIQUE(session_id, turn_seq)
 );
 
@@ -154,7 +155,8 @@ CREATE TABLE IF NOT EXISTS distillation_task (
   attempt INTEGER NOT NULL DEFAULT 0,
   error_message TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  acl_policy_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS activation_node (

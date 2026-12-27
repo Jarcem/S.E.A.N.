@@ -210,7 +210,7 @@ func TestDistillLeaseBusyBeyondSchedulerMaxAttempts(t *testing.T) {
 	ex := newDistillExecutor(jobs, scheduler.Config{MaxAttempts: 2, StaleRunningAfter: 30 * time.Second})
 	registerDistillHandler(ex, s)
 
-	task := insertDistillTaskForTest(t, st, "sess-lease-sched", 1, "key_lease_sched", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-lease-sched", 1, "key_lease_sched", acl, "pending")
 	job := enqueueDistillJob(t, ctx, jobs, task.ID, time.Now().UTC())
 	if !s.sessLease.acquire("sess-lease-sched", time.Minute) {
 		t.Fatal("could not acquire test session lease")
@@ -284,7 +284,7 @@ func TestDistillSchedulerRecoversFreshRunningTaskAfterRestart(t *testing.T) {
 	// Simulate a worker that claimed the task (attempt 1) and then crashed while
 	// its 1-minute task lease was still fresh. The scheduler job it was running
 	// is stale after 30s and must be requeued on restart.
-	task := insertDistillTaskForTest(t, st, "sess-restart", 1, "key_restart", "running")
+	task := insertDistillTaskForTest(t, st, "sess-restart", 1, "key_restart", acl, "running")
 	task.Attempt = 1
 	task.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if err := st.UpdateDistillationTask(ctx, task); err != nil {
@@ -356,7 +356,7 @@ func TestDistillStaleRunningAtAttemptCapFailsTerminal(t *testing.T) {
 	ex := newDistillExecutor(jobs, scheduler.Config{MaxAttempts: 5, StaleRunningAfter: 30 * time.Second})
 	registerDistillHandler(ex, s)
 
-	task := insertDistillTaskForTest(t, st, "sess-cap-stale", 1, "key_cap_stale", "running")
+	task := insertDistillTaskForTest(t, st, "sess-cap-stale", 1, "key_cap_stale", acl, "running")
 	task.Attempt = 4 // 1 initial + default distill_max_retries=3
 	task.UpdatedAt = time.Now().UTC().Add(-11 * time.Minute).Format(time.RFC3339Nano)
 	if err := st.UpdateDistillationTask(ctx, task); err != nil {
@@ -412,7 +412,7 @@ func TestDistillRetryAfterIndexFailureFinalizes(t *testing.T) {
 	ex := newDistillExecutor(jobs, scheduler.Config{MaxAttempts: 5, StaleRunningAfter: 30 * time.Second})
 	registerDistillHandler(ex, s)
 
-	task := insertDistillTaskForTest(t, st, "sess-index-fail", 1, "key_idx_fail", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-index-fail", 1, "key_idx_fail", acl, "pending")
 	job := enqueueDistillJob(t, ctx, jobs, task.ID, time.Now().UTC())
 
 	// First attempt saves the deterministic knowledge row, then fails in index.
@@ -509,7 +509,7 @@ func TestDistillRetryAfterWikiFailureFinalizes(t *testing.T) {
 	ex := newDistillExecutor(jobs, scheduler.Config{MaxAttempts: 5, StaleRunningAfter: 30 * time.Second})
 	registerDistillHandler(ex, s)
 
-	task := insertDistillTaskForTest(t, st, "sess-wiki-fail", 1, "key_wiki_fail", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-wiki-fail", 1, "key_wiki_fail", acl, "pending")
 	job := enqueueDistillJob(t, ctx, jobs, task.ID, time.Now().UTC())
 
 	wikiDir := filepath.Join(dir, "wiki")
@@ -615,7 +615,7 @@ func TestDistillRetriesBeyondSchedulerMaxAttempts(t *testing.T) {
 	registerDistillHandler(ex, s)
 
 	// Missing API key makes every attempt fail after claiming one task attempt.
-	task := insertDistillTaskForTest(t, st, "sess-retry10", 1, "key_never_exists", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-retry10", 1, "key_never_exists", acl, "pending")
 	job := enqueueDistillJob(t, ctx, jobs, task.ID, time.Now().UTC())
 
 	seen := map[int]bool{}
@@ -695,7 +695,7 @@ func TestDistillFinalAttemptPostSaveFailureCreatesReviewTicket(t *testing.T) {
 	ex := newDistillExecutor(jobs, scheduler.Config{MaxAttempts: 5, StaleRunningAfter: 30 * time.Second})
 	registerDistillHandler(ex, s)
 
-	task := insertDistillTaskForTest(t, st, "sess-last-attempt", 1, "key_last_attempt", "pending")
+	task := insertDistillTaskForTest(t, st, "sess-last-attempt", 1, "key_last_attempt", acl, "pending")
 	job := enqueueDistillJob(t, ctx, jobs, task.ID, time.Now().UTC())
 	if n, err := ex.ProcessOnce(ctx); err != nil || n != 1 {
 		t.Fatalf("only attempt: n=%d err=%v", n, err)

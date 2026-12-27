@@ -15,6 +15,9 @@ import (
 const (
 	agentSessionHeader = "X-SEAN-Session-Id"
 	agentTraceHeader   = "X-Activation-Trace"
+	// agentSelfReinforcementHeader reports the R-11 self-reinforcement guard
+	// mode for a search response: off | applied | degraded.
+	agentSelfReinforcementHeader = "X-SEAN-Self-Reinforcement"
 )
 
 // agentSearchRequest mirrors mcpSearchKnowledgeArgs so POST /api/agent/search
@@ -148,6 +151,7 @@ func (s *Server) handleAgentSearch(w http.ResponseWriter, r *http.Request, p aut
 	// is never copied into the audit log. The search event (with session_id) is
 	// written by service.SearchKnowledge itself.
 	_ = s.St.InsertAudit(r.Context(), domainAuditFromPrincipal(p, "http_search", "knowledge", out.SearchID, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", in.TopK)))
+	writeSelfReinforcementHeader(w, out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -188,7 +192,30 @@ func (s *Server) handleAgentRecall(w http.ResponseWriter, r *http.Request, p aut
 		return
 	}
 	_ = s.St.InsertAudit(r.Context(), domainAuditFromPrincipal(p, "http_recall", "knowledge", out.SearchID, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", in.TopK)))
+	writeSelfReinforcementHeader(w, out)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// writeSelfReinforcementHeader mirrors the response JSON self_reinforcement
+// marker as an HTTP header so agent adapters can detect degraded fail-safe
+// filtering without parsing the body.
+func writeSelfReinforcementHeader(w http.ResponseWriter, out *service.SearchResponse) {
+	if w == nil || out == nil {
+		return
+	}
+	writeSelfReinforcementMarker(w, out.SelfReinforcement)
+}
+
+// writeSelfReinforcementMarker writes the R-11 guard marker header
+// (off | applied | degraded) for search-derived responses.
+func writeSelfReinforcementMarker(w http.ResponseWriter, marker string) {
+	if w == nil {
+		return
+	}
+	if marker == "" {
+		marker = "off"
+	}
+	w.Header().Set(agentSelfReinforcementHeader, marker)
 }
 
 // handleAgentSelftest serves POST /api/agent/selftest. It reports whether the

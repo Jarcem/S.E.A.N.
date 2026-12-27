@@ -29,6 +29,9 @@ type WikiHintResult struct {
 	HintID   string                `json:"hint_id"`
 	Hints    []domain.WikiHintItem `json:"hints"`
 	HintText string                `json:"hint_text"`
+	// SelfReinforcement reports the R-11 guard mode that filtered this hint
+	// response: off, applied or degraded (no session id, active-only fail-safe).
+	SelfReinforcement string `json:"self_reinforcement,omitempty"`
 }
 
 // WikiHint returns a small set of non-citable Wiki summary hints for a prompt.
@@ -68,7 +71,7 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 		if prev, err := s.St.GetWikiHintEventBySessionTurn(ctx, in.SessionID, in.TurnID); err == nil {
 			if cached, derr := store.HintsDecode(prev.Hints); derr == nil {
 				if hints, readable := s.rebuildWikiHints(ctx, cached, aclIDs, in.ProjectID, in.KnowledgeDomain, summaryChars, now); readable {
-					return &WikiHintResult{HintID: prev.ID, Hints: hints, HintText: buildWikiHintText(prev.ID, hints)}, nil
+					return &WikiHintResult{HintID: prev.ID, Hints: hints, HintText: buildWikiHintText(prev.ID, hints), SelfReinforcement: s.selfReinforcementMarkerFor(ctx, in.ProjectID, in.KnowledgeDomain, in.SessionID)}, nil
 				}
 				// An existing exposure belongs to a caller/scope that could
 				// see all cached items. Keep it intact so that owner's replay
@@ -130,7 +133,11 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 		acl = aclIDs[0]
 	}
 	_ = s.audit(ctx, "key:"+apiKeyID, "agent_wiki_hint", "wiki_hint", hintID, acl, "allow", fmt.Sprintf("count=%d platform=%s", len(hints), in.Platform))
-	return &WikiHintResult{HintID: hintID, Hints: hints, HintText: buildWikiHintText(hintID, hints)}, nil
+	marker := resp.SelfReinforcement
+	if marker == "" {
+		marker = s.selfReinforcementMarkerFor(ctx, in.ProjectID, in.KnowledgeDomain, in.SessionID)
+	}
+	return &WikiHintResult{HintID: hintID, Hints: hints, HintText: buildWikiHintText(hintID, hints), SelfReinforcement: marker}, nil
 }
 
 // rebuildWikiHints rebuilds cached hints from current authoritative knowledge

@@ -30,16 +30,26 @@ type MVPConfig struct {
 	DailyDistillLimit int     `json:"daily_distill_limit"`
 	// Optional R-08 budgets. Zero/empty means unlimited/not configured so the
 	// shipped defaults do not silently change existing behaviour.
-	DailyTokenLimit           int            `json:"daily_token_limit"`
+	DailyTokenLimit int `json:"daily_token_limit"`
+	// DailyLLMCallLimit caps ALL provider LLM attempts per UTC day across every
+	// purpose (distillation, conflict resolution, Wiki refinement, taxonomy
+	// replanning), including failed attempts and retries. 0 means unlimited.
+	DailyLLMCallLimit         int            `json:"daily_llm_call_limit"`
 	ProjectDailyDistillLimits map[string]int `json:"project_daily_distill_limits"`
 	DomainDailyDistillLimits  map[string]int `json:"domain_daily_distill_limits"`
-	CircuitBreakerPct         float64        `json:"circuit_breaker_failure_rate"`
-	AutoPublishEnabled        bool           `json:"auto_publish_enabled"`
+	// Optional per-scope daily token budgets. Token usage is charged for every
+	// LLM call in the matching project/domain; an unconfigured scope falls back
+	// to the global daily_token_limit only.
+	ProjectDailyTokenLimits map[string]int `json:"project_daily_token_limits"`
+	DomainDailyTokenLimits  map[string]int `json:"domain_daily_token_limits"`
+	CircuitBreakerPct       float64        `json:"circuit_breaker_failure_rate"`
+	AutoPublishEnabled      bool           `json:"auto_publish_enabled"`
 	// R-08 same-session auto-publish circuit breaker. A rolling window counts
-	// bad distillation outcomes (open conflict, rejected, detector error,
-	// duplicate hit); reaching the threshold opens the breaker for the session
-	// for the cooldown period. Clean auto-publish candidates neither count nor
-	// reset the window.
+	// bad auto-publish outcomes across distillation, propose_knowledge and
+	// observation promotion (open conflict, rejected, detector error, duplicate
+	// hit); reaching the threshold opens the breaker for the session for the
+	// cooldown period. Clean auto-publish candidates neither count nor reset the
+	// window.
 	AutoPublishBreakerEnabled         bool `json:"auto_publish_breaker_enabled"`
 	AutoPublishBreakerThreshold       int  `json:"auto_publish_breaker_threshold"`
 	AutoPublishBreakerWindowMinutes   int  `json:"auto_publish_breaker_window_minutes"`
@@ -80,8 +90,11 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		MergeWindowSec:                    30 + r.IntN(271),
 		DailyDistillLimit:                 20 + r.IntN(181),
 		DailyTokenLimit:                   0,
+		DailyLLMCallLimit:                 0,
 		ProjectDailyDistillLimits:         map[string]int{},
 		DomainDailyDistillLimits:          map[string]int{},
+		ProjectDailyTokenLimits:           map[string]int{},
+		DomainDailyTokenLimits:            map[string]int{},
 		CircuitBreakerPct:                 round3(0.15 + r.Float64()*0.30),
 		AutoPublishEnabled:                true,
 		AutoPublishBreakerEnabled:         true,
@@ -112,8 +125,11 @@ func DefaultMVPConfig() MVPConfig {
 		MergeWindowSec:                    600,
 		DailyDistillLimit:                 160,
 		DailyTokenLimit:                   0,
+		DailyLLMCallLimit:                 0,
 		ProjectDailyDistillLimits:         map[string]int{},
 		DomainDailyDistillLimits:          map[string]int{},
+		ProjectDailyTokenLimits:           map[string]int{},
+		DomainDailyTokenLimits:            map[string]int{},
 		CircuitBreakerPct:                 0.5,
 		AutoPublishEnabled:                true,
 		AutoPublishBreakerEnabled:         true,
@@ -145,10 +161,19 @@ func (c MVPConfig) Validate() error {
 	if c.DailyTokenLimit < 0 {
 		return fmt.Errorf("daily_token_limit must be non-negative")
 	}
+	if c.DailyLLMCallLimit < 0 {
+		return fmt.Errorf("daily_llm_call_limit must be non-negative")
+	}
 	if err := validateScopeLimits("project_daily_distill_limits", c.ProjectDailyDistillLimits); err != nil {
 		return err
 	}
 	if err := validateScopeLimits("domain_daily_distill_limits", c.DomainDailyDistillLimits); err != nil {
+		return err
+	}
+	if err := validateScopeLimits("project_daily_token_limits", c.ProjectDailyTokenLimits); err != nil {
+		return err
+	}
+	if err := validateScopeLimits("domain_daily_token_limits", c.DomainDailyTokenLimits); err != nil {
 		return err
 	}
 	if c.CircuitBreakerPct <= 0 || c.CircuitBreakerPct > 1 {
@@ -180,8 +205,8 @@ func (c MVPConfig) Validate() error {
 
 // validateScopeLimits validates an optional project/domain budget map. Entries
 // are optional; each configured scope must have a non-empty (edge-trimmed) key
-// and a non-negative daily distillation limit. A zero limit is equivalent to
-// leaving that scope uncapped.
+// and a non-negative daily limit (count or token). A zero limit is equivalent
+// to leaving that scope uncapped.
 func validateScopeLimits(field string, limits map[string]int) error {
 	for scope, limit := range limits {
 		if strings.TrimSpace(scope) == "" || strings.TrimSpace(scope) != scope {
@@ -206,6 +231,12 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 	}
 	if c.DomainDailyDistillLimits == nil {
 		c.DomainDailyDistillLimits = map[string]int{}
+	}
+	if c.ProjectDailyTokenLimits == nil {
+		c.ProjectDailyTokenLimits = map[string]int{}
+	}
+	if c.DomainDailyTokenLimits == nil {
+		c.DomainDailyTokenLimits = map[string]int{}
 	}
 	// Legacy configs stored an estimated token budget (daily_token_budget).
 	// It is migrated to the real daily distillation-count limit: old tokens were

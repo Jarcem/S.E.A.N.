@@ -38,6 +38,11 @@ type Service struct {
 	gate      gateCircuit
 	sessLease sessionLease
 	breakerMu sync.Mutex
+	// budgetMu serialises R-08 unified LLM budget records (settings JSON and
+	// token counters); cacheOnce lazy-initialises the opt-in response cache.
+	budgetMu  sync.Mutex
+	cacheOnce sync.Once
+	llmCache  *llmResponseCache
 	Metrics   metrics.Collector
 }
 
@@ -128,6 +133,20 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 
 func (s *Service) SetMVPConfig(ctx context.Context, c config.MVPConfig, actor string) error {
 	c.Seed = s.MVP.Seed // seed is immutable after first generation
+	// Normalise optional scope maps so legacy API clients that omit the new
+	// fields persist empty maps rather than null.
+	if c.ProjectDailyDistillLimits == nil {
+		c.ProjectDailyDistillLimits = map[string]int{}
+	}
+	if c.DomainDailyDistillLimits == nil {
+		c.DomainDailyDistillLimits = map[string]int{}
+	}
+	if c.ProjectDailyTokenLimits == nil {
+		c.ProjectDailyTokenLimits = map[string]int{}
+	}
+	if c.DomainDailyTokenLimits == nil {
+		c.DomainDailyTokenLimits = map[string]int{}
+	}
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -269,8 +288,19 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if len(aclIDs) == 0 {
 		// Fail closed: an empty ACL set must never reach the worker's unfiltered
 		// query, nor rely on the worker to apply ACL filtering for us.
-		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+		mode := srgOff
+		if acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain); err == nil {
+			mode = selfReinforcementModeFor(acfg.SelfReinforcementGuard, opts.SessionID)
+		}
+		return emptySearchResponse(mode), nil
 	}
+	// Resolve the activation scope's guard switch up front so every early return
+	// carries the explicit self-reinforcement marker.
+	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
+	if err != nil {
+		return nil, err
+	}
+	guardMode := selfReinforcementModeFor(acfg.SelfReinforcementGuard, opts.SessionID)
 	vec := s.Embedder.Embed(query)
 	candK := opts.TopK
 	if candK < 20 {
@@ -284,7 +314,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		return nil, err
 	}
 	if len(hits) == 0 {
-		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+		return emptySearchResponse(guardMode), nil
 	}
 	best := make(map[string]*backend.SearchHit)
 	var order []string
@@ -303,7 +333,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		}
 	}
 	if len(order) == 0 {
-		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+		return emptySearchResponse(guardMode), nil
 	}
 	// Rehydrate every candidate before it can be seeded or returned. The worker
 	// may return hits for knowledge that is out of scope, expired, rejected, or
@@ -320,15 +350,17 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now) {
 			continue
 		}
+		// R-11: base results and activation seeds both come from allowedOrder;
+		// excluded own-session unverified (or all unverified in degraded mode)
+		// knowledge is dropped before either path.
+		if guardMode.excludes(k, opts.SessionID) {
+			continue
+		}
 		allowedKnowledge[id] = k
 		allowedOrder = append(allowedOrder, id)
 	}
 	if len(allowedOrder) == 0 {
-		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
-	}
-	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
-	if err != nil {
-		return nil, err
+		return emptySearchResponse(guardMode), nil
 	}
 	activationOn := acfg.Enabled
 	if opts.ActivationEnabled != nil {
@@ -339,10 +371,9 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		traceRequested = *opts.TraceEnabled
 	}
 	traceRequested = traceRequested && activationOn
-	guardApplied := acfg.SelfReinforcementGuard && opts.SessionID != ""
 	lowFactor, lowThreshold := s.governanceForSearch(ctx)
 	openConflicts := s.openConflictSet(ctx)
-	allowedForActivation := s.activationAllowed(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now)
+	allowedForActivation := s.activationAllowedWithGuard(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now, guardMode, opts.SessionID)
 	act := map[string]float64{}
 	var seedIDs, litIDs []string
 	pathSteps := make([]activation.PathStep, 0)
@@ -356,11 +387,6 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		for i, id := range allowedOrder {
 			if i >= 20 {
 				break
-			}
-			if acfg.SelfReinforcementGuard && opts.SessionID != "" {
-				if kk := allowedKnowledge[id]; kk.SourceSessionID != "" && kk.SourceSessionID == opts.SessionID {
-					continue
-				}
 			}
 			seeds = append(seeds, activationSeed{ID: id, Activation: 1.0})
 			seedIDs = append(seedIDs, id)
@@ -421,6 +447,9 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now) {
 				continue
 			}
+			if guardMode.excludes(k, opts.SessionID) {
+				continue
+			}
 			activationScore := act[id]
 			score := s.MVP.SearchActivation * activationScore
 			if k.Status == "provisional" {
@@ -457,10 +486,15 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if activationOn {
 		s.recordCooccurrences(ctx, items)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn, SelfReinforcementGuardApplied: guardApplied}, nil
+	return applySelfReinforcementResponse(&SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn}, guardMode), nil
 }
 
 func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
+	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
+	if err != nil {
+		return nil, err
+	}
+	guardMode := selfReinforcementModeFor(acfg.SelfReinforcementGuard, opts.SessionID)
 	emb := search.NewHashEmbedder(s.Cfg.EmbeddingDim)
 	rows, err := s.St.ListSearchableChunks(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID)
 	if err != nil {
@@ -477,11 +511,17 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		if !searchGovernanceAllows(r.Knowledge, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now) {
 			continue
 		}
+		// R-11: drop excluded own-session unverified (or all unverified in
+		// degraded mode) knowledge before base scoring, activation seeding,
+		// propagation and activation-only expansion.
+		if guardMode.excludes(r.Knowledge, opts.SessionID) {
+			continue
+		}
 		chunks = append(chunks, search.Chunk{ID: r.Chunk.ID, KnowledgeID: r.Knowledge.ID, Text: r.Chunk.Content})
 		byID[r.Knowledge.ID] = domainView{Knowledge: r.Knowledge, Chunk: r.Chunk}
 	}
 	if len(chunks) == 0 {
-		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+		return emptySearchResponse(guardMode), nil
 	}
 	weights := search.Weights{Vector: s.MVP.SearchVector, BM25: s.MVP.SearchBM25, Activation: s.MVP.SearchActivation}
 	baseAll := search.HybridSearch(query, chunks, search.HybridOptions{Embedder: emb, Weights: weights})
@@ -492,11 +532,7 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		}
 	}
 	if len(base) == 0 {
-		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
-	}
-	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
-	if err != nil {
-		return nil, err
+		return emptySearchResponse(guardMode), nil
 	}
 	activationOn := acfg.Enabled
 	if opts.ActivationEnabled != nil {
@@ -507,7 +543,6 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		traceRequested = *opts.TraceEnabled
 	}
 	traceRequested = traceRequested && activationOn
-	guardApplied := acfg.SelfReinforcementGuard && opts.SessionID != ""
 	lowFactor, lowThreshold := s.governanceForSearch(ctx)
 	openConflicts := s.openConflictSet(ctx)
 	act := map[string]float64{}
@@ -523,11 +558,6 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 		for i, r := range base {
 			if i >= 20 {
 				break
-			}
-			if acfg.SelfReinforcementGuard && opts.SessionID != "" {
-				if v, ok := byID[r.KnowledgeID]; ok && v.Knowledge.SourceSessionID != "" && v.Knowledge.SourceSessionID == opts.SessionID {
-					continue
-				}
 			}
 			seeds = append(seeds, activationSeed{ID: r.KnowledgeID, Activation: 1.0})
 			seedIDs = append(seedIDs, r.KnowledgeID)
@@ -600,5 +630,5 @@ func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchO
 	if activationOn {
 		s.recordCooccurrences(ctx, items)
 	}
-	return &SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn, SelfReinforcementGuardApplied: guardApplied}, nil
+	return applySelfReinforcementResponse(&SearchResponse{Results: items, Total: len(items), HasMore: hasMore, ActivationTraceID: trace, ActivationEnabled: activationOn}, guardMode), nil
 }

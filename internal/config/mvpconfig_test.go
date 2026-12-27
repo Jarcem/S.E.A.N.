@@ -53,6 +53,9 @@ func TestGenerateMVPConfigDeterministicAndValid(t *testing.T) {
 	if !a.AutoPublishBreakerEnabled || a.AutoPublishBreakerThreshold != 3 || a.AutoPublishBreakerWindowMinutes != 60 || a.AutoPublishBreakerCooldownMinutes != 60 {
 		t.Fatalf("generated config breaker defaults = %+v", a)
 	}
+	if a.DailyLLMCallLimit != 0 || len(a.ProjectDailyTokenLimits) != 0 || len(a.DomainDailyTokenLimits) != 0 {
+		t.Fatalf("generated config unified budget defaults = %+v", a)
+	}
 	if c := GenerateMVPConfig(20261222); reflect.DeepEqual(c, a) {
 		t.Fatal("different seed unexpectedly produced identical config")
 	}
@@ -60,19 +63,19 @@ func TestGenerateMVPConfigDeterministicAndValid(t *testing.T) {
 
 func TestMVPConfigTokenAndScopeBudgets(t *testing.T) {
 	c := DefaultMVPConfig()
-	if c.DailyTokenLimit != 0 || len(c.ProjectDailyDistillLimits) != 0 || len(c.DomainDailyDistillLimits) != 0 {
+	if c.DailyTokenLimit != 0 || c.DailyLLMCallLimit != 0 || len(c.ProjectDailyDistillLimits) != 0 || len(c.DomainDailyDistillLimits) != 0 || len(c.ProjectDailyTokenLimits) != 0 || len(c.DomainDailyTokenLimits) != 0 {
 		t.Fatalf("budget defaults must be unlimited/empty: %+v", c)
 	}
-	raw := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"daily_token_limit":50000,"project_daily_distill_limits":{"proj-a":5,"proj-b":0},"domain_daily_distill_limits":{"delivery":3},"circuit_breaker_failure_rate":0.2,"version":1}`
+	raw := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"daily_token_limit":50000,"daily_llm_call_limit":300,"project_daily_distill_limits":{"proj-a":5,"proj-b":0},"domain_daily_distill_limits":{"delivery":3},"project_daily_token_limits":{"proj-a":1000,"proj-b":0},"domain_daily_token_limits":{"delivery":2000},"circuit_breaker_failure_rate":0.2,"version":1}`
 	parsed, err := ParseMVPConfig(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.DailyTokenLimit != 50000 || parsed.ProjectDailyDistillLimits["proj-a"] != 5 || parsed.ProjectDailyDistillLimits["proj-b"] != 0 || parsed.DomainDailyDistillLimits["delivery"] != 3 {
+	if parsed.DailyTokenLimit != 50000 || parsed.DailyLLMCallLimit != 300 || parsed.ProjectDailyDistillLimits["proj-a"] != 5 || parsed.ProjectDailyDistillLimits["proj-b"] != 0 || parsed.DomainDailyDistillLimits["delivery"] != 3 || parsed.ProjectDailyTokenLimits["proj-a"] != 1000 || parsed.ProjectDailyTokenLimits["proj-b"] != 0 || parsed.DomainDailyTokenLimits["delivery"] != 2000 {
 		t.Fatalf("parsed budgets = %+v", parsed)
 	}
 	out := parsed.JSON()
-	for _, want := range []string{`"daily_token_limit":50000`, `"project_daily_distill_limits":{"proj-a":5,"proj-b":0}`, `"domain_daily_distill_limits":{"delivery":3}`} {
+	for _, want := range []string{`"daily_token_limit":50000`, `"daily_llm_call_limit":300`, `"project_daily_distill_limits":{"proj-a":5,"proj-b":0}`, `"domain_daily_distill_limits":{"delivery":3}`, `"project_daily_token_limits":{"proj-a":1000,"proj-b":0}`, `"domain_daily_token_limits":{"delivery":2000}`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("serialized MVP config missing %s: %s", want, out)
 		}
@@ -82,7 +85,7 @@ func TestMVPConfigTokenAndScopeBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if legacy.ProjectDailyDistillLimits == nil || legacy.DomainDailyDistillLimits == nil || legacy.DailyTokenLimit != 0 {
+	if legacy.ProjectDailyDistillLimits == nil || legacy.DomainDailyDistillLimits == nil || legacy.ProjectDailyTokenLimits == nil || legacy.DomainDailyTokenLimits == nil || legacy.DailyTokenLimit != 0 || legacy.DailyLLMCallLimit != 0 {
 		t.Fatalf("legacy budget defaults = %+v", legacy)
 	}
 }
@@ -90,10 +93,15 @@ func TestMVPConfigTokenAndScopeBudgets(t *testing.T) {
 func TestMVPConfigRejectsInvalidBudgets(t *testing.T) {
 	cases := []string{
 		`{"daily_token_limit":-1}`,
+		`{"daily_llm_call_limit":-1}`,
 		`{"project_daily_distill_limits":{"proj":-2}}`,
 		`{"domain_daily_distill_limits":{"delivery":-1}}`,
+		`{"project_daily_token_limits":{"proj":-1}}`,
+		`{"domain_daily_token_limits":{"delivery":-1}}`,
 		`{"project_daily_distill_limits":{"":5}}`,
 		`{"project_daily_distill_limits":{" proj ":5}}`,
+		`{"project_daily_token_limits":{"":5}}`,
+		`{"domain_daily_token_limits":{" delivery ":5}}`,
 	}
 	for _, raw := range cases {
 		c := DefaultMVPConfig()

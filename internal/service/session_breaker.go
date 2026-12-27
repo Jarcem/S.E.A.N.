@@ -18,11 +18,13 @@ import (
 //
 //	{"events":["<RFC3339Nano>", ...], "open_until":"...", "opened_at":"...", "opens":1}
 //
-// The breaker is a rolling window over bad distillation outcomes:
+// The breaker is a rolling window over bad auto-publish outcomes across every
+// auto-publish trigger that can be attributed to a session (distillation,
+// propose_knowledge and observation promotion):
 //   - open conflict detected for the candidate
 //   - candidate rejected by LLM conflict resolution
 //   - conflict detector error (fail-closed)
-//   - duplicate hit on the distillation dedup path
+//   - duplicate hit on a dedup path (distillation, proposal or promotion)
 //
 // Clean auto-publish candidates do not count as bad and do not reset the
 // window (rolling window, so repeated bad outcomes in a burst accumulate even
@@ -39,7 +41,7 @@ import (
 
 const sessionBreakerSettingPrefix = "distill_session_breaker_"
 
-// Bad-event kinds recorded by the distillation path.
+// Bad-event kinds recorded by the auto-publish paths.
 const (
 	breakerEventOpenConflict     = "open_conflict"
 	breakerEventConflictRejected = "conflict_rejected"
@@ -165,6 +167,47 @@ func (s *Service) sessionBreakerOpenAt(ctx context.Context, sessionID string, no
 		}
 	}
 	return false, time.Time{}, len(events)
+}
+
+// autoPublishBreakerHold applies the per-session breaker to a candidate that
+// passed the quality gate and would otherwise auto-publish (active/observed).
+// When the session's breaker is open, it flips the decision to failed with a
+// review reason and returns the hold note. It is shared by distillation,
+// propose_knowledge and observation promotion so all auto-publish triggers use
+// identical hold semantics. A candidate without a session id cannot be
+// attributed and is never held.
+func (s *Service) autoPublishBreakerHold(ctx context.Context, sessionID string, decision *QualityDecision) (bool, string) {
+	if decision == nil || !decision.Passed || strings.TrimSpace(sessionID) == "" {
+		return false, ""
+	}
+	if open, openUntil, badEvents := s.sessionBreakerOpenAt(ctx, sessionID, time.Now().UTC()); open {
+		note := fmt.Sprintf("session auto-publish breaker is open until %s (bad_events=%d)", openUntil.Format(time.RFC3339Nano), badEvents)
+		decision.Passed = false
+		decision.Reasons = append(decision.Reasons, note)
+		return true, note
+	}
+	return false, ""
+}
+
+// recordSessionBreakerOutcome records one bad auto-publish outcome for a
+// session. Calls without a session id are a no-op: the breaker cannot attribute
+// them, so existing no-session behaviour is unchanged.
+func (s *Service) recordSessionBreakerOutcome(ctx context.Context, sessionID, kind, actor, detail string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	s.recordSessionBreakerEvent(ctx, sessionID, kind, actor, detail)
+}
+
+// auditAutoPublishBreakerHold writes the shared auto_publish_breaker_hold audit
+// for a held candidate. prefix optionally identifies the trigger (task,
+// proposal, promotion) before the shared "session=... <note>" suffix.
+func (s *Service) auditAutoPublishBreakerHold(ctx context.Context, actor, knowledgeID, aclID, sessionID, note, prefix string) {
+	detail := fmt.Sprintf("session=%s %s", sessionID, note)
+	if strings.TrimSpace(prefix) != "" {
+		detail = strings.TrimSpace(prefix) + " " + detail
+	}
+	_ = s.audit(ctx, actor, "auto_publish_breaker_hold", "knowledge", knowledgeID, aclID, "allow", detail)
 }
 
 // recordSessionBreakerEvent records one bad distillation outcome for sessionID

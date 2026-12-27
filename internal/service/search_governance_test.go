@@ -38,14 +38,15 @@ func (f *governanceFakeBackend) DeleteKnowledge(ctx context.Context, ids []strin
 func (f *governanceFakeBackend) Health(ctx context.Context) error { return nil }
 
 type governanceFixture struct {
-	id      string
-	acl     string
-	project string
-	domain  string
-	post    string
-	status  string
-	validTo *string
-	content string
+	id            string
+	acl           string
+	project       string
+	domain        string
+	post          string
+	status        string
+	validTo       *string
+	content       string
+	sourceSession string
 }
 
 // seedGovernanceKnowledge writes knowledge directly through the store (never
@@ -67,7 +68,8 @@ func seedGovernanceKnowledge(t *testing.T, st *store.Store, f governanceFixture)
 		ProjectID: f.project, KnowledgeDomain: f.domain, PostID: f.post,
 		ACLPolicyID: f.acl, Status: status, Confidence: 0.9,
 		SourceType: "manual", ValidTo: f.validTo, Version: 1,
-		CreatedAt: now, UpdatedAt: now,
+		SourceSessionID: f.sourceSession,
+		CreatedAt:       now, UpdatedAt: now,
 	}
 	content := f.content
 	if content == "" {
@@ -152,7 +154,7 @@ func TestSearchLanceDBGovernanceFiltersHits(t *testing.T) {
 	s.Search = fake
 	off := false
 
-	resp, err := s.SearchKnowledge(ctx, "governance query", SearchOptions{TopK: 20, ProjectID: "proj", KnowledgeDomain: "delivery", ActivationEnabled: &off}, []string{acl})
+	resp, err := s.SearchKnowledge(ctx, "governance query", SearchOptions{TopK: 20, ProjectID: "proj", KnowledgeDomain: "delivery", SessionID: "sess-gov", ActivationEnabled: &off}, []string{acl})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -209,7 +211,7 @@ func TestSearchLanceDBGovernanceFiltersHits(t *testing.T) {
 	}
 
 	t.Run("project and domain filters apply only when non-empty", func(t *testing.T) {
-		resp, err := s.SearchKnowledge(ctx, "governance query", SearchOptions{TopK: 20, ActivationEnabled: &off}, []string{acl})
+		resp, err := s.SearchKnowledge(ctx, "governance query", SearchOptions{TopK: 20, SessionID: "sess-gov", ActivationEnabled: &off}, []string{acl})
 		if err != nil {
 			t.Fatalf("search: %v", err)
 		}
@@ -346,7 +348,7 @@ func TestSearchLanceDBActivationOnlyResultsFiltered(t *testing.T) {
 	// spreading activation and must still pass the same governance predicate.
 	fake := &governanceFakeBackend{hits: []backend.SearchHit{governanceSearchHit(seed.ID, 0.9, 0.8)}}
 	s.Search = fake
-	resp, err := s.SearchKnowledge(ctx, "activation only query", SearchOptions{TopK: 20, ProjectID: "proj", KnowledgeDomain: "delivery"}, []string{acl})
+	resp, err := s.SearchKnowledge(ctx, "activation only query", SearchOptions{TopK: 20, ProjectID: "proj", KnowledgeDomain: "delivery", SessionID: "sess-gov"}, []string{acl})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -414,7 +416,7 @@ func TestWikiHintInheritsGovernanceFilters(t *testing.T) {
 	fake := &governanceFakeBackend{hits: hits}
 	s.Search = fake
 
-	res, err := s.WikiHint(ctx, WikiHintInput{Query: "wiki hint query", ProjectID: "proj", KnowledgeDomain: "delivery", Limit: 5, Platform: "test"}, []string{acl}, "key_test")
+	res, err := s.WikiHint(ctx, WikiHintInput{Query: "wiki hint query", SessionID: "sess-wh", ProjectID: "proj", KnowledgeDomain: "delivery", Limit: 5, Platform: "test"}, []string{acl}, "key_test")
 	if err != nil {
 		t.Fatalf("WikiHint: %v", err)
 	}

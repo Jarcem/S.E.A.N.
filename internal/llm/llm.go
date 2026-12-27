@@ -113,11 +113,15 @@ type chatResponse struct {
 }
 
 // Usage carries token accounting for one completion. Providers that omit usage
-// are estimated from rune counts so cost tracking still works.
+// are estimated from rune counts so cost tracking still works. Estimated is set
+// when PromptTokens/CompletionTokens/TotalTokens are derived from rune counts
+// rather than reported by the provider, so callers can distinguish actual from
+// estimated budget charges.
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
+	Estimated        bool `json:"estimated,omitempty"`
 }
 
 // Complete sends a system/user message pair and returns the assistant reply
@@ -189,9 +193,14 @@ func (c *Client) Complete(ctx context.Context, system, user string) (string, Usa
 	return content, usage, nil
 }
 
-// estimateUsage approximates tokens as runes/4 when a provider omits usage.
-func estimateUsage(system, user, content string) Usage {
+// EstimateUsage approximates tokens as runes/4 when a provider omits usage.
+// The returned Usage has Estimated set so budget accounting can report the
+// estimated share of charged tokens.
+func EstimateUsage(system, user, content string) Usage {
 	in := utf8.RuneCountInString(system) + utf8.RuneCountInString(user)
 	out := utf8.RuneCountInString(content)
-	return Usage{PromptTokens: in/4 + 1, CompletionTokens: out/4 + 1, TotalTokens: (in+out)/4 + 1}
+	return Usage{PromptTokens: in/4 + 1, CompletionTokens: out/4 + 1, TotalTokens: (in+out)/4 + 1, Estimated: true}
 }
+
+// estimateUsage is retained as the internal alias used by Complete.
+func estimateUsage(system, user, content string) Usage { return EstimateUsage(system, user, content) }

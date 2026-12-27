@@ -214,7 +214,7 @@ func TestSearchEmbeddedMatchesLanceDBGovernance(t *testing.T) {
 		seedGovernanceKnowledge(t, st, f)
 		hits = append(hits, governanceSearchHit(f.id, 0.9, 0.8))
 	}
-	opts := SearchOptions{TopK: 20, ProjectID: "proj", KnowledgeDomain: "delivery", PostID: "post-one"}
+	opts := SearchOptions{TopK: 20, ProjectID: "proj", KnowledgeDomain: "delivery", PostID: "post-one", SessionID: "sess-parity"}
 	off := false
 	opts.ActivationEnabled = &off
 	want := map[string]bool{"p_active": true, "p_provisional": true, "p_future": true}

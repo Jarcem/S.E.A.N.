@@ -51,8 +51,17 @@ type SearchResponse struct {
 	// in search_event for later adoption analysis and is not returned to agents.
 	ActivationEnabled bool `json:"-"`
 	// SelfReinforcementGuardApplied reports whether the self-reinforcement guard
-	// actually ran for this search (guard enabled AND a session id was supplied).
+	// actually ran for this search (guard enabled; degraded when no session id
+	// was supplied).
 	SelfReinforcementGuardApplied bool `json:"-"`
+	// SelfReinforcementDegraded is true when the guard ran in fail-safe mode
+	// because the caller supplied no session id: only active knowledge is
+	// returned and provisional/observed knowledge is excluded.
+	SelfReinforcementDegraded bool `json:"-"`
+	// SelfReinforcement is the agent-visible marker: "off", "applied" or
+	// "degraded". HTTP search responses also carry it in the
+	// X-SEAN-Self-Reinforcement header.
+	SelfReinforcement string `json:"self_reinforcement,omitempty"`
 }
 
 type domainView struct {

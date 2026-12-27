@@ -20,7 +20,7 @@ import (
 // project/domain whose first chunk embedding is near-identical to the proposal,
 // or nil when no duplicate is found. The threshold comes from the R-03 governance
 // config (dedup_threshold).
-func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, aclID, summary string, vec []float64) (*domain.Knowledge, error) {
+func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, aclID, summary string, vec []float64, excludeIDs ...string) (*domain.Knowledge, error) {
 	gcfg, err := s.LoadGovernanceConfig(ctx)
 	if err != nil {
 		gcfg = DefaultGovernanceConfig()
@@ -30,8 +30,15 @@ func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, 
 	if err != nil {
 		return nil, err
 	}
+	excluded := make(map[string]bool, len(excludeIDs))
+	for _, id := range excludeIDs {
+		excluded[id] = true
+	}
 	for i := range all {
 		k := &all[i]
+		if excluded[k.ID] {
+			continue
+		}
 		chunks, err := s.St.GetKnowledgeChunks(ctx, k.ID)
 		if err != nil || len(chunks) == 0 {
 			continue
@@ -285,7 +292,7 @@ func (s *Service) missingTurnSeqs(ctx context.Context, sessionID string, fromSeq
 func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (distillResult, llm.Usage, error) {
 	system := "You distill an agent turn conclusion into one factual shared-memory entry. First judge whether the turn contains a reusable, generalizable conclusion (a fact, decision, convention, pitfall, checklist, or SOP) versus transient process narration, one-off task status, or chat filler. Respond with JSON only: {\"reusable\": bool, \"reusable_confidence\": number 0..1, \"reason\": string, \"title\": string, \"summary\": string, \"confidence\": number 0..1}. If not reusable set reusable=false, title=\"\" and summary=\"\". Never include credentials, secrets, or raw personal data."
 	user := "turn_digest: " + digest + "\ncontent: " + truncateRunes(content, 8000)
-	out, usage, err := s.LLM.Complete(ctx, system, user)
+	out, usage, err := s.completeLLM(ctx, llmCallMetaFor(ctx, llmPurposeDistill, "", ""), system, user)
 	if err != nil {
 		return distillResult{}, usage, err
 	}
@@ -651,18 +658,26 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if knDomain == "" {
 		knDomain = "general"
 	}
+	// Unified LLM budget metadata: provider attempts in this task are charged to
+	// the submitted scope, and Attempt > 1 marks them as retries. Nested
+	// taxonomy/conflict calls inherit the attempt while using their own scope.
+	ctx = withLLMCallMeta(ctx, llmCallMeta{ProjectID: projectID, KnowledgeDomain: knDomain, Attempt: task.Attempt})
 	// Knowledge-QC reusability gate (Owner 2026-12-23). Only a reusable turn may
 	// auto-publish. Non-reusable turns are discarded; unverifiable turns (no LLM,
 	// or low reusability confidence) stay provisional for human review.
 	reusable := false
-	if s.LLM != nil && s.canUseDailyDistillQuota(ctx, projectID, knDomain) {
-		if r, usage, err := s.distillWithLLM(ctx, digest, content); err == nil {
+	// completeLLM enforces token/call/distill budgets and the opt-in cache; an
+	// exhausted budget simply falls through to the deterministic fallback below.
+	if s.LLM != nil {
+		if r, _, err := s.distillWithLLM(ctx, digest, content); err == nil {
 			if r.Reusable && r.Title != "" && r.Summary != "" {
 				title = truncateRunes(r.Title, 200)
 				summary = truncateRunes(r.Summary, 4000)
 				confidence = r.Confidence
 				reusable = r.ReusableConfidence >= s.MVP.ReusableMinConfidence
-				s.consumeDailyDistillQuota(ctx, usage, projectID, knDomain)
+				// Tokens were already charged per attempt by completeLLM; count
+				// only successful reusable distillations here.
+				s.consumeDailyDistillCount(ctx, projectID, knDomain)
 			} else {
 				return s.discardDistill(ctx, task, turns, firstSeq, lastSeq, r.Reason)
 			}
@@ -722,7 +737,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	// R-03: semantic dedup on the distillation path (same scope, cosine threshold).
 	if dup, err := s.findNearDuplicate(ctx, projectID, knDomain, key.ACLPolicyID, k.Summary, vec64); err == nil && dup != nil {
-		s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventDuplicate, distillActor, fmt.Sprintf("task=%s duplicate_of=%s turns=%d..%d", task.ID, dup.ID, firstSeq, lastSeq))
+		s.recordSessionBreakerOutcome(ctx, task.SessionID, breakerEventDuplicate, distillActor, fmt.Sprintf("task=%s duplicate_of=%s turns=%d..%d", task.ID, dup.ID, firstSeq, lastSeq))
 		_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
 		task.Status = "done"
 		task.UpdatedAt = domain.Now()
@@ -753,16 +768,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	// held provisional with a review ticket and audit and never indexed or
 	// published. Held candidates short-circuit before conflict detection; clean
 	// candidates do not count toward (or reset) the rolling bad-event window.
-	breakerHeld := false
-	breakerNote := ""
-	if decision.Passed {
-		if open, openUntil, badEvents := s.sessionBreakerOpenAt(ctx, task.SessionID, time.Now().UTC()); open {
-			breakerHeld = true
-			breakerNote = fmt.Sprintf("session auto-publish breaker is open until %s (bad_events=%d)", openUntil.Format(time.RFC3339Nano), badEvents)
-			decision.Passed = false
-			decision.Reasons = append(decision.Reasons, breakerNote)
-		}
-	}
+	breakerHeld, breakerNote := s.autoPublishBreakerHold(ctx, task.SessionID, &decision)
 	if decision.Passed {
 		if s.MVP.ObservationHours > 0 {
 			k.Status = "observed"
@@ -788,18 +794,18 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			// A detection failure must never let uncertain knowledge publish.
 			openCount = 1
 			s.auditConflictDetectError(ctx, distillActor, k, cerr, "distillation conflict detection failed")
-			s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventDetectorError, distillActor, fmt.Sprintf("task=%s knowledge=%s error=%s", task.ID, k.ID, truncateRunes(cerr.Error(), 300)))
+			s.recordSessionBreakerOutcome(ctx, task.SessionID, breakerEventDetectorError, distillActor, fmt.Sprintf("task=%s knowledge=%s error=%s", task.ID, k.ID, truncateRunes(cerr.Error(), 300)))
 		}
 		if rejected {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "rejected")
 			k.Status = "rejected"
 			_ = s.audit(ctx, distillActor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", "rejected by LLM conflict resolution")
-			s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventConflictRejected, distillActor, fmt.Sprintf("task=%s knowledge=%s", task.ID, k.ID))
+			s.recordSessionBreakerOutcome(ctx, task.SessionID, breakerEventConflictRejected, distillActor, fmt.Sprintf("task=%s knowledge=%s", task.ID, k.ID))
 		} else if openCount > 0 {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
 			k.Status = "provisional"
 			_ = s.audit(ctx, distillActor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
-			s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventOpenConflict, distillActor, fmt.Sprintf("task=%s knowledge=%s open_conflicts=%d", task.ID, k.ID, openCount))
+			s.recordSessionBreakerOutcome(ctx, task.SessionID, breakerEventOpenConflict, distillActor, fmt.Sprintf("task=%s knowledge=%s open_conflicts=%d", task.ID, k.ID, openCount))
 		}
 	}
 	switch k.Status {
@@ -813,7 +819,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			return fail(err)
 		}
 		if breakerHeld {
-			_ = s.audit(ctx, distillActor, "auto_publish_breaker_hold", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s session=%s %s", task.ID, task.SessionID, breakerNote))
+			s.auditAutoPublishBreakerHold(ctx, distillActor, k.ID, k.ACLPolicyID, task.SessionID, breakerNote, fmt.Sprintf("task=%s", task.ID))
 		}
 	case "observed":
 		// Held in the observation window; promoted later by PromoteObservations.
@@ -964,15 +970,19 @@ func (s *Service) holdPartialDistillationForReview(ctx context.Context, task dom
 }
 
 type ProposeInput struct {
-	Title           string            `json:"title"`
-	Summary         string            `json:"summary"`
-	ProjectID       string            `json:"project_id"`
-	KnowledgeDomain string            `json:"knowledge_domain"`
-	PostID          string            `json:"post_id,omitempty"`
-	Confidence      float64           `json:"confidence,omitempty"` // self-reported; capped at MVP.ConfidencePublish
-	SourceType      string            `json:"source_type"`
-	Evidence        []ProposeEvidence `json:"evidence,omitempty"`
-	IdempotencyKey  string            `json:"idempotency_key,omitempty"`
+	Title           string `json:"title"`
+	Summary         string `json:"summary"`
+	ProjectID       string `json:"project_id"`
+	KnowledgeDomain string `json:"knowledge_domain"`
+	PostID          string `json:"post_id,omitempty"`
+	// Optional session id used for R-08 per-session auto-publish breaker
+	// attribution (and stored as SourceSessionID for later promotion). MCP passes
+	// it as a tool argument; HTTP accepts the body field or X-SEAN-Session-Id.
+	SessionID      string            `json:"session_id,omitempty"`
+	Confidence     float64           `json:"confidence,omitempty"` // self-reported; capped at MVP.ConfidencePublish
+	SourceType     string            `json:"source_type"`
+	Evidence       []ProposeEvidence `json:"evidence,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
 }
 
 type ProposeEvidence struct {
@@ -1004,6 +1014,8 @@ type ProposeResult struct {
 func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyID, aclPolicyID string) (ProposeResult, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Summary = strings.TrimSpace(in.Summary)
+	in.SessionID = strings.TrimSpace(in.SessionID)
+	proposeActor := "key:" + apiKeyID
 	if in.Title == "" {
 		return ProposeResult{}, errors.New("title is required")
 	}
@@ -1040,7 +1052,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	}
 	now := domain.Now()
 	id := domain.NewID("k")
-	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, Version: 1, Owner: "key:" + apiKeyID, CreatedAt: now, UpdatedAt: now}
+	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, SourceSessionID: in.SessionID, Version: 1, Owner: "key:" + apiKeyID, CreatedAt: now, UpdatedAt: now}
 	evs := make([]domain.Evidence, 0, len(in.Evidence))
 	// Only caller-supplied evidence is persisted. Never fabricate a "manual"
 	// evidence row from the summary: a proposal without evidence must fail the
@@ -1072,6 +1084,20 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		decision.Passed = false
 		decision.Reasons = append(decision.Reasons, "auto-publish disabled by admin")
 	}
+	vec64 := s.Embedder.Embed(k.Summary)
+	if len(vec64) == 0 {
+		return ProposeResult{}, errors.New("embedding returned an empty vector")
+	}
+	if dup, err := s.findNearDuplicate(ctx, in.ProjectID, in.KnowledgeDomain, aclPolicyID, k.Summary, vec64); err == nil && dup != nil {
+		s.recordSessionBreakerOutcome(ctx, in.SessionID, breakerEventDuplicate, proposeActor, fmt.Sprintf("proposal duplicate_of=%s", dup.ID))
+		return ProposeResult{KnowledgeID: dup.ID, Status: dup.Status, Next: "duplicate"}, nil
+	}
+	// R-08 same-session auto-publish breaker: while the session's breaker is
+	// open, a proposal that would otherwise auto-publish (active/observed) is
+	// held provisional with a review ticket and auto_publish_breaker_hold audit,
+	// and never conflict-detected, indexed or published. Proposals without a
+	// session id cannot be attributed and keep the existing behaviour.
+	breakerHeld, breakerNote := s.autoPublishBreakerHold(ctx, in.SessionID, &decision)
 	if decision.Passed {
 		if s.MVP.ObservationHours > 0 {
 			k.Status = "observed"
@@ -1081,13 +1107,6 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		} else {
 			k.Status = "active"
 		}
-	}
-	vec64 := s.Embedder.Embed(k.Summary)
-	if len(vec64) == 0 {
-		return ProposeResult{}, errors.New("embedding returned an empty vector")
-	}
-	if dup, err := s.findNearDuplicate(ctx, in.ProjectID, in.KnowledgeDomain, aclPolicyID, k.Summary, vec64); err == nil && dup != nil {
-		return ProposeResult{KnowledgeID: dup.ID, Status: dup.Status, Next: "duplicate"}, nil
 	}
 	vec := make([]float32, len(vec64))
 	for i := range vec64 {
@@ -1103,19 +1122,22 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	// R-03 governance hard gate: unresolved conflicts block auto-publish; LLM-enabled
 	// conflicts may be auto-resolved (keep_old rejects the candidate here).
 	if k.Status == "active" || k.Status == "observed" {
-		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, "key:"+apiKeyID)
+		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, proposeActor)
 		if cerr != nil {
 			// A detection failure must not silently publish conflicting knowledge.
 			openCount = 1
-			s.auditConflictDetectError(ctx, "key:"+apiKeyID, k, cerr, "proposal conflict detection failed")
+			s.auditConflictDetectError(ctx, proposeActor, k, cerr, "proposal conflict detection failed")
+			s.recordSessionBreakerOutcome(ctx, in.SessionID, breakerEventDetectorError, proposeActor, fmt.Sprintf("proposal knowledge=%s error=%s", k.ID, truncateRunes(cerr.Error(), 300)))
 		}
 		if rejected {
-			_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", "rejected by LLM conflict resolution")
+			_ = s.audit(ctx, proposeActor, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", "rejected by LLM conflict resolution")
+			s.recordSessionBreakerOutcome(ctx, in.SessionID, breakerEventConflictRejected, proposeActor, fmt.Sprintf("proposal knowledge=%s", k.ID))
 			return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: "rejected", Next: "conflict_rejected"}, nil
 		}
 		if openCount > 0 {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
-			_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+			_ = s.audit(ctx, proposeActor, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+			s.recordSessionBreakerOutcome(ctx, in.SessionID, breakerEventOpenConflict, proposeActor, fmt.Sprintf("proposal knowledge=%s open_conflicts=%d", k.ID, openCount))
 			return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: "provisional", Next: "conflict"}, nil
 		}
 	}
@@ -1126,8 +1148,13 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		}
 	} else if k.Status == "observed" {
 		// Held in the observation window; promoted later by PromoteObservations.
-	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+apiKeyID); err != nil {
-		return ProposeResult{}, err
+	} else {
+		if err := s.createReviewTicket(ctx, k, decision, proposeActor); err != nil {
+			return ProposeResult{}, err
+		}
+		if breakerHeld {
+			s.auditAutoPublishBreakerHold(ctx, proposeActor, k.ID, aclPolicyID, in.SessionID, breakerNote, fmt.Sprintf("proposal=%s", k.ID))
+		}
 	}
 	if k.Status == "active" {
 		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
@@ -1137,6 +1164,6 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		}
 		s.gate.record(true, s.MVP.CircuitBreakerPct)
 	}
-	_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_propose", "knowledge", id, aclPolicyID, "allow", fmt.Sprintf("status=%s", k.Status))
+	_ = s.audit(ctx, proposeActor, "knowledge_propose", "knowledge", id, aclPolicyID, "allow", fmt.Sprintf("status=%s", k.Status))
 	return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: k.Status, Next: "quality_gate"}, nil
 }

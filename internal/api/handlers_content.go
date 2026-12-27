@@ -296,6 +296,9 @@ func (s *Server) handlePropose(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if in.KnowledgeDomain == "" {
 		in.KnowledgeDomain = "general"
 	}
+	// Optional R-08 breaker attribution: a body session_id wins, otherwise the
+	// X-SEAN-Session-Id header is used (same rule as agent search).
+	in.SessionID = agentSessionID(in.SessionID, r)
 	res, err := s.Svc.ProposeKnowledge(r.Context(), in, p.ID, p.ACLPolicyID)
 	if err != nil {
 		writeError(w, badRequest(err.Error()))

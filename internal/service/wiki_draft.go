@@ -44,7 +44,7 @@ func (s *Service) GenerateWikiDraft(ctx context.Context, knowledgeID, actor stri
 func (s *Service) refineWikiSummary(ctx context.Context, k domain.Knowledge) (string, error) {
 	system := "You refine a shared-memory knowledge summary for an LLM-Wiki page. Respond with JSON only: {\"summary\": string}. Preserve facts and scope; do not invent evidence."
 	payload, _ := json.Marshal(map[string]string{"title": k.Title, "summary": k.Summary, "project_id": k.ProjectID, "knowledge_domain": k.KnowledgeDomain})
-	out, _, err := s.LLM.Complete(ctx, system, string(payload))
+	out, _, err := s.completeLLM(ctx, llmCallMetaFor(ctx, llmPurposeWiki, k.ProjectID, k.KnowledgeDomain), system, string(payload))
 	if err != nil {
 		return "", err
 	}

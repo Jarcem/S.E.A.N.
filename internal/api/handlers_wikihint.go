@@ -29,5 +29,6 @@ func (s *Server) handleWikiHint(w http.ResponseWriter, r *http.Request, p auth.P
 		writeError(w, badRequest(err.Error()))
 		return
 	}
+	writeSelfReinforcementMarker(w, out.SelfReinforcement)
 	writeJSON(w, 200, out)
 }

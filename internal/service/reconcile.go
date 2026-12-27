@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/backend"
@@ -28,13 +29,51 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 		if err != nil || len(chunks) == 0 {
 			continue
 		}
+		actor := "system"
+		// Promotion is attributed to the observation's source session when one
+		// exists; without a session id the breaker cannot attribute outcomes and
+		// the existing promotion path is unchanged.
+		sessionID := strings.TrimSpace(k.SourceSessionID)
 		// R-03 §3.1: promotion is an auto-publish trigger, so detect conflicts
 		// before PromoteKnowledge flips the item to active.
 		vec64 := s.knowledgeConflictVector(k, chunks)
-		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, "system")
+		// R-08 breaker coverage for promotion (session-attributed only): a
+		// near-duplicate candidate is recorded as a duplicate bad outcome and
+		// held provisional with a review ticket instead of being auto-published.
+		if sessionID != "" {
+			if dup, derr := s.findNearDuplicate(ctx, k.ProjectID, k.KnowledgeDomain, k.ACLPolicyID, k.Summary, vec64, k.ID); derr == nil && dup != nil {
+				s.recordSessionBreakerOutcome(ctx, sessionID, breakerEventDuplicate, actor, fmt.Sprintf("promotion knowledge=%s duplicate_of=%s", k.ID, dup.ID))
+				if _, err := s.St.PromoteKnowledge(ctx, k.ID, "provisional"); err != nil {
+					return promoted, err
+				}
+				decision := QualityDecision{Passed: false, Reasons: []string{fmt.Sprintf("duplicate of %s during promotion", dup.ID)}}
+				if err := s.createReviewTicket(ctx, k, decision, actor); err != nil {
+					return promoted, err
+				}
+				_ = s.audit(ctx, actor, "knowledge_duplicate", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("duplicate of %s during promotion", dup.ID))
+				continue
+			}
+		}
+		// R-08 same-session breaker hold: while the source session's breaker is
+		// open, hold the due observation provisional with a review ticket and
+		// audit, and never index or publish it. Held promotions short-circuit
+		// before conflict detection, consistent with distillation.
+		holdDecision := QualityDecision{Passed: true}
+		if held, note := s.autoPublishBreakerHold(ctx, sessionID, &holdDecision); held {
+			if _, err := s.St.PromoteKnowledge(ctx, k.ID, "provisional"); err != nil {
+				return promoted, err
+			}
+			if err := s.createReviewTicket(ctx, k, holdDecision, actor); err != nil {
+				return promoted, err
+			}
+			s.auditAutoPublishBreakerHold(ctx, actor, k.ID, k.ACLPolicyID, sessionID, note, fmt.Sprintf("promotion=%s", k.ID))
+			continue
+		}
+		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, actor)
 		if cerr != nil {
 			openCount = 1
-			s.auditConflictDetectError(ctx, "system", k, cerr, "promotion conflict detection failed")
+			s.auditConflictDetectError(ctx, actor, k, cerr, "promotion conflict detection failed")
+			s.recordSessionBreakerOutcome(ctx, sessionID, breakerEventDetectorError, actor, fmt.Sprintf("promotion knowledge=%s error=%s", k.ID, truncateRunes(cerr.Error(), 300)))
 		}
 		if rejected {
 			// applyConflictResolutionNoPublish already set rejected and removed
@@ -42,7 +81,8 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 			if _, err := s.St.PromoteKnowledge(ctx, k.ID, "rejected"); err != nil {
 				return promoted, err
 			}
-			_ = s.audit(ctx, "system", "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", "rejected by LLM conflict resolution during promotion")
+			_ = s.audit(ctx, actor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", "rejected by LLM conflict resolution during promotion")
+			s.recordSessionBreakerOutcome(ctx, sessionID, breakerEventConflictRejected, actor, fmt.Sprintf("promotion knowledge=%s", k.ID))
 			continue
 		}
 		if openCount > 0 {
@@ -51,7 +91,8 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 			if _, err := s.St.PromoteKnowledge(ctx, k.ID, "provisional"); err != nil {
 				return promoted, err
 			}
-			_ = s.audit(ctx, "system", "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+			_ = s.audit(ctx, actor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+			s.recordSessionBreakerOutcome(ctx, sessionID, breakerEventOpenConflict, actor, fmt.Sprintf("promotion knowledge=%s open_conflicts=%d", k.ID, openCount))
 			continue
 		}
 		if _, err := s.St.PromoteKnowledge(ctx, k.ID, "active"); err != nil {
@@ -66,7 +107,7 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 			return promoted, err
 		}
 		s.gate.record(true, s.MVP.CircuitBreakerPct)
-		_ = s.audit(ctx, "system", "knowledge_promoted", "knowledge", k.ID, k.ACLPolicyID, "allow", "observation complete")
+		_ = s.audit(ctx, actor, "knowledge_promoted", "knowledge", k.ID, k.ACLPolicyID, "allow", "observation complete")
 		promoted++
 	}
 	return promoted, nil

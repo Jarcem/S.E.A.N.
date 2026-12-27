@@ -91,6 +91,7 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Migration completeness** — `sean-migrate` covers four previously missing tables, excludes `schema_migrations`, copies in one transaction with row-count checks, and fixes PostgreSQL placeholder/BLOB and settings seed-row issues.
 - **Metrics and stdio** — cumulative histogram buckets, store-backed `schema_version`, matched-route labels, and `-stdio` without scheduler maintenance jobs.
 - **Repository hygiene** — Go formatting is clean, worker version follows 1.0.2, admin default hints and README config notes are corrected, and the feedback-by-activation test compiles on common architectures.
+- **Admin scopes** — admin-only routes also enforce the key's scope whitelist (IAM `manage`, config `read`/`config`, audit `read`, knowledge `read`/`publish`/`approve`, system `maintain`); wildcard/empty scopes remain unrestricted.
 
 ### 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation (Unreleased)
 

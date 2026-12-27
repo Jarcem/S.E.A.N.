@@ -9,6 +9,7 @@
 - **Migration completeness**: `sean-migrate` now includes `wiki_draft`, `wiki_summary_card`, `wiki_hint_event` and `scheduler_job`, excludes infrastructure-only `schema_migrations`, copies inside one target transaction with row-count verification, and fixes PostgreSQL placeholder/BLOB handling plus the settings seed-row collision. A coverage test keeps the table list aligned with `schema.sql`.
 - **Metrics and stdio**: histogram buckets now export true cumulative counts; `schema_version` is read from the store; HTTP route labels use matched route patterns; `-stdio` no longer starts scheduler maintenance jobs (the LanceDB worker still starts when needed).
 - **Repository hygiene**: Go formatting is clean, the Python worker version is aligned to 1.0.2, admin form default hints and README data-dir/config notes are corrected, and the feedback-by-activation test no longer depends on the `_arm` architecture filename suffix.
+- **Admin scope enforcement**: admin-only routes now enforce the API key's scope whitelist in addition to the admin role, with route-specific actions/resources (IAM `manage`, config `read`/`config`, audit `read`, knowledge `read`/`publish`/`approve`, system `maintain`); wildcard and empty-scope admin keys continue to work.
 
 ### 中文
 
@@ -17,6 +18,7 @@
 - **迁移完整性**：`sean-migrate` 补齐 `wiki_draft`、`wiki_summary_card`、`wiki_hint_event`、`scheduler_job`，排除仅基础设施用的 `schema_migrations`，在单个目标事务中复制并核对行数，同时修复 PostgreSQL 占位符/BLOB 处理与 settings 种子行冲突；新增覆盖测试保持表清单与 `schema.sql` 一致。
 - **指标与 stdio**：直方图分桶导出真正的累计计数；`schema_version` 从 DB 读取；HTTP route 指标使用匹配到的路由模式；`-stdio` 不再启动调度器维护任务（需要时仍启动 LanceDB Worker）。
 - **仓库卫生**：Go 格式检查干净，Python Worker 版本对齐 1.0.2，管理端表单默认值提示与 README 数据目录/配置说明修正，反馈分组测试不再因 `_arm` 架构文件名后缀而不编译。
+- **Admin scope 强制执行**：admin-only 路由在 admin 角色之外还会检查 API Key 的 scope 白名单，按路由语义区分 IAM `manage`、config `read`/`config`、audit `read`、knowledge `read`/`publish`/`approve`、system `maintain`；`*` 或空 scope 的 admin Key 保持可用。
 
 ## Unreleased — 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation / 第二轮加固：重试恢复、原子编辑、授权与 session 隔离
 

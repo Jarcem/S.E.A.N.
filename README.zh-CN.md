@@ -91,6 +91,7 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **迁移完整性** — `sean-migrate` 补齐 4 张表、排除 `schema_migrations`、单事务复制并核对行数；修复 PostgreSQL 占位符/BLOB 与 settings 种子行冲突。
 - **指标与 stdio** — 直方图累计桶修正；`schema_version` 取自 DB；route 指标改用匹配模式；`-stdio` 不再启动调度器维护任务。
 - **仓库卫生** — Go 格式干净、Worker 版本对齐 1.0.2、Admin 默认值提示/README 配置说明修正、反馈分组测试恢复编译。
+- **Admin scope** — admin-only 路由同时校验 Key 的 scope 白名单（IAM `manage`、config `read`/`config`、audit `read`、knowledge `read`/`publish`/`approve`、system `maintain`）；`*`/空 scope 保持可用。
 
 ### 2026-12-27 · 第二轮加固：重试恢复、原子编辑、授权与 session 隔离（Unreleased）
 

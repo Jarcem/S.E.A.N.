@@ -104,8 +104,19 @@ func (s *Service) ListReviewTickets(ctx context.Context, status string, limit in
 }
 
 // DecideKnowledge approves or rejects a provisional knowledge item, indexes it
-// on approval, and resolves its open decision ticket when one is supplied.
+// on approval, removes it from the index on rejection, and resolves its open
+// decision ticket when one is supplied. Approval runs R-03 conflict detection
+// first; a rejected or open-conflict candidate is held/kept out of the index
+// instead of being auto-published, without duplicating existing conflict
+// tickets.
 func (s *Service) DecideKnowledge(ctx context.Context, knowledgeID, ticketID, decision, actor, note string) error {
+	return s.decideKnowledge(ctx, knowledgeID, ticketID, decision, actor, note, true)
+}
+
+// decideKnowledge implements DecideKnowledge. enforceConflicts is false only
+// when ResolveConflict is itself approving a candidate as keep_new, so the very
+// conflict being resolved does not block the approval it authorizes.
+func (s *Service) decideKnowledge(ctx context.Context, knowledgeID, ticketID, decision, actor, note string, enforceConflicts bool) error {
 	decision = strings.ToLower(strings.TrimSpace(decision))
 	if decision != "approve" && decision != "reject" {
 		return errors.New("decision must be approve or reject")
@@ -118,27 +129,60 @@ func (s *Service) DecideKnowledge(ctx context.Context, knowledgeID, ticketID, de
 	if err != nil {
 		return err
 	}
-	target := "active"
 	if decision == "reject" {
-		target = "rejected"
+		if _, err := s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "rejected"); err != nil {
+			return err
+		}
+		// Index hygiene: a rejected item must not keep stale LanceDB rows that
+		// could still surface or waste storage until the next reconcile pass.
+		if s.Search != nil {
+			if err := s.Search.DeleteKnowledge(ctx, []string{knowledgeID}); err != nil {
+				return fmt.Errorf("remove rejected knowledge %s from search index: %w", knowledgeID, err)
+			}
+		}
+		if ticketID != "" {
+			if _, _, err := s.St.DecideDecisionTicket(ctx, ticketID, "rejected", actor, note); err != nil {
+				return err
+			}
+		}
+		return s.audit(ctx, actor, "knowledge_reject", "knowledge", knowledgeID, k.ACLPolicyID, "allow", note)
 	}
-	if _, err := s.St.UpdateKnowledgeStatus(ctx, knowledgeID, target); err != nil {
+	if enforceConflicts {
+		vec64 := s.knowledgeConflictVector(k, chunks)
+		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, actor)
+		if cerr != nil {
+			// Fail closed: a detector error holds the candidate provisional with
+			// conflict review coverage rather than publishing it.
+			openCount = 1
+			s.auditConflictDetectError(ctx, actor, k, cerr, "approval conflict detection failed")
+		}
+		if rejected {
+			_ = s.audit(ctx, actor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", "approval rejected by LLM conflict resolution")
+			return nil
+		}
+		if openCount > 0 {
+			if _, err := s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "provisional"); err != nil {
+				return err
+			}
+			_ = s.audit(ctx, actor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("approve held: open_conflicts=%d", openCount))
+			return nil
+		}
+	}
+	if _, err := s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "active"); err != nil {
 		return err
 	}
-	if decision == "approve" {
-		k.Status = "active"
-		if err := s.indexKnowledge(ctx, k, chunks); err != nil {
-			return err
-		}
-		if err := s.publishWiki(ctx, k); err != nil {
-			return err
-		}
-		s.gate.record(true, s.MVP.CircuitBreakerPct)
+	k.Status = "active"
+	if err := s.indexKnowledge(ctx, k, chunks); err != nil {
+		return err
 	}
+	if err := s.publishWiki(ctx, k); err != nil {
+		return err
+	}
+	s.gate.record(true, s.MVP.CircuitBreakerPct)
 	if ticketID != "" {
-		if _, _, err := s.St.DecideDecisionTicket(ctx, ticketID, decision+"d", actor, note); err != nil {
+		if _, _, err := s.St.DecideDecisionTicket(ctx, ticketID, "approved", actor, note); err != nil {
 			return err
 		}
 	}
-	return s.audit(ctx, actor, "knowledge_"+decision, "knowledge", knowledgeID, k.ACLPolicyID, "allow", note)
+	return s.audit(ctx, actor, "knowledge_approve", "knowledge", knowledgeID, k.ACLPolicyID, "allow", note)
 }

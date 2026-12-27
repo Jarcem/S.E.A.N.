@@ -70,10 +70,67 @@ func (s *Service) classifyConflict(ctx context.Context, a, b domain.Knowledge) (
 	return r, nil
 }
 
+// openConflictTicketID returns an existing open conflict review ticket for one
+// knowledge item, if any. A knowledge item needs at most one open conflict
+// ticket: additional candidate pairs attach to the same review ticket instead
+// of creating duplicates.
+func (s *Service) openConflictTicketID(ctx context.Context, knowledgeID string) (string, bool) {
+	tickets, err := s.St.ListDecisionTickets(ctx, "open", 500)
+	if err != nil {
+		return "", false
+	}
+	for _, t := range tickets {
+		if t.KnowledgeID == knowledgeID && t.Kind == "conflict" {
+			return t.ID, true
+		}
+	}
+	return "", false
+}
+
+// ensureConflictTicket makes sure a held candidate has an open conflict ticket
+// for human review without creating a duplicate when one already exists. It is
+// used when conflict detection itself fails (so DetectConflicts could not
+// create a ticket) and by callers that re-check an already held candidate.
+func (s *Service) ensureConflictTicket(ctx context.Context, k domain.Knowledge, reason, actor string) string {
+	if id, ok := s.openConflictTicketID(ctx, k.ID); ok {
+		return id
+	}
+	t := domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "conflict", Reason: truncateRunes(reason, 2000), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()}
+	if err := s.St.CreateDecisionTicket(ctx, t); err != nil {
+		return ""
+	}
+	return t.ID
+}
+
+// auditConflictDetectError records a detector failure and opens review coverage
+// for the held candidate so a detection outage never strands knowledge without
+// a ticket.
+func (s *Service) auditConflictDetectError(ctx context.Context, actor string, k domain.Knowledge, cause error, reason string) {
+	_ = s.audit(ctx, actor, "conflict_detect_error", "knowledge", k.ID, k.ACLPolicyID, "allow", cause.Error())
+	s.ensureConflictTicket(ctx, k, reason+": "+cause.Error(), actor)
+}
+
+// knowledgeConflictVector returns the vector used to compare a stored knowledge
+// item against conflict candidates. It prefers the persisted chunk embedding so
+// an approval/promotion compares exactly what was stored, falling back to a
+// fresh embedding only when the item has no usable chunk vector.
+func (s *Service) knowledgeConflictVector(k domain.Knowledge, chunks []domain.KnowledgeChunk) []float64 {
+	if len(chunks) > 0 && len(chunks[0].Embedding) > 0 {
+		vec := make([]float64, len(chunks[0].Embedding))
+		for i, f := range chunks[0].Embedding {
+			vec[i] = float64(f)
+		}
+		return vec
+	}
+	return s.Embedder.Embed(k.Summary)
+}
+
 // DetectConflicts finds existing knowledge that semantically conflicts with k. When
 // LLM conflict resolution is enabled and the LLM returns a confident resolution, the
 // conflict is auto-resolved (without publishing k); otherwise an open conflict + ticket
 // is recorded. It returns the number of open conflicts and whether k was rejected.
+// Re-running detection for an already-open pair is idempotent: the existing open
+// conflict is counted and no duplicate conflict row or decision ticket is created.
 func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec []float64, actor string) (int, bool, error) {
 	gcfg, err := s.LoadGovernanceConfig(ctx)
 	if err != nil {
@@ -83,7 +140,20 @@ func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec [
 	if err != nil {
 		return 0, false, err
 	}
+	// Load open conflicts already recorded for this candidate so retries,
+	// promotions, and approvals never duplicate conflict rows or tickets.
+	existing := map[string]domain.KnowledgeConflict{}
 	open := 0
+	if conflicts, lerr := s.St.ListKnowledgeConflicts(ctx, []string{"open"}, 200); lerr == nil {
+		for _, c := range conflicts {
+			if c.KnowledgeID != k.ID {
+				continue
+			}
+			open++
+			existing[c.OtherKnowledgeID] = c
+		}
+	}
+	openTicketID, hasOpenTicket := s.openConflictTicketID(ctx, k.ID)
 	rejected := false
 	for i := range candidates {
 		cand := &candidates[i]
@@ -102,6 +172,11 @@ func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec [
 			continue
 		}
 		if search.CosineSimilarity(vec, ov) < gcfg.ConflictSimilarity {
+			continue
+		}
+		if _, ok := existing[cand.ID]; ok {
+			// Already open for this pair: report it without re-running the LLM
+			// or inserting another conflict/ticket.
 			continue
 		}
 		conflict := true
@@ -137,15 +212,29 @@ func (s *Service) DetectConflicts(ctx context.Context, k domain.Knowledge, vec [
 			_ = s.audit(ctx, actor, "conflict_llm_resolved", "knowledge_conflict", c.ID, k.ACLPolicyID, "allow", "resolution="+resolution)
 			continue
 		}
-		ticket := domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "conflict", Reason: fmt.Sprintf("conflicts with %s: %s", cand.ID, reason), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()}
-		if err := s.St.CreateDecisionTicket(ctx, ticket); err != nil {
-			return open, rejected, err
+		ticketID := openTicketID
+		if !hasOpenTicket {
+			ticket := domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "conflict", Reason: fmt.Sprintf("conflicts with %s: %s", cand.ID, reason), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()}
+			if err := s.St.CreateDecisionTicket(ctx, ticket); err != nil {
+				return open, rejected, err
+			}
+			ticketID, hasOpenTicket = ticket.ID, true
+			openTicketID = ticket.ID
 		}
-		c := domain.KnowledgeConflict{ID: domain.NewID("kc"), KnowledgeID: k.ID, OtherKnowledgeID: cand.ID, ProjectID: k.ProjectID, KnowledgeDomain: k.KnowledgeDomain, ConflictType: "contradiction", DetectedBy: detectedBy, Status: "open", DecisionTicketID: ticket.ID, Reason: reason, CreatedAt: domain.Now()}
+		c := domain.KnowledgeConflict{ID: domain.NewID("kc"), KnowledgeID: k.ID, OtherKnowledgeID: cand.ID, ProjectID: k.ProjectID, KnowledgeDomain: k.KnowledgeDomain, ConflictType: "contradiction", DetectedBy: detectedBy, Status: "open", DecisionTicketID: ticketID, Reason: reason, CreatedAt: domain.Now()}
 		if err := s.St.InsertKnowledgeConflict(ctx, c); err != nil {
 			return open, rejected, err
 		}
 		open++
+	}
+	if open > 0 && !hasOpenTicket {
+		// A prior review ticket may have been decided/removed while open
+		// conflicts remain (for example after a partial-reset retry). Restore
+		// review coverage once without duplicating tickets.
+		t := domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: k.ID, Kind: "conflict", Reason: fmt.Sprintf("%d open conflict(s) require review", open), Status: "open", CreatedBy: actor, CreatedAt: domain.Now()}
+		if err := s.St.CreateDecisionTicket(ctx, t); err != nil {
+			return open, rejected, err
+		}
 	}
 	return open, rejected, nil
 }
@@ -243,7 +332,9 @@ func (s *Service) applyConflictResolution(ctx context.Context, k, other domain.K
 	switch resolution {
 	case "keep_new":
 		if k.Status == "provisional" || k.Status == "observed" {
-			if err := s.DecideKnowledge(ctx, k.ID, "", "approve", actor, "conflict keep_new"); err != nil {
+			// The caller is resolving this conflict as keep_new, so approve the
+			// candidate without re-detecting the same conflict being resolved.
+			if err := s.decideKnowledge(ctx, k.ID, "", "approve", actor, "conflict keep_new", false); err != nil {
 				return err
 			}
 			if rel, err := s.St.GetKnowledge(ctx, k.ID); err == nil {

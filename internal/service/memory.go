@@ -654,15 +654,44 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return fail(err)
 	}
 	partialKnowledgeID = k.ID
-	if k.Status == "active" {
+	// R-03 governance hard gate: automatic distillation must run conflict
+	// detection before anything is indexed or published. The row exists now so
+	// conflict detection can skip it while comparing against existing knowledge.
+	// A rejected or unresolved candidate is intentionally held/rejected; the
+	// turn is still marked distilled and the task/watermark advance below.
+	distillActor := "key:" + task.APIKeyID
+	if k.Status == "active" || k.Status == "observed" {
+		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, distillActor)
+		if cerr != nil {
+			// A detection failure must never let uncertain knowledge publish.
+			openCount = 1
+			s.auditConflictDetectError(ctx, distillActor, k, cerr, "distillation conflict detection failed")
+		}
+		if rejected {
+			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "rejected")
+			k.Status = "rejected"
+			_ = s.audit(ctx, distillActor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", "rejected by LLM conflict resolution")
+		} else if openCount > 0 {
+			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
+			k.Status = "provisional"
+			_ = s.audit(ctx, distillActor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+		}
+	}
+	switch k.Status {
+	case "active":
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return fail(err)
 		}
-	} else if k.Status == "observed" {
+	case "provisional":
+		if err := s.createReviewTicket(ctx, k, decision, distillActor); err != nil {
+			return fail(err)
+		}
+	case "observed":
 		// Held in the observation window; promoted later by PromoteObservations.
-	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+task.APIKeyID); err != nil {
-		return fail(err)
+	case "rejected":
+		// Auto-rejected by conflict resolution; never indexed, published or
+		// ticketed for review.
 	}
 	if k.Status == "active" {
 		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
@@ -928,7 +957,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		if cerr != nil {
 			// A detection failure must not silently publish conflicting knowledge.
 			openCount = 1
-			_ = s.audit(ctx, "key:"+apiKeyID, "conflict_detect_error", "knowledge", k.ID, aclPolicyID, "allow", cerr.Error())
+			s.auditConflictDetectError(ctx, "key:"+apiKeyID, k, cerr, "proposal conflict detection failed")
 		}
 		if rejected {
 			_ = s.audit(ctx, "key:"+apiKeyID, "knowledge_conflict", "knowledge", k.ID, aclPolicyID, "allow", "rejected by LLM conflict resolution")

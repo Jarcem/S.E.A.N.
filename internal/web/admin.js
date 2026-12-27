@@ -4479,6 +4479,96 @@
     return card;
   }
 
+  // ---------- AUC 使用率与 Wiki-Hint（monitor.usage） ----------
+  function monitorDecimalText(value, digits) {
+    if (value === null || value === undefined || value === '') return '—';
+    var n = Number(value);
+    if (!isFinite(n)) return '—';
+    var d = digits === undefined ? 3 : digits;
+    return (Math.round(n * Math.pow(10, d)) / Math.pow(10, d)).toString();
+  }
+
+  function renderMonitorUsage(m) {
+    var u = isObj(m.usage) ? m.usage : null;
+    var windowDays = u && u.window_days !== undefined && u.window_days !== null ? s(u.window_days) : '30';
+    var card = el('section', { class: 'card monitor-feedback monitor-usage', id: 'monitor-usage', 'aria-label': 'AUC 使用率与 Wiki-Hint 指标' },
+      el('div', { class: 'card-head' },
+        el('h2', null, 'AUC 使用率与 Wiki-Hint'),
+        el('div', { class: 'monitor-feedback-head-right' },
+          badge('近 ' + windowDays + ' 天 UTC', 'info'),
+          el('span', { class: 'muted small' }, u && s(u.window_since) ? '窗口起点 ' + formatTime(u.window_since) : '持久事件统计'))));
+    if (!u || u.error) {
+      card.appendChild(emptyBox('暂无使用率数据', u && u.error ? '使用率统计不可用：' + s(u.error) : 'monitor.usage 尚未返回；请稍后刷新。'));
+      return card;
+    }
+
+    var wh = isObj(u.wiki_hint) ? u.wiki_hint : {};
+    var uMetrics = el('div', { class: 'monitor-feedback-metrics' },
+      monitorFeedbackMetric('任务检索覆盖率 search_task_coverage', monitorRateText(u.search_task_coverage),
+        '有检索且有 turn 的 session ' + monitorCountText(u.sessions_with_search) + ' / 有 turn 的 session ' + monitorCountText(u.sessions_total), { tone: 'info' }),
+      monitorFeedbackMetric('每 turn 检索次数 search_calls_per_turn', monitorDecimalText(u.search_calls_per_turn),
+        'search_event ' + monitorCountText(u.searches) + ' / turn_conclusion ' + monitorCountText(u.turn_conclusions), { tone: 'info' }),
+      monitorFeedbackMetric('反馈覆盖率 feedback_coverage_rate', monitorRateText(u.feedback_coverage_rate),
+        '已反馈 search ' + monitorCountText(u.feedback_searches) + ' / 有结果 search ' + monitorCountText(u.searches_with_results), { tone: 'info' }),
+      monitorFeedbackMetric('session_id 覆盖率 session_id_coverage', monitorRateText(u.session_id_coverage),
+        '带 session 检索 ' + monitorCountText(u.searches_with_session) + ' / 全部检索 ' + monitorCountText(u.searches), { tone: 'info' }));
+    var uCounts = el('div', { class: 'monitor-feedback-counts', 'aria-label': 'AUC 使用率原始计数' },
+      monitorFeedbackCountChip('turn_conclusion', monitorCountText(u.turn_conclusions), 'neutral'),
+      monitorFeedbackCountChip('search_event', monitorCountText(u.searches), 'info'),
+      monitorFeedbackCountChip('sessions_total', monitorCountText(u.sessions_total), 'neutral'),
+      monitorFeedbackCountChip('sessions_with_search', monitorCountText(u.sessions_with_search), 'ok'),
+      monitorFeedbackCountChip('带 session 检索', monitorCountText(u.searches_with_session), 'info'),
+      monitorFeedbackCountChip('无 session 检索', monitorCountText(u.searches_without_session), 'warn'),
+      monitorFeedbackCountChip('有结果检索', monitorCountText(u.searches_with_results), 'neutral'),
+      monitorFeedbackCountChip('已反馈检索', monitorCountText(u.feedback_searches), 'ok'));
+
+    var whBlock = el('div', { class: 'monitor-feedback-block', id: 'monitor-usage-wikihint' },
+      el('h3', { class: 'monitor-feedback-subhead' }, 'Wiki-Hint 提示指标'));
+    if (wh.error) {
+      whBlock.appendChild(el('p', { class: 'monitor-feedback-ao' }, 'Wiki-Hint 指标读取失败：' + s(wh.error)));
+    }
+    whBlock.appendChild(el('div', { class: 'monitor-feedback-metrics monitor-usage-wikihint-metrics' },
+      monitorFeedbackMetric('提示 turn 覆盖率 wiki_hint_turn_coverage', monitorRateText(wh.wiki_hint_turn_coverage),
+        '有 hint 的 turn ' + monitorCountText(wh.hinted_turns) + ' / agent_turn 上报 ' + monitorCountText(wh.agent_turns), { tone: 'info' }),
+      monitorFeedbackMetric('hint 曝光数 hint_exposure_count', monitorCountText(wh.hint_exposure_count),
+        'hint_event ' + monitorCountText(wh.hint_events) + ' 次 · hint_count 合计', { tone: 'neutral' }),
+      monitorFeedbackMetric('提示→检索率 hint_to_search_rate', monitorRateText(wh.hint_to_search_rate),
+        '提示后同 session 检索的 turn ' + monitorCountText(wh.hinted_turns_with_search) + ' / 有 hint 的 turn ' + monitorCountText(wh.hinted_turns), { tone: 'info' }),
+      monitorFeedbackMetric('提示→采纳率 hint_to_adoption_rate', monitorRateText(wh.hint_to_adoption_rate),
+        '提示后被 adopted 的曝光 ' + monitorCountText(wh.hint_adopted_exposures) + ' / 总曝光 ' + monitorCountText(wh.hint_exposure_count), { tone: 'info' }),
+      monitorFeedbackMetric('知识利用率 knowledge_utilization_rate', monitorRateText(wh.knowledge_utilization_rate),
+        'adopted distinct knowledge ' + monitorCountText(wh.adopted_knowledge) + ' / active knowledge ' + monitorCountText(wh.active_knowledge), { tone: 'info' })));
+    whBlock.appendChild(el('div', { class: 'monitor-feedback-counts', 'aria-label': 'Wiki-Hint 原始计数' },
+      monitorFeedbackCountChip('agent_turn', monitorCountText(wh.agent_turns), 'neutral'),
+      monitorFeedbackCountChip('hinted_turns', monitorCountText(wh.hinted_turns), 'info'),
+      monitorFeedbackCountChip('hint_events', monitorCountText(wh.hint_events), 'neutral'),
+      monitorFeedbackCountChip('hint_exposure_count', monitorCountText(wh.hint_exposure_count), 'info'),
+      monitorFeedbackCountChip('hinted_turns_with_search', monitorCountText(wh.hinted_turns_with_search), 'ok'),
+      monitorFeedbackCountChip('hint_adopted_exposures', monitorCountText(wh.hint_adopted_exposures), 'ok'),
+      monitorFeedbackCountChip('adopted_knowledge', monitorCountText(wh.adopted_knowledge), 'ok'),
+      monitorFeedbackCountChip('active_knowledge', monitorCountText(wh.active_knowledge), 'neutral')));
+
+    var defs = el('details', { class: 'monitor-feedback-defs' });
+    defs.open = true;
+    defs.appendChild(el('summary', null, '指标定义与统计口径'));
+    defs.appendChild(el('ul', { class: 'monitor-feedback-def-list' },
+      el('li', null, '窗口：最近 30 天（UTC）；排除 smoke-*、selftest*、eval-* 会话（不区分大小写的前缀），与检索采纳反馈使用同一规则。'),
+      el('li', null, 'search_task_coverage = 有 ≥1 次检索且 ≥1 条 turn_conclusion 的 session / 有 turn_conclusion 的 session；session_id_coverage = 非空 session_id 的检索 / 全部检索，用于衡量 session 关联缺口。'),
+      el('li', null, 'search_calls_per_turn = search_event 数 / turn_conclusion 数；feedback_coverage_rate = 有 search_feedback 的 search_id 数 / 有结果的 search_id 数。'),
+      el('li', null, 'Wiki-Hint 只是不可引用的概要提示，不写入 search_event；hint 不是检索，不会改变 search_task_coverage。'),
+      el('li', null, 'wiki_hint_turn_coverage = 有 wiki_hint 的 (session_id, turn_id) / 通过 POST /api/agent/turn 上报的 agent_turn；平台 hook 负责上报每个 turn 作为分母。'),
+      el('li', null, 'hint_to_search_rate / hint_to_adoption_rate 目前为近似归因：search_event 尚未记录 hint_id，按同 session 且事件时间在 hint 之后（检索限 30 分钟内）推断，不是精确因果；提示→采纳率分母为 hint 曝光条数（hint_count 合计）。'),
+      el('li', null, 'knowledge_utilization_rate = 窗口内通过 search_feedback 被 adopted 的 distinct knowledge / 当前 status=active 的知识数。'),
+      el('li', null, '空分母显示「—」而不是 0%；上方同时给出原始计数与分母，所有比率均可复算。')));
+    if (s(u.window_since)) defs.appendChild(el('p', { class: 'field-hint monitor-feedback-since' }, '统计窗口：最近 ' + windowDays + ' 天（UTC），起点 ' + s(u.window_since)));
+
+    card.appendChild(uMetrics);
+    card.appendChild(uCounts);
+    card.appendChild(whBlock);
+    card.appendChild(defs);
+    return card;
+  }
+
   // ---------- 组合与加载 ----------
   function renderMonitor() {
     var root = $('monitor-root');
@@ -4501,7 +4591,7 @@
         el('div', { class: 'monitor-grid' }, renderMonitorStatus(m), kpiSection)),
       el('div', { class: 'monitor-group' },
         el('h3', { class: 'eyebrow' }, '资产与治理'),
-        el('div', { class: 'monitor-grid' }, distributions[0], distributions[1], renderMonitorGovernance(m), renderMonitorFeedback(m), renderMonitorReconcile(m))),
+        el('div', { class: 'monitor-grid' }, distributions[0], distributions[1], renderMonitorGovernance(m), renderMonitorUsage(m), renderMonitorFeedback(m), renderMonitorReconcile(m))),
       el('div', { class: 'monitor-group' },
         el('h3', { class: 'eyebrow' }, '激活与质量门'),
         el('div', { class: 'monitor-grid' }, renderMonitorActivation(m), renderMonitorGate(m), renderMonitorBudget(m))),

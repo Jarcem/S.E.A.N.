@@ -33,7 +33,7 @@ var tables = []string{
 	"audit_log", "decision_ticket", "activation_trace", "activation_cooccurrence",
 	"search_event", "search_feedback",
 	"knowledge_conflict", "knowledge_classification", "wiki_change_event",
-	"wiki_draft", "wiki_summary_card", "wiki_hint_event",
+	"wiki_draft", "wiki_summary_card", "wiki_hint_event", "agent_turn",
 	"scheduler_job",
 }
 

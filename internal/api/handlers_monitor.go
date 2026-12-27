@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
 
@@ -27,11 +28,74 @@ func sumCounts(m map[string]int) int {
 	return n
 }
 
-func rateDiv(n, d int) float64 {
+// rateDivPtr returns n/d, or nil when the denominator is empty. Monitor
+// payloads encode nil as JSON null so an empty denominator is never presented
+// as a misleading 0% rate.
+func rateDivPtr(n, d int) *float64 {
 	if d == 0 {
-		return 0
+		return nil
 	}
-	return float64(n) / float64(d)
+	v := float64(n) / float64(d)
+	return &v
+}
+
+// buildUsagePayload renders the AUC usage dashboard payload. Explicit raw
+// counts and a denominators map are included so every rate is recomputable
+// from the response; empty denominators become JSON null.
+func buildUsagePayload(u domain.UsageStats, wh domain.WikiHintStats, whErr error, since string) map[string]any {
+	whPayload := map[string]any{
+		"window_days":                30,
+		"window_since":               since,
+		"search_lookahead_minutes":   wh.SearchLookaheadMinutes,
+		"agent_turns":                wh.AgentTurns,
+		"hint_events":                wh.HintEvents,
+		"hinted_turns":               wh.HintedTurns,
+		"hint_exposure_count":        wh.HintExposureCount,
+		"hinted_turns_with_search":   wh.HintedTurnsWithSearch,
+		"hint_adopted_exposures":     wh.HintAdoptedExposures,
+		"adopted_knowledge":          wh.AdoptedKnowledge,
+		"active_knowledge":           wh.ActiveKnowledge,
+		"wiki_hint_turn_coverage":    rateDivPtr(wh.HintedTurns, wh.AgentTurns),
+		"hint_to_search_rate":        rateDivPtr(wh.HintedTurnsWithSearch, wh.HintedTurns),
+		"hint_to_adoption_rate":      rateDivPtr(wh.HintAdoptedExposures, wh.HintExposureCount),
+		"knowledge_utilization_rate": rateDivPtr(wh.AdoptedKnowledge, wh.ActiveKnowledge),
+		"attribution":                "approximate: search_event 尚无 hint_id；hint→search 按同 session、hint 之后 30 分钟内检索近似，hint→adoption 按同 session、hint 之后被 adopted 近似。",
+		"denominators": map[string]any{
+			"wiki_hint_turn_coverage":    wh.AgentTurns,
+			"hint_to_search_rate":        wh.HintedTurns,
+			"hint_to_adoption_rate":      wh.HintExposureCount,
+			"knowledge_utilization_rate": wh.ActiveKnowledge,
+		},
+	}
+	if whErr != nil {
+		whPayload["error"] = whErr.Error()
+	}
+	return map[string]any{
+		"window_days":               30,
+		"window_since":              since,
+		"exclusion_rule":            "case-insensitive prefix exclusion: smoke-*, selftest*, eval-*",
+		"excluded_session_prefixes": domain.ExcludedSessionPrefixes,
+		"turn_conclusions":          u.TurnConclusions,
+		"searches":                  u.Searches,
+		"searches_with_session":     u.SearchesWithSession,
+		"searches_without_session":  u.SearchesWithoutSession,
+		"searches_with_results":     u.SearchesWithResults,
+		"feedback_searches":         u.FeedbackSearches,
+		"sessions_total":            u.SessionsWithTurn,
+		"sessions_with_turn":        u.SessionsWithTurn,
+		"sessions_with_search":      u.SessionsWithSearchAndTurn,
+		"session_id_coverage":       rateDivPtr(u.SearchesWithSession, u.Searches),
+		"search_task_coverage":      rateDivPtr(u.SessionsWithSearchAndTurn, u.SessionsWithTurn),
+		"search_calls_per_turn":     rateDivPtr(u.Searches, u.TurnConclusions),
+		"feedback_coverage_rate":    rateDivPtr(u.FeedbackSearches, u.SearchesWithResults),
+		"denominators": map[string]any{
+			"search_task_coverage":   u.SessionsWithTurn,
+			"search_calls_per_turn":  u.TurnConclusions,
+			"feedback_coverage_rate": u.SearchesWithResults,
+			"session_id_coverage":    u.Searches,
+		},
+		"wiki_hint": whPayload,
+	}
 }
 
 func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -189,16 +253,8 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	// AUC usage dashboard (last 30 days; same window as feedback).
 	since := now.AddDate(0, 0, -30).Format(time.RFC3339)
 	if u, err := s.St.UsageStats(ctx, since); err == nil {
-		out["usage"] = map[string]any{
-			"window_days":            30,
-			"turn_conclusions":       u.TurnConclusions,
-			"searches":               u.Searches,
-			"sessions_total":         u.SessionsWithTurn,
-			"sessions_with_search":   u.SessionsWithSearchAndTurn,
-			"search_task_coverage":   rateDiv(u.SessionsWithSearchAndTurn, u.SessionsWithTurn),
-			"search_calls_per_turn":  rateDiv(u.Searches, u.TurnConclusions),
-			"feedback_coverage_rate": rateDiv(u.FeedbackSearches, u.SearchesWithResults),
-		}
+		wh, whErr := s.St.WikiHintStats(ctx, since, store.DefaultHintSearchLookahead)
+		out["usage"] = buildUsagePayload(u, wh, whErr, since)
 	} else {
 		out["usage"] = map[string]any{"error": err.Error()}
 	}

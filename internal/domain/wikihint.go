@@ -27,6 +27,19 @@ type WikiHintEvent struct {
 	CreatedAt string
 }
 
+// AgentTurn records one platform turn reported through POST /api/agent/turn.
+// It is the denominator for wiki_hint_turn_coverage and carries no message
+// content: only identifiers plus optional platform/scope metadata.
+type AgentTurn struct {
+	ID              string
+	SessionID       string
+	TurnID          string
+	Platform        string
+	ProjectID       string
+	KnowledgeDomain string
+	CreatedAt       string
+}
+
 // WikiSummaryCard is the derived read model for one LLM-Wiki summary (the same
 // title + summary that writeWiki publishes as a node).
 type WikiSummaryCard struct {

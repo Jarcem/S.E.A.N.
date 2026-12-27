@@ -111,7 +111,7 @@
             <div>
               <p class="eyebrow">总览</p>
               <h1 id="monitor-title">运行监控</h1>
-              <p class="muted">服务健康、MCP 调用指标、知识与资料资产、SNN 激活层、质量门熔断、每日预算与最近审计一屏总览。</p>
+              <p class="muted">服务健康、MCP 调用指标、知识与资料资产、AUC 使用率与 Wiki-Hint 指标、SNN 激活层、质量门熔断、每日预算与最近审计一屏总览。</p>
             </div>
             <div class="toolbar monitor-toolbar">
               <span class="monitor-updated muted small" id="monitor-updated" role="status" aria-live="polite"></span>
@@ -357,6 +357,8 @@ Content-Type: application/json
               <li><strong>hint 不可引用</strong>：引用必须使用 <code>search_knowledge</code> 返回的 <code>knowledge_id</code> 与证据；hint 只用于决定要不要去检索。</li>
               <li>hint 单独写 <code>wiki_hint_event</code>，不计入 <code>search_event</code>，不会虚增 <code>search_task_coverage</code>；ACL 与 <code>search_knowledge</code> 一致，不返回正文、证据或 Wiki 全文。</li>
               <li>同一 <code>session_id + turn_id</code> 幂等，重试返回同一 <code>hint_id</code>；无命中时 <code>hints: []</code>、<code>hint_text: ""</code>。</li>
+              <li>平台 hook 在每轮结束时调用 <code>POST /api/agent/turn</code>（<code>search</code> 权限，body：<code>session_id</code>、<code>turn_id</code>、<code>platform</code>、可选 <code>project_id</code>/<code>knowledge_domain</code>）上报 turn，作为 <code>wiki_hint_turn_coverage</code> 的分母；同一 <code>(session_id, turn_id)</code> 幂等，只写 <code>agent_turn</code>，不写检索或 hint 事件。</li>
+              <li>监控页「AUC 使用率与 Wiki-Hint」卡片读取 <code>GET /api/admin/monitor</code> 的 <code>usage</code> / <code>usage.wiki_hint</code>：提示覆盖率、曝光数、提示→检索率、提示→采纳率与知识利用率；空分母显示「—」。hint 不是检索，hint→search / hint→adoption 目前按同 session 时间窗近似归因。</li>
               <li>开关与配额（MVP 配置）：<code>wiki_hint_enabled</code>（默认 true，可关闭）、<code>wiki_hint_limit</code>（默认 3）、<code>wiki_hint_summary_chars</code>（默认 120）。</li>
               <li>平台接入：在用户输入 hook（Claude Code / Codex 的 <code>UserPromptSubmit</code>、DSH 的 <code>agent/pre-step</code> 等）中调用本接口，把 <code>hint_text</code> 注入上下文，并告诉模型「不是证据，需用 <code>search_knowledge</code>」。</li>
             </ul>

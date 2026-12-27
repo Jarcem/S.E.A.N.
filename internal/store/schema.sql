@@ -140,6 +140,23 @@ CREATE TABLE IF NOT EXISTS turn_conclusion (
   UNIQUE(session_id, turn_seq)
 );
 
+-- One row per platform turn reported through POST /api/agent/turn. It is the
+-- denominator for wiki_hint_turn_coverage: a hint is only "covering" a turn
+-- when the platform hook also reported that turn. Unique(session_id, turn_id)
+-- makes hook retries idempotent.
+CREATE TABLE IF NOT EXISTS agent_turn (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL DEFAULT '',
+  turn_id TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(session_id, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_turn_created ON agent_turn(created_at);
+CREATE INDEX IF NOT EXISTS idx_agent_turn_session ON agent_turn(session_id, created_at);
+
 CREATE TABLE IF NOT EXISTS session_state (
   session_id TEXT PRIMARY KEY,
   last_distilled_turn INTEGER NOT NULL DEFAULT 0,

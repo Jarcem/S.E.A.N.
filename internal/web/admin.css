@@ -743,6 +743,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 /* ---------- 运行监控：检索采纳与噪声 ---------- */
 .monitor-feedback-head-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .monitor-feedback-metrics { display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.monitor-usage-wikihint-metrics { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 .monitor-feedback-metric { display:flex; flex-direction:column; gap:2px; min-width:0; padding: 10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft); }
 .monitor-feedback-metric-label { font-size:12px; line-height:1.4; color:var(--muted); }
 .monitor-feedback-metric-value { font-size: clamp(24px, 2.2vw, 34px); font-weight:700; line-height:1.2; letter-spacing:-0.02em; font-variant-numeric: tabular-nums; color:var(--text); overflow-wrap:anywhere; }
@@ -1052,6 +1053,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .monitor-grid > * { grid-column: auto; }
   .monitor-grid > #monitor-status,
   .monitor-grid > #monitor-metrics,
+  .monitor-grid > #monitor-usage,
   .monitor-grid > #monitor-feedback,
   .monitor-grid > #monitor-reconcile,
   .monitor-grid > #monitor-traces,
@@ -1064,6 +1066,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .monitor-grid > *,
   .monitor-grid > #monitor-status,
   .monitor-grid > #monitor-metrics,
+  .monitor-grid > #monitor-usage,
   .monitor-grid > #monitor-feedback,
   .monitor-grid > #monitor-reconcile,
   .monitor-grid > #monitor-traces,

@@ -148,6 +148,10 @@ func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
 			args:  []any{"hint_1", "sess_1", "turn_1", "mcp", "how do we deploy?", `[{"id":"h1","title":"deploy"}]`, 1, ts},
 		},
 		{
+			query: `INSERT INTO agent_turn(id,session_id,turn_id,platform,project_id,knowledge_domain,created_at) VALUES(?,?,?,?,?,?,?)`,
+			args:  []any{"aturn_1", "sess_1", "turn_1", "dsh", "proj_a", "domain_a", ts},
+		},
+		{
 			query: `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
 			args:  []any{"job_1", "distillation", `{"task_id":"distill_1"}`, "pending", 2, "transient", ts, ts, ts},
 		},
@@ -173,6 +177,7 @@ func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
 		"wiki_draft: 1 -> 1",
 		"wiki_summary_card: 1 -> 1",
 		"wiki_hint_event: 1 -> 1",
+		"agent_turn: 1 -> 1",
 		"scheduler_job: 1 -> 1",
 		"settings: 2 -> 2",
 	} {

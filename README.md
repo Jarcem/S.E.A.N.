@@ -84,6 +84,16 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-27 · SNN-V and AUC: graph learning, evaluation and usage loop (Unreleased)
+
+- **SNN-V3 feedback→Hebbian** — new `GET/POST /api/config/activation-feedback` (default `enabled=false`; 30-day window, initial 0.2 / step 0.1 / cap 0.9, negative coefficient 0.5, 30-day per-session dedupe, 2–10 adopted items per search). When enabled, activation maintenance idempotently recomputes symmetric `feedback_cooccur` edges from the current `search_feedback` state (success=1.0, partial=0.5; `adopted×rejected` pairs count toward `C_neg`; negative signals only lower feedback edges and never touch explicit edges), deletes feedback edges with no remaining evidence with audits, and merges `implicit_cooccur` / `feedback_cooccur` for the same pair by taking the larger weight while keeping explicit edges independent.
+- **SNN-V2 edge supply and graph health** — new manual link API (`POST/GET /api/admin/knowledge/{id}/links`, `DELETE …/links/{target}`): admin publish permission, same ACL only, symmetric `manual` explicit edges, per-node manual / total explicit neighbor caps and audits. Imports add `structure` edges for same-source-document / adjacent-page knowledge (the current importer emits one knowledge item per document, so structure edges need multi-knowledge documents to materialize). `GET/POST /api/admin/activation/graph-health` reports edge/node counts, isolated nodes, degree distribution, feedback edge share, explicit-neighbor cap violations and an A/B precheck (`activation_only_exposure_rate ≥50%` required for `ready`).
+- **SNN-V4 evaluation and A/B** — new `cmd/sean-eval`: `run` reads `evalset.jsonl`, runs paired on/off searches per case and writes `calls.jsonl` / `report.md` / `summary.json` / `protocol.json`, computing gold_hit, gold_recall, `incremental_gold_hit` (paired bootstrap 95% CI + McNemar), activation-only hit/precision/exposure and latency P50/P95; `review-report` turns human review JSONL into `error_citation_rate` with Wilson 95% CIs. New `GET /api/admin/experiments/report` returns per-arm adoption, feedback coverage, `incremental_adoption_lift` (session-cluster bootstrap CI) and sample sufficiency; added `sean_activation_propagation_duration_ms` and `sean_search_feedback_total{verdict,activation_only}` metrics.
+- **AUC-3 HTTP entrypoints** — new `POST /api/agent/search` (same service path, permission, ACL, `search_event` and result fields as MCP `search_knowledge`; honors `X-SEAN-Session-Id`), `POST /api/agent/recall` (opt-in prefetch, never auto-injected), `POST /api/agent/selftest` (read-only capability check; writes no events and leaks no key) and `POST /api/agent/turn` (hook turn reporting for the Wiki-Hint coverage denominator); `POST /api/agent/wiki-hint` also honors the session header.
+- **AUC-4 usage and Wiki-Hint metrics** — `monitor.usage` reports `search_task_coverage`, `search_calls_per_turn`, `feedback_coverage_rate` and `session_id_coverage` (empty denominators are `null`, not 0), excludes `smoke-*` / `selftest*` / `eval-*` sessions explicitly and exposes denominators; persistent `wiki_hint_turn_coverage`, `hint_exposure_count`, `hint_to_search_rate`, `hint_to_adoption_rate` and `knowledge_utilization_rate` are added. The admin monitor gains an AUC usage + Wiki-Hint card showing `—` for empty values; `agent_turn` is added to the schema and migration table list.
+- **AUC-2 contract and adapters** — `SEAN_AGENT_USAGE.md` / `GET /api/agent/guide` document the HTTP entrypoints and Wiki-Hint (non-citable, not counted in `search_task_coverage`); `integrations/agent-adapters/` provides Codex `AGENTS.md`, Claude Code `CLAUDE.md`, a DSH turn-start Wiki-Hint / turn-report / turn-end reminder hook, a generic HTTP client and the `check_contract.sh` selftest script.
+- **Not yet validated / boundaries** — the real R-07 evalset, human `error_citation_rate` review, the ≥2-week online randomized A/B and the two-week AUC experiment have not run; this round delivers tools, contract and metric plumbing and does not claim proven SNN value or usage lift. `search_event` does not yet record `hint_id`, so hint→search/adoption attribution is a same-session time-window approximation (labelled in UI/docs); structure edges are limited by the current one-knowledge-per-document importer and do not materialize yet.
+
 ### 2026-12-27 · M1.1 closure: retention, budgets, session breaker and gap wait (Unreleased)
 
 - **R-08 budgets** — `MVPConfig` now accepts an optional daily token limit (`daily_token_limit`, default `0` = unlimited) and optional per-project / per-knowledge-domain daily distillation limits (`project_daily_distill_limits`, `domain_daily_distill_limits`, default empty). The distillation quota check enforces global count, global token and matching scope limits; successful reusable LLM completions charge count, tokens and any configured scope counters. Unmatched scopes fall back to the global limits only. Monitor and `GET /api/config/mvp` expose the new limits and per-scope usage.
@@ -100,14 +110,6 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Metrics and stdio** — cumulative histogram buckets, store-backed `schema_version`, matched-route labels, and `-stdio` without scheduler maintenance jobs.
 - **Repository hygiene** — Go formatting is clean, worker version follows 1.0.2, admin default hints and README config notes are corrected, and the feedback-by-activation test compiles on common architectures.
 - **Admin scopes** — admin-only routes also enforce the key's scope whitelist (IAM `manage`, config `read`/`config`, audit `read`, knowledge `read`/`publish`/`approve`, system `maintain`); wildcard/empty scopes remain unrestricted.
-
-### 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation (Unreleased)
-
-- **Distillation retry / recovery** — deferred retries do not consume the scheduler attempt budget; lease-busy and fresh `running` tasks wait and retry instead of being stranded; stale tasks at the cap fail terminally; `distill_max_retries` is honored through a per-error attempt budget; retries after a post-save failure reset and redo, or hold the partial row as `provisional` with a review ticket.
-- **Atomic, embedding-safe edits** — edit, correction, Wiki edit and Wiki-draft flows reject empty embeddings before writing and update knowledge, version and chunk 0 in one transaction.
-- **Authorization and scopes** — `GET /api/knowledge/{id}` requires read permission; known tool scopes respect their canonical resource type, so code-repo scopes cannot read or search knowledge.
-- **Search parity / WikiHint** — `post_id` filtering, LanceDB/embedded governance parity, and current-record WikiHint replay without stale text or another caller's `hint_id`.
-- **Cross-ACL session isolation** — a `session_id` is bound to the ACL of its first accepted turn; cross-ACL reuse returns `409`, and distillation validates task/key/turn ownership.
 
 ## SEAN is for you if
 
@@ -126,8 +128,8 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 <table>
 <tr>
 <td align="center" width="33%">
-<h3>🔌 MCP memory interface</h3>
-One Streamable HTTP endpoint at <code>/mcp</code> plus a local <code>-stdio</code> mode. <code>search_knowledge</code> and <code>propose_knowledge</code> are live; M2 tools are declared and return <code>E3001</code>.
+<h3>🔌 MCP and HTTP memory interface</h3>
+One Streamable HTTP endpoint at <code>/mcp</code>, a local <code>-stdio</code> mode, and plain-HTTP agent endpoints <code>POST /api/agent/search</code> / <code>recall</code> / <code>selftest</code> / <code>wiki-hint</code>. <code>search_knowledge</code> and <code>propose_knowledge</code> are live; M2 tools are declared and return <code>E3001</code>.
 </td>
 <td align="center" width="33%">
 <h3>📄 Docling ingestion with evidence</h3>
@@ -141,7 +143,7 @@ Vector and full-text scores are combined with configurable weights; SNN activati
 <tr>
 <td align="center">
 <h3>🕸️ SNN activation layer</h3>
-Seed → weighted propagation → per-hop decay → threshold → fusion over a 60s-TTL hot cache. Hebbian co-occurrence learning adds <code>implicit_cooccur</code> edges (Δ=0.05, cap 0.9) and decays unused edges (×0.8 over 30 days); optional <code>trace_enabled</code> records the propagation path for 7 days. Per-scope settings; switch it off to fall back to plain hybrid retrieval.
+Seed → weighted propagation → per-hop decay → threshold → fusion over a 60s-TTL hot cache. Hebbian learning uses <code>implicit_cooccur</code> edges (Δ=0.05, cap 0.9, unused edges ×0.8 over 30 days) plus optional <code>feedback_cooccur</code> learning recomputed idempotently from adoption/rejection feedback, manual links and same-source structure edges, with graph health and an A/B precheck. Optional <code>trace_enabled</code> records the propagation path for 7 days; per-scope settings, or switch it off to fall back to plain hybrid retrieval.
 </td>
 <td align="center">
 <h3>🧵 Turn-conclusion pipeline</h3>
@@ -169,7 +171,7 @@ Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL p
 <tr>
 <td align="center">
 <h3>🖥️ Embedded admin console</h3>
-No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, adoption/noise feedback, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
+No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, adoption/noise feedback, AUC usage and Wiki-Hint, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
 </td>
 <td align="center">
 <h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
@@ -265,7 +267,7 @@ Port assignments:
 <tr>
 <td width="50%">
 
-**HTTP + MCP gateway** — net/http routes for the admin and agent APIs; `/mcp` Streamable HTTP endpoint; stdio transport for local clients.
+**HTTP + MCP gateway** — net/http routes for the admin, agent HTTP (`/api/agent/*`) and MCP APIs; `/mcp` Streamable HTTP endpoint; stdio transport for local clients.
 
 </td>
 <td width="50%">
@@ -289,7 +291,7 @@ Port assignments:
 <tr>
 <td>
 
-**SNN activation** — weighted directed graph, seed injection, decay/threshold propagation, per-scope settings, self-reinforcement guard, trace persistence and three-layer cache (memory + DB adjacency + snapshot).
+**SNN activation** — weighted directed graph, seed injection, decay/threshold propagation, per-scope settings, self-reinforcement guard, trace persistence, feedback/manual/structure edge supply with graph health, and three-layer cache (memory + DB adjacency + snapshot).
 
 </td>
 <td>
@@ -318,7 +320,7 @@ Port assignments:
 </td>
 <td>
 
-**Observability** — Prometheus `/metrics`, `/health` and `/ready`, monitor aggregate API, activation traces, append-only audit and schema versions.
+**Observability** — Prometheus `/metrics`, `/health` and `/ready`, monitor aggregate API (including AUC usage and Wiki-Hint metrics), activation traces, append-only audit and schema versions; `cmd/sean-eval` offline evaluation and experiment reporting.
 
 </td>
 </tr>
@@ -445,6 +447,7 @@ The monitor is a 12-column dashboard refreshed every 15 seconds:
 - **Quality gate and budget** — circuit-breaker rate, per-session auto-publish breaker status (open/tracked sessions, thresholds), daily LLM distillation count/token usage and configured per-project/per-domain limits.
 - **Governance** — LLM-Wiki node count, open reviews, observation due, API key status, remaining distillations.
 - **Adoption and noise** — last-30-day search feedback coverage, adoption rate, activation-only noise rate, rejection rate and task outcomes, with the definitions shown in the card.
+- **AUC usage and Wiki-Hint** — last-30-day `search_task_coverage`, `search_calls_per_turn`, `feedback_coverage_rate`, `session_id_coverage`, plus `wiki_hint_turn_coverage`, `hint_exposure_count`, `hint_to_search_rate`, `hint_to_adoption_rate` and `knowledge_utilization_rate`; empty denominators render as `—` and the card notes that a hint is not a search and attribution is approximate.
 - **Reconciliation, activation traces, recent audit** — last index reconcile, recent trace metadata (path, duration, weight version), audit timeline.
 
 On wide screens cards span a 12-column grid; below 1220px it falls back to two columns and below 1020px to one.
@@ -471,6 +474,7 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 - **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight.
 - **Observability and operations (R-12)** — backup interval/keep, operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook; run backup and import/export activation weights. See [Data retention](#data-retention) for the full matrix.
 - **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area.
+- **SNN-V learning and graph** — feedback learning config is persisted through `GET/POST /api/config/activation-feedback` (disabled by default); graph health and the A/B precheck are at `GET /api/admin/activation/graph-health`; manual links use the knowledge `links` API.
 
 <br/>
 
@@ -574,6 +578,28 @@ For fully automatic per-session capture, install the DSH host plugin in [`integr
 
 The agent key (role `rd-agent`, `propose` scope + ACL) is read from the environment variable `SEAN_AGENT_KEY` at runtime and is never stored in the patch.
 
+### D. Plain HTTP agents (AUC-3)
+
+Agents that only speak HTTP can call the same semantics as MCP (Bearer auth; `search` scope + ACL):
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/agent/search" \
+  -H "Authorization: Bearer <AGENT_KEY>" \
+  -H "X-SEAN-Session-Id: sess-001" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"How do I recover after a failed import?","project_id":"project-alpha","knowledge_domain":"rd-notes","top_k":5}'
+
+# Submit feedback with the returned search_id
+curl -X POST "http://127.0.0.1:8000/api/search/feedback" \
+  -H "Authorization: Bearer <AGENT_KEY>" -H "Content-Type: application/json" \
+  -d '{"search_id":"<search_id>","task_outcome":"success","items":[{"knowledge_id":"<kid>","verdict":"adopted"}]}'
+
+# Read-only selftest (writes no search/feedback events, reveals no key)
+curl -X POST "http://127.0.0.1:8000/api/agent/selftest" -H "Authorization: Bearer <AGENT_KEY>"
+```
+
+`POST /api/agent/search` returns the same `search_id` / `results` / `activation_only` as `search_knowledge`; `POST /api/agent/recall` is an explicit opt-in prefetch (never auto-injected); `POST /api/agent/wiki-hint` returns only ACL-filtered, non-citable Wiki summary hints (default on, switchable off, writes no `search_event` and does not count toward `search_task_coverage`); `POST /api/agent/turn` lets hooks report turns as the Wiki-Hint coverage denominator. Cross-platform rule files, a DSH turn-start Wiki-Hint / turn-report / turn-end feedback-reminder hook, an HTTP client and `check_contract.sh` live in [`integrations/agent-adapters/`](integrations/agent-adapters/README.md); the single source of the contract is [`SEAN_AGENT_USAGE.md`](SEAN_AGENT_USAGE.md) and `GET /api/agent/guide`.
+
 ### MCP tools
 
 | Tool                    | Status | Purpose                                                                                         |
@@ -638,6 +664,8 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/config/mvp` | Update MVP parameters (admin; versioned + audited) |
 | GET | `/api/config/activation` | Activation settings for a scope |
 | POST | `/api/config/activation` | Update activation settings for a scope |
+| GET | `/api/config/activation-feedback` | SNN-V3 feedback→Hebbian learning config (disabled by default) |
+| POST | `/api/config/activation-feedback` | Update feedback learning config (admin; validated + audited) |
 | GET | `/api/config/models` | Saved model provider config (API keys masked; active vs pending) |
 | POST | `/api/config/models` | Update embedding/LLM provider config (admin; restart required) |
 | GET | `/api/config/storage` | Saved storage layout: DB backend, paths, search backend (DSN masked) |
@@ -647,10 +675,20 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/review/tickets/{id}/approve` | Approve a review ticket |
 | POST | `/api/review/tickets/{id}/reject` | Reject a review ticket |
 | GET | `/api/activation/traces` | Recent SNN activation traces |
+| GET/POST | `/api/admin/activation/graph-health` | SNN-V2 graph health, edge/degree stats and A/B precheck |
+| POST/GET | `/api/admin/knowledge/{id}/links` | Add / list manual links (same ACL; admin publish permission) |
+| DELETE | `/api/admin/knowledge/{id}/links/{target}` | Remove a manual link |
 | GET | `/api/admin/monitor` | Aggregated runtime monitoring overview |
+| GET | `/api/admin/experiments/report` | SNN-V4 online experiment A/B report (`experiment_id`, `days`) |
 | GET | `/api/admin/wiki` | List current LLM-Wiki nodes with metadata and an excerpt |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki node detail: current or historical content (`?commit=`), version history, linked knowledge/evidence |
 | POST | `/api/events/turn-concluded` | Per-turn conclusion event entry |
+| GET | `/api/agent/guide` | SEAN Agent Usage Contract v1 and integration guide |
+| POST | `/api/agent/search` | HTTP search (same semantics as MCP `search_knowledge`; `search` scope) |
+| POST | `/api/agent/recall` | Optional opt-in prefetch (one search, never auto-injected) |
+| POST | `/api/agent/selftest` | Read-only capability selftest (writes no events, reveals no key) |
+| POST | `/api/agent/wiki-hint` | Non-citable Wiki-Hint summary hints (no `search_event`; `search` scope) |
+| POST | `/api/agent/turn` | Platform-hook turn reporting (Wiki-Hint coverage denominator, idempotent) |
 | POST | `/api/search/feedback` | Submit `search_feedback` verdicts for a `search_id` (Bearer; search scope) |
 | POST | `/mcp` | Streamable HTTP MCP endpoint |
 | GET | `/admin/` | Embedded admin console |
@@ -743,6 +781,18 @@ gofmt -l cmd internal                 # should print nothing
 
 CI runs Go formatting, `go vet` and `go test`; the Python worker smoke job runs without the heavy Docling/PyTorch install by using the test fake. Build the image with `docker build -t sean .`.
 
+SNN-V offline evaluation and agent contract self-check:
+
+```bash
+go run ./cmd/sean-eval run -base-url http://127.0.0.1:8000 \
+  -evalset data/eval/snn-v/evalset.jsonl -out data/eval/snn-v/run-001
+go run ./cmd/sean-eval review-report \
+  -reviews data/eval/snn-v/reviews/review.jsonl -out data/eval/snn-v/run-001
+SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://127.0.0.1:8000
+```
+
+`sean-eval` only calls `POST /api/agent/search` and writes local artifacts; it does not submit feedback or modify knowledge. The real R-07 evalset, human `error_citation_rate` reviews, the ≥2-week online randomized A/B and the two-week AUC experiment are external data supplied by the pilot environment.
+
 <br/>
 
 ## FAQ
@@ -783,6 +833,7 @@ They are declared for M2. M1 deliberately ships only the generic memory loop; co
 ```text
 S.E.A.N/
 ├─ cmd/sean/                 entry point: HTTP, MCP, stdio, worker lifecycle
+├─ cmd/sean-eval/            SNN-V offline evaluation and human review report CLI
 ├─ internal/
 │  ├─ api/                   HTTP routes, MCP endpoint, monitoring, metrics
 │  ├─ auth/                  API keys, Argon2id, Casbin roles/scopes, sessions
@@ -796,13 +847,15 @@ S.E.A.N/
 │  ├─ embedding/, llm/       OpenAI-compatible embedding and chat providers
 │  ├─ worker/                Python sidecar process supervisor
 │  ├─ search/, ingest/       embedded dev fallback and local parsers
+│  ├─ snneval/               SNN-V eval metrics, bootstrap and reports
 │  └─ web/                   embedded admin console (HTML / CSS / JS)
 ├─ python/
 │  ├─ sean_worker/           Docling + LanceDB worker
 │  └─ tests/                 worker smoke/unit tests + fake Docling
 ├─ scripts/                  detached start/stop scripts + Windows D-drive dev helpers
 ├─ integrations/
-│  └─ dsh-turn-hook/         DSH Host plugin: automatic turn-end capture via /api/events/turn-concluded
+│  ├─ dsh-turn-hook/         DSH Host plugin: automatic turn-end capture via /api/events/turn-concluded
+│  └─ agent-adapters/        Cross-platform rule files, Wiki-Hint/feedback hooks, HTTP client and contract selftest
 ├─ .github/workflows/ci.yml  Go + Python worker CI
 ├─ .github/workflows/pg-ci.yml  PostgreSQL integration CI
 ├─ .env.example
@@ -838,7 +891,8 @@ S.E.A.N/
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
 - Alert delivery is webhook + audit only in v1.0.0 (email/SMS channels are not included); application log file rotation is deployment-configurable.
 - Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring is implemented and enabled by default since v1.0.2 (weight remains 0), pending offline validation.
-- Hebbian co-occurrence learning (`implicit_cooccur` edges, capped at 0.9, 30-day decay) is implemented. Explicit-link sources beyond ingestion similarity (Ontology / Wiki links / parent-child) and adoption-feedback learning remain future work.
+- Hebbian co-occurrence learning (`implicit_cooccur`, capped at 0.9, 30-day decay), feedback learning (`feedback_cooccur`, off by default, recomputed idempotently from current feedback) and manual links are implemented; structure-edge code is ready, but the current importer emits one knowledge item per document so structure edges need multi-knowledge documents to materialize. Wiki links, Ontology and other explicit edge sources remain future work.
+- SNN-V evaluation tooling, online A/B reporting and AUC usage/Wiki-Hint metrics are implemented, but the real R-07 evalset, human error-citation review, ≥2-week randomized A/B, exact `hint_id` attribution and the two-week usage experiment have not been run/validated; hint→search/adoption attribution is currently a same-session time-window approximation.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
 - Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.

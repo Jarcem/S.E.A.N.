@@ -84,6 +84,16 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-27 · SNN-V 与 AUC：图学习、评测与使用率闭环（Unreleased）
+
+- **SNN-V3 反馈→Hebbian** — 新增 `GET/POST /api/config/activation-feedback`（默认 `enabled=false`；30 天窗口、初始 0.2 / 步长 0.1 / 上限 0.9、负向系数 0.5、同 session 去重 30 天、每次 2–10 条 adopted）。开启后激活维护任务从当前 `search_feedback` 状态幂等重算 `feedback_cooccur` 对称边（success=1.0、partial=0.5；`adopted×rejected` 计入 `C_neg`；负向只降低反馈边、不改显式边），删除已无证据的反馈边并写审计；`implicit_cooccur` 与 `feedback_cooccur` 同对合并取较大权重，显式边独立保留。
+- **SNN-V2 边供给与图健康** — 新增人工关联 API（`POST/GET /api/admin/knowledge/{id}/links`、`DELETE …/links/{target}`）：仅管理员发布权限、同 ACL、对称 `manual` 显式边、单节点人工/总显式邻居上限与审计。导入后为同源文档 / 相邻页知识生成 `structure` 边（当前导入器每文档生成一条知识，结构边需多知识/文档才会实际生效）。`GET/POST /api/admin/activation/graph-health` 输出边/节点/孤立节点/度数分布、反馈边占比、显式邻居上限违规与 A/B 前置检查（`activation_only_exposure_rate ≥50%` 才 `ready`）。
+- **SNN-V4 评测与 A/B** — 新增 `cmd/sean-eval`：`run` 读取 `evalset.jsonl`，对每例执行 on/off 配对检索并产出 `calls.jsonl` / `report.md` / `summary.json` / `protocol.json`，计算 gold_hit、gold_recall、`incremental_gold_hit`（配对 bootstrap 95% CI + McNemar）、activation-only 命中/精确率/曝光率与延迟 P50/P95；`review-report` 从人工复核 JSONL 计算 `error_citation_rate`（Wilson 95% CI）。新增 `GET /api/admin/experiments/report` 按实验/臂返回采纳、反馈覆盖、`incremental_adoption_lift`（会话 cluster bootstrap CI）与样本充分性；补齐 `sean_activation_propagation_duration_ms` 与 `sean_search_feedback_total{verdict,activation_only}` 指标。
+- **AUC-3 HTTP 入口** — 新增 `POST /api/agent/search`（与 MCP `search_knowledge` 同服务路径、权限、ACL、`search_event` 与结果字段，支持 `X-SEAN-Session-Id`）、`POST /api/agent/recall`（opt-in 预取，不自动注入）、`POST /api/agent/selftest`（只读能力自检，不写事件、不泄露 Key）、`POST /api/agent/turn`（供平台 hook 上报 turn，作为 Wiki-Hint 覆盖分母）；`POST /api/agent/wiki-hint` 同样支持 session 头。
+- **AUC-4 使用率与 Wiki-Hint 指标** — `monitor.usage` 返回 `search_task_coverage`、`search_calls_per_turn`、`feedback_coverage_rate`、`session_id_coverage`（空分母为 `null` 而非 0），明确排除 `smoke-*` / `selftest*` / `eval-*` 会话并给出分母；新增持久化 `wiki_hint_turn_coverage`、`hint_exposure_count`、`hint_to_search_rate`、`hint_to_adoption_rate`、`knowledge_utilization_rate`。管理端监控页新增 AUC 使用率与 Wiki-Hint 卡片，空值显示 `—`；新增 `agent_turn` 表并纳入迁移清单。
+- **AUC-2 契约与适配** — `SEAN_AGENT_USAGE.md` / `GET /api/agent/guide` 更新 HTTP 入口与 Wiki-Hint（不可引用、不计入 `search_task_coverage`）；`integrations/agent-adapters/` 提供 Codex `AGENTS.md`、Claude Code `CLAUDE.md`、DSH turn-start Wiki-Hint / turn 上报 / turn-end 提示 hook、通用 HTTP 客户端与 `check_contract.sh` 自检脚本。
+- **尚未验证 / 边界** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B 与 AUC 两周实验尚未运行；本轮交付工具、契约与指标通路，不宣称 SNN 价值或使用率已提升。`search_event` 尚未记录 `hint_id`，提示→检索/采纳归因按同 session 时间窗近似并在 UI/文档标注；结构边受现行单知识/文档导入器限制，尚未实际产出边。
+
 ### 2026-12-27 · M1.1 收口：保留策略、预算、会话断路器与缺号等待（Unreleased）
 
 - **R-08 预算** — `MVPConfig` 新增可选的每日 token 上限（`daily_token_limit`，默认 `0` 表示不限制）与可选的按项目 / 按知识域每日提炼次数上限（`project_daily_distill_limits`、`domain_daily_distill_limits`，默认空）。蒸馏额度检查同时约束全局次数、全局 token 与匹配的 scope 限额；成功的可复用 LLM 提炼会计入次数、token 及已配置的 scope 计数。未匹配的 scope 仅回退到全局上限。监控接口与 `GET /api/config/mvp` 会返回新限额及分 scope 用量。
@@ -100,14 +110,6 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **指标与 stdio** — 直方图累计桶修正；`schema_version` 取自 DB；route 指标改用匹配模式；`-stdio` 不再启动调度器维护任务。
 - **仓库卫生** — Go 格式干净、Worker 版本对齐 1.0.2、Admin 默认值提示/README 配置说明修正、反馈分组测试恢复编译。
 - **Admin scope** — admin-only 路由同时校验 Key 的 scope 白名单（IAM `manage`、config `read`/`config`、audit `read`、knowledge `read`/`publish`/`approve`、system `maintain`）；`*`/空 scope 保持可用。
-
-### 2026-12-27 · 第二轮加固：重试恢复、原子编辑、授权与 session 隔离（Unreleased）
-
-- **蒸馏重试 / 恢复** — 延迟重试不消耗 scheduler 尝试预算；租约繁忙或 `running` 任务未过期时会等待并重试，不再搁浅；达到上限的陈旧任务终态失败；`distill_max_retries` 通过错误自带的尝试预算生效；保存后失败的重试会清理并重做，最后一次失败保留 `provisional` 与复核工单。
-- **原子、抗空向量的编辑** — 编辑、纠错、Wiki 编辑与 Wiki 草稿应用在写入前拒绝空 embedding，并用同一事务更新 knowledge、版本行与 chunk 0。
-- **授权与 scopes** — `GET /api/knowledge/{id}` 需要读权限；已知工具 scope 按规范资源类型匹配，code_repo scope 不能再读取或检索 knowledge。
-- **检索一致性 / WikiHint** — `post_id` 过滤、LanceDB/embedded 治理一致，以及从当前记录重建的 WikiHint 回放（不返回旧文本或他人 `hint_id`）。
-- **跨 ACL session 隔离** — `session_id` 首次被接受后绑定到提交者 ACL；其他 ACL 复用返回 `409`，蒸馏校验 task/key/turn 归属。
 
 ## SEAN 适合你，如果你
 
@@ -126,8 +128,8 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 <table>
 <tr>
 <td align="center" width="33%">
-<h3>🔌 MCP 记忆接口</h3>
-一个 Streamable HTTP 端点 `/mcp`，加本地 `-stdio` 模式。M1 已可用 `search_knowledge` 与 `propose_knowledge`；M2 工具已声明，调用返回 `E3001`。
+<h3>🔌 MCP 与 HTTP 记忆接口</h3>
+Streamable HTTP 端点 `/mcp`、本地 `-stdio` 模式，以及面向普通 HTTP Agent 的 `POST /api/agent/search` / `recall` / `selftest` / `wiki-hint`。M1 已可用 `search_knowledge` 与 `propose_knowledge`；M2 工具已声明，调用返回 `E3001`。
 </td>
 <td align="center" width="33%">
 <h3>📄 带证据的 Docling 导入</h3>
@@ -141,7 +143,7 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 <tr>
 <td align="center">
 <h3>🕸️ SNN 激活层</h3>
-种子 → 加权传播 → 逐跳衰减 → 阈值 → 融合，热图缓存带 60s TTL。Hebbian 共现学习新增 <code>implicit_cooccur</code> 隐式边（Δ=0.05、封顶 0.9），30 天未共现的隐式边 ×0.8 衰减；可选 <code>trace_enabled</code> 记录传播路径并保留 7 天。支持 global、project、knowledge_domain、api_key 级 scope 配置；可关闭并回退到纯混合检索。
+种子 → 加权传播 → 逐跳衰减 → 阈值 → 融合，热图缓存带 60s TTL。Hebbian 共现学习使用 <code>implicit_cooccur</code> 隐式边（Δ=0.05、封顶 0.9，30 天未共现 ×0.8 衰减）；可选 <code>feedback_cooccur</code> 反馈学习（从采纳/拒绝反馈幂等重算）、人工关联边与同源结构边，并带图健康报告与 A/B 前置检查。支持 <code>trace_enabled</code> 记录传播路径并保留 7 天；可按 scope 配置或关闭回退到纯混合检索。
 </td>
 <td align="center">
 <h3>🧵 每轮结论提炼流水线</h3>
@@ -169,7 +171,7 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、采纳/噪声反馈、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、采纳/噪声反馈、AUC 使用率与 Wiki-Hint、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
@@ -265,7 +267,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td width="50%">
 
-**HTTP + MCP 网关** — net/http 路由，提供管理与 Agent 接口；`/mcp` Streamable HTTP 端点；本地客户端使用 stdio。
+**HTTP + MCP 网关** — net/http 路由，提供管理、Agent HTTP（`/api/agent/*`）与 MCP 接口；`/mcp` Streamable HTTP 端点；本地客户端使用 stdio。
 
 </td>
 <td width="50%">
@@ -289,7 +291,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td>
 
-**SNN 激活** — 加权有向图、种子注入、衰减/阈值传播、按 scope 配置、自强化保护、trace 持久化，以及三层缓存（内存 + DB 邻接表 + 快照）。
+**SNN 激活** — 加权有向图、种子注入、衰减/阈值传播、按 scope 配置、自强化保护、trace 持久化、反馈/人工/结构边供给与图健康检查，以及三层缓存（内存 + DB 邻接表 + 快照）。
 
 </td>
 <td>
@@ -318,7 +320,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 </td>
 <td>
 
-**可观测性** — Prometheus `/metrics`、`/health` 与 `/ready`、监控聚合 API、激活 trace、只追加审计与 schema 版本。
+**可观测性** — Prometheus `/metrics`、`/health` 与 `/ready`、监控聚合 API（含 AUC 使用率与 Wiki-Hint 指标）、激活 trace、只追加审计与 schema 版本；`cmd/sean-eval` 离线评测与实验报告工具。
 
 </td>
 </tr>
@@ -445,6 +447,7 @@ POST /api/events/turn-concluded
 - **质量门与预算** — 熔断器状态、按 session 的自动发布断路器状态（打开 / 跟踪的 session 与阈值）、每日 LLM 提炼次数 / token 使用情况及已配置的项目 / 知识域限额。
 - **治理概览** — LLM-Wiki 节点数、待复核、观察期到期、API Key 状态、今日剩余提炼次数。
 - **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；卡片内附口径说明。
+- **AUC 使用率与 Wiki-Hint** — 近 30 天 `search_task_coverage`、`search_calls_per_turn`、`feedback_coverage_rate`、`session_id_coverage`，以及 `wiki_hint_turn_coverage`、`hint_exposure_count`、`hint_to_search_rate`、`hint_to_adoption_rate`、`knowledge_utilization_rate`；空分母显示 `—`，并标注 hint 不等于检索、归因为近似。
 - **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
 
 宽屏下卡片按 12 列网格铺排；低于 1220px 回退为两列，低于 1020px 回退为单列。
@@ -471,6 +474,7 @@ POST /api/events/turn-concluded
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重。
 - **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
+- **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
 
 <br/>
 
@@ -574,6 +578,28 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 Agent Key（角色 `rd-agent`、`propose` scope + ACL）在运行时从环境变量 `SEAN_AGENT_KEY` 读取，绝不写进 patch。
 
+### D. 普通 HTTP Agent（AUC-3）
+
+只支持 HTTP 的 Agent 可直接调用与 MCP 同语义的端点（Bearer 鉴权；`search` scope + ACL）：
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/agent/search" \
+  -H "Authorization: Bearer <AGENT_KEY>" \
+  -H "X-SEAN-Session-Id: sess-001" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"导入失败后如何恢复？","project_id":"project-alpha","knowledge_domain":"rd-notes","top_k":5}'
+
+# 用返回的 search_id 提交反馈
+curl -X POST "http://127.0.0.1:8000/api/search/feedback" \
+  -H "Authorization: Bearer <AGENT_KEY>" -H "Content-Type: application/json" \
+  -d '{"search_id":"<search_id>","task_outcome":"success","items":[{"knowledge_id":"<kid>","verdict":"adopted"}]}'
+
+# 只读自检（不写检索/反馈事件，不泄露 Key）
+curl -X POST "http://127.0.0.1:8000/api/agent/selftest" -H "Authorization: Bearer <AGENT_KEY>"
+```
+
+`POST /api/agent/search` 返回与 `search_knowledge` 相同的 `search_id` / `results` / `activation_only`；`POST /api/agent/recall` 是显式 opt-in 的预取（不自动注入）；`POST /api/agent/wiki-hint` 只返回 ACL 过滤后的不可引用 Wiki 概要提示（默认开启、可关闭，不写入 `search_event`，不计入 `search_task_coverage`）；`POST /api/agent/turn` 供 hook 上报 turn 作为 Wiki-Hint 覆盖分母。跨平台规则文件、DSH turn-start Wiki-Hint / turn 上报 / turn-end 反馈提醒 hook、HTTP 客户端与 `check_contract.sh` 见 [`integrations/agent-adapters/`](integrations/agent-adapters/README.md)；契约唯一来源为 [`SEAN_AGENT_USAGE.md`](SEAN_AGENT_USAGE.md) 与 `GET /api/agent/guide`。
+
 ### MCP 工具
 
 | 工具                    | 状态   | 用途                                                                                     |
@@ -638,6 +664,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/config/mvp` | 更新 MVP 参数（管理员；版本递增并审计） |
 | GET | `/api/config/activation` | 查询指定 scope 的激活配置 |
 | POST | `/api/config/activation` | 更新指定 scope 的激活配置 |
+| GET | `/api/config/activation-feedback` | SNN-V3 反馈→Hebbian 学习配置（默认关闭） |
+| POST | `/api/config/activation-feedback` | 更新反馈学习配置（管理员；校验并审计） |
 | GET | `/api/config/models` | 已保存的模型提供方配置（Key 掩码；生效值 vs 待重启值） |
 | POST | `/api/config/models` | 更新 Embedding / LLM 提供方配置（管理员；需重启） |
 | GET | `/api/config/storage` | 已保存的存储配置：数据库后端、路径、检索引擎（DSN 掩码） |
@@ -647,10 +675,20 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/review/tickets/{id}/approve` | 通过复核工单 |
 | POST | `/api/review/tickets/{id}/reject` | 拒绝复核工单 |
 | GET | `/api/activation/traces` | 最近 SNN 激活 trace |
+| GET/POST | `/api/admin/activation/graph-health` | SNN-V2 图健康、边/度数统计与 A/B 前置检查 |
+| POST/GET | `/api/admin/knowledge/{id}/links` | 添加 / 列出人工关联边（同 ACL；管理员发布权限） |
+| DELETE | `/api/admin/knowledge/{id}/links/{target}` | 移除人工关联边 |
 | GET | `/api/admin/monitor` | 聚合运行监控总览 |
+| GET | `/api/admin/experiments/report` | SNN-V4 在线实验 A/B 报告（`experiment_id`、`days`） |
 | GET | `/api/admin/wiki` | 列出当前 LLM-Wiki 节点（元数据与摘要） |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki 节点详情：当前或历史正文（`?commit=`）、版本历史、关联知识/证据 |
 | POST | `/api/events/turn-concluded` | 每轮结论事件入口 |
+| GET | `/api/agent/guide` | SEAN Agent Usage Contract v1 与接入说明 |
+| POST | `/api/agent/search` | HTTP 检索（与 MCP `search_knowledge` 同语义；需 `search` scope） |
+| POST | `/api/agent/recall` | 可选 opt-in 预取（等价一次检索，不自动注入） |
+| POST | `/api/agent/selftest` | 只读能力自检（不写事件、不泄露 Key） |
+| POST | `/api/agent/wiki-hint` | Wiki-Hint 不可引用概要提示（不写 `search_event`；需 `search` scope） |
+| POST | `/api/agent/turn` | 平台 hook 上报 turn（Wiki-Hint 覆盖分母，幂等） |
 | POST | `/api/search/feedback` | 对 `search_id` 提交 `search_feedback` 判定（Bearer；search scope） |
 | POST | `/mcp` | Streamable HTTP MCP 端点 |
 | GET | `/admin/` | 内嵌管理控制台 |
@@ -743,6 +781,18 @@ gofmt -l cmd internal                 # 应无输出
 
 CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通过测试用的 fake 模块，无需安装重型 Docling/PyTorch。构建镜像：`docker build -t sean .`。
 
+SNN-V 离线评测与 Agent 契约自检：
+
+```bash
+go run ./cmd/sean-eval run -base-url http://127.0.0.1:8000 \
+  -evalset data/eval/snn-v/evalset.jsonl -out data/eval/snn-v/run-001
+go run ./cmd/sean-eval review-report \
+  -reviews data/eval/snn-v/reviews/review.jsonl -out data/eval/snn-v/run-001
+SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://127.0.0.1:8000
+```
+
+`sean-eval` 只调用 `POST /api/agent/search` 并写本地评测产物，不会提交反馈或修改知识。真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B 及 AUC 两周实验数据不在仓库内，需由试点环境提供。
+
 <br/>
 
 ## FAQ
@@ -783,6 +833,7 @@ CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通�
 ```text
 S.E.A.N/
 ├─ cmd/sean/                 入口：HTTP、MCP、stdio、Worker 生命周期
+├─ cmd/sean-eval/            SNN-V 离线评测与人工复核报告 CLI
 ├─ internal/
 │  ├─ api/                   HTTP 路由、MCP 端点、监控、指标
 │  ├─ auth/                  API Key、Argon2id、Casbin 角色/scopes、会话
@@ -796,13 +847,15 @@ S.E.A.N/
 │  ├─ embedding/, llm/       OpenAI 兼容 Embedding 与对话提供方
 │  ├─ worker/                Python Worker 进程管理
 │  ├─ search/, ingest/       内嵌开发回退与本地解析器
+│  ├─ snneval/               SNN-V 评测指标、bootstrap 与报告
 │  └─ web/                   内嵌管理控制台（HTML / CSS / JS）
 ├─ python/
 │  ├─ sean_worker/           Docling + LanceDB Worker
 │  └─ tests/                 Worker smoke/unit 测试与 fake Docling
 ├─ scripts/                  脱离进程的启停脚本 + Windows D 盘开发辅助脚本（环境、PostgreSQL）
 ├─ integrations/
-│  └─ dsh-turn-hook/         DSH 宿主插件：自动提交每轮结论到 /api/events/turn-concluded
+│  ├─ dsh-turn-hook/         DSH 宿主插件：自动提交每轮结论到 /api/events/turn-concluded
+│  └─ agent-adapters/        跨平台规则文件、Wiki-Hint/反馈 hook、HTTP 客户端与契约自检
 ├─ .github/workflows/ci.yml  Go + Python Worker CI
 ├─ .github/workflows/pg-ci.yml  PostgreSQL 集成 CI
 ├─ .env.example
@@ -838,7 +891,8 @@ S.E.A.N/
 - 自动质量门偏保守：必填字段、归属、证据、置信度、敏感信息模式、高风险主题与有效期。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
 - Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现，v1.0.2 起默认开启（权重仍为 0），待离线验证。
-- 已实现 Hebbian 共现学习（`implicit_cooccur` 隐式边，封顶 0.9，30 天衰减）。除导入相似度外的显式边来源（Ontology / Wiki 链接 / 父子块）与采纳反馈学习仍待后续补齐。
+- 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）与人工关联边；结构边代码已就绪，但当前导入器每文档只生成一条知识，结构边需多知识/文档才会实际产生。Wiki 互链、Ontology 等其余显式边来源仍属后续。
+- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现，但真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、`hint_id` 精确归因与两周使用率实验尚未运行/验证；当前提示→检索/采纳归因为同 session 时间窗近似。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
 - 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。

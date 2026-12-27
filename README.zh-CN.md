@@ -80,25 +80,31 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 <br/>
 
-## v1.0.1 新增内容
+## 最近更新
 
-补丁版本：落地跨平台 Wiki-Hint 方向、知识捕获质量闸门，以及知识与 LLM-Wiki 的 Web 人工编辑。详见 [CHANGELOG.md](CHANGELOG.md) 与 [RELEASE_NOTES_v1.0.1.md](RELEASE_NOTES_v1.0.1.md)。
+> 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
-- **Wiki-Hint（窄例外，默认开启）**：`POST /api/agent/wiki-hint` 只返回不可引用的 Wiki 概要提示（标题 + ≤120 字摘要 + `knowledge_id`，经 ACL 过滤），让模型在决定是否调用 `search_knowledge` 前先知道知识库存在相关内容；不计入检索。
-- **Knowledge-QC 可复用性闸门**：蒸馏丢弃不可复用轮次；LLM 不可用或置信度不足时只建 `provisional` 不自动发布；自动蒸馏知识带默认有效期（30 天）。
-- **Web 人工编辑/删除**：在管理端编辑/删除知识、编辑 LLM-Wiki 节点（版本化、重索引、可审计）。
-- **DSH turn hook**：`minChars` 40 → 120，只提交受限候选结论。
+### 2026-12-27 · 第二轮加固：重试恢复、原子编辑、授权与 session 隔离（Unreleased）
 
-## v1.0.0 新增内容
+- **蒸馏重试 / 恢复** — 延迟重试不消耗 scheduler 尝试预算；租约繁忙或 `running` 任务未过期时会等待并重试，不再搁浅；达到上限的陈旧任务终态失败；`distill_max_retries` 通过错误自带的尝试预算生效；保存后失败的重试会清理并重做，最后一次失败保留 `provisional` 与复核工单。
+- **原子、抗空向量的编辑** — 编辑、纠错、Wiki 编辑与 Wiki 草稿应用在写入前拒绝空 embedding，并用同一事务更新 knowledge、版本行与 chunk 0。
+- **授权与 scopes** — `GET /api/knowledge/{id}` 需要读权限；已知工具 scope 按规范资源类型匹配，code_repo scope 不能再读取或检索 knowledge。
+- **检索一致性 / WikiHint** — `post_id` 过滤、LanceDB/embedded 治理一致，以及从当前记录重建的 WikiHint 回放（不返回旧文本或他人 `hint_id`）。
+- **跨 ACL session 隔离** — `session_id` 首次被接受后绑定到提交者 ACL；其他 ACL 复用返回 `409`，蒸馏校验 task/key/turn 归属。
 
-首个正式版本落地 M1.1 Focus Pack 系列设计，并将参考部署的参数固化为默认值。详见 [CHANGELOG.md](CHANGELOG.md) 与 [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md)。
+### 2026-12-27 · 安全、治理与可靠性修复（Unreleased）
 
-- **知识治理（R-03）** — 冲突检测、权威等级、LLM 自动裁决（或人工决策单）、语义去重、低置信度降权、过期过滤。
-- **会话一致性（R-09）** — 同 session 单飞 + 租约、turn 序号缺号/迟到审计、蒸馏与提案幂等。
-- **可观测与运维（R-12）** — 带 label 的 HTTP 指标与延迟直方图、服务级指标、告警（webhook + 审计）、定时备份/保留、审计归档、激活权重导入导出、`sean-migrate`（SQLite→PostgreSQL）。
-- **周期 LLM-Wiki 维护（Wiki-M）** — 变更队列、草稿区、LLM 摘要提炼与应用、确定性重写、reconcile、游标。
-- **Taxonomy Replan** — LLM 重规划 project/domain、人工修正与锁定、SNN 关联性打分（v1.0.2 起默认开启，权重仍为 0）。
-- **管理端 UI** — 监控页分组与新增配置卡片（知识治理、蒸馏一致性、归属重规划、可观测与运维、Wiki 维护计划）。
+- **ACL 隔离** — 非 admin API Key 在 REST/MCP 读预过滤中仅限自身 `acl_policy_id`；admin 保持全局。
+- **检索治理过滤** — LanceDB 命中、激活种子与 activation-only 结果重新校验 ACL、`active|provisional`、`valid_to`、project、knowledge-domain；空 ACL 失败关闭。
+- **人工编辑** — 持久化 `project_id`、`knowledge_domain`、`valid_to`；chunk 0 写回 SQL，对账不再回退编辑内容。
+- **蒸馏重试 / 租约** — `distillation_task.attempt` 记录重试；失败任务可重新领取、陈旧 `running` 可恢复、租约繁忙时任务回到 `pending`。
+- **证据门** — `propose_knowledge` 不再补造证据；无证据提案保持 `provisional`，调用方 confidence 被限制在发布阈值内。
+
+### 2026-12-27 · OpenCode Go 对话入口与 WebUI 配置（Unreleased）
+
+- **OpenCode Go** — LLM 客户端为对话请求发送 `User-Agent` 与稳定的 `x-opencode-session` 请求头；`LLM_SESSION_ID` 可覆盖进程级默认值。
+- **配置界面** — MVP 配置表单补齐 `reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_enabled`、`wiki_hint_limit`、`wiki_hint_summary_chars`、`auto_publish_enabled`。
+- **文档** — README 与 `.env.example` 补充 OpenCode Go 对话/Embedding 入口及请求头要求。
 
 ## SEAN 适合你，如果你
 

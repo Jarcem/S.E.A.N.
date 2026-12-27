@@ -80,25 +80,31 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 <br/>
 
-## What's new in v1.0.1
+## Recent updates
 
-A patch release that adds the cross-platform Wiki-Hint direction, the knowledge-capture quality gate, and manual Web editing. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES_v1.0.1.md](RELEASE_NOTES_v1.0.1.md).
+> Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
-- **Wiki-Hint (narrow exception, default on)** — `POST /api/agent/wiki-hint` returns non-citable Wiki summary hints (title + ≤120-char summary + `knowledge_id`, ACL-filtered) so an agent knows an item exists before it decides to call `search_knowledge`. Never counts as a retrieval.
-- **Knowledge-QC reusability gate** — distillation discards non-reusable turns and holds unverifiable turns as `provisional` instead of auto-publishing; auto-distilled knowledge gets a default `valid_to` (30 days).
-- **Manual Web editing / deletion** — edit/delete knowledge and edit LLM-Wiki nodes from the admin UI (versioned, re-indexed, audited).
-- **DSH turn hook** — `minChars` 40 → 120 and posts only a bounded candidate conclusion.
+### 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation (Unreleased)
 
-## What's new in v1.0.0
+- **Distillation retry / recovery** — deferred retries do not consume the scheduler attempt budget; lease-busy and fresh `running` tasks wait and retry instead of being stranded; stale tasks at the cap fail terminally; `distill_max_retries` is honored through a per-error attempt budget; retries after a post-save failure reset and redo, or hold the partial row as `provisional` with a review ticket.
+- **Atomic, embedding-safe edits** — edit, correction, Wiki edit and Wiki-draft flows reject empty embeddings before writing and update knowledge, version and chunk 0 in one transaction.
+- **Authorization and scopes** — `GET /api/knowledge/{id}` requires read permission; known tool scopes respect their canonical resource type, so code-repo scopes cannot read or search knowledge.
+- **Search parity / WikiHint** — `post_id` filtering, LanceDB/embedded governance parity, and current-record WikiHint replay without stale text or another caller's `hint_id`.
+- **Cross-ACL session isolation** — a `session_id` is bound to the ACL of its first accepted turn; cross-ACL reuse returns `409`, and distillation validates task/key/turn ownership.
 
-The first official release ships the M1.1 Focus Pack designs and freezes the reference-deployment parameters as defaults. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md).
+### 2026-12-27 · Security, governance and reliability fixes (Unreleased)
 
-- **Knowledge governance (R-03)** — conflict detection, authority levels, LLM auto-resolution (or manual decision tickets), semantic dedupe, low-confidence down-weighting, expiry filtering.
-- **Session consistency (R-09)** — per-session single-flight claim and lease, turn-sequence gap/late audit, idempotent distillation and propose.
-- **Observability and operations (R-12)** — labeled HTTP metrics and latency histogram, service-level metrics, alerts (webhook + audit), scheduled backup/retention, audit archiving, activation-weight import/export, `sean-migrate` (SQLite to PostgreSQL).
-- **Periodic LLM-Wiki maintenance (Wiki-M)** — change queue, draft area, LLM refinement and apply, deterministic rewrite, reconcile, cursor.
-- **Taxonomy Replan** — LLM re-planning of project/domain, human correction and locks, SNN relatedness scoring (on by default since v1.0.2; weight remains 0).
-- **Admin UI** — grouped monitor page and new configuration cards (knowledge governance, distillation consistency, taxonomy replan, observability and operations, Wiki maintenance plans).
+- **ACL isolation** — non-admin API keys are confined to their own `acl_policy_id` across REST/MCP read prefilters; admin remains global.
+- **Search governance filters** — LanceDB hits, activation seeds and activation-only results are checked for ACL, `active|provisional` status, `valid_to`, project and knowledge-domain scope; empty ACL fails closed.
+- **Manual edits** — `project_id`, `knowledge_domain` and `valid_to` are persisted; chunk 0 is written back to SQL so reconciliation no longer reverts edited text.
+- **Distillation retry / lease** — `distillation_task.attempt` tracks retries, failed tasks can be reclaimed, stale `running` tasks recover, and a busy lease returns the task to `pending`.
+- **Evidence gate** — `propose_knowledge` no longer fabricates evidence; evidence-free proposals stay `provisional`, and self-reported confidence is capped at the publish threshold.
+
+### 2026-12-27 · OpenCode Go chat endpoint and Web UI configuration (Unreleased)
+
+- **OpenCode Go** — the LLM client sends a `User-Agent` and stable `x-opencode-session` header for chat requests; `LLM_SESSION_ID` can override the process-wide default.
+- **Configuration UI** — the MVP configuration form exposes `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_enabled`, `wiki_hint_limit`, `wiki_hint_summary_chars` and `auto_publish_enabled`.
+- **Docs** — README and `.env.example` cover the OpenCode Go chat/embedding endpoint and session-header requirement.
 
 ## SEAN is for you if
 

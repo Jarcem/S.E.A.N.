@@ -84,10 +84,11 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
-### 2026-12-27 · Round-4 hardening: optional token/scope budgets and gap_policy=wait (Unreleased)
+### 2026-12-27 · M1.1 closure: retention, budgets and gap wait (Unreleased)
 
 - **R-08 budgets** — `MVPConfig` now accepts an optional daily token limit (`daily_token_limit`, default `0` = unlimited) and optional per-project / per-knowledge-domain daily distillation limits (`project_daily_distill_limits`, `domain_daily_distill_limits`, default empty). The distillation quota check enforces global count, global token and matching scope limits; successful reusable LLM completions charge count, tokens and any configured scope counters. Unmatched scopes fall back to the global limits only. Monitor and `GET /api/config/mvp` expose the new limits and per-scope usage.
 - **R-09 gap wait** — `gap_policy=wait` now defers a distillation task via a scheduler soft retry when turns between the watermark and the highest recorded turn are missing. The claim is released (task/scheduler attempts and the watermark are untouched) and the per-session lease is not held while waiting; the wait start is persisted so `gap_wait_timeout_sec` survives retries/restarts. If the gap fills, the turns merge normally; after the timeout the task proceeds with the existing skip path and `turn_seq_gap` audits. `gap_policy=skip` remains the default.
+- **R-05 / R-12 retention and expiry review** — the periodic retention job reads `OperationsConfig`: audit rows follow `audit_retention_days` (archive then delete), operational event logs (`search_feedback`, `search_event`, `wiki_hint_event`) follow `log_retention_days` in one transaction, and `expiry_review_days` opens idempotent `expiry_review` tickets for knowledge nearing expiry. See [Data retention](#data-retention).
 - **Admin UI** — MVP configuration exposes the token limit and project/domain limit JSON fields with client-side validation; the monitor budget card shows token and per-scope usage.
 
 ### 2026-12-27 · Round-3 hardening: conflict governance, migration and observability (Unreleased)

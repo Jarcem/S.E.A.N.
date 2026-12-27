@@ -84,10 +84,11 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2026-12-27 · 第四轮加固：可选 Token / 分 scope 预算与 gap_policy=wait（Unreleased）
+### 2026-12-27 · M1.1 收口：保留策略、预算与缺号等待（Unreleased）
 
 - **R-08 预算** — `MVPConfig` 新增可选的每日 token 上限（`daily_token_limit`，默认 `0` 表示不限制）与可选的按项目 / 按知识域每日提炼次数上限（`project_daily_distill_limits`、`domain_daily_distill_limits`，默认空）。蒸馏额度检查同时约束全局次数、全局 token 与匹配的 scope 限额；成功的可复用 LLM 提炼会计入次数、token 及已配置的 scope 计数。未匹配的 scope 仅回退到全局上限。监控接口与 `GET /api/config/mvp` 会返回新限额及分 scope 用量。
 - **R-09 缺号等待** — `gap_policy=wait` 在 watermark 与当前最高 turn 之间存在缺失轮次时，通过 scheduler 软重试延迟处理：释放 claim（不消耗任务/scheduler 尝试次数、不推进 watermark），等待期间不持有会话租约，并持久化等待起点，使 `gap_wait_timeout_sec` 能跨重试/重启生效。缺号补齐后正常合并；超时后走既有 skip 路径并写入 `turn_seq_gap` 审计。`gap_policy=skip` 仍是默认值。
+- **R-05 / R-12 保留策略与到期复核** — 定时 retention 任务读取 `OperationsConfig`：审计日志按 `audit_retention_days` 归档后删除，运行事件日志按 `log_retention_days` 清理（`search_feedback`、`search_event`、`wiki_hint_event`，单事务）；`expiry_review_days` 为即将到期的知识幂等生成 `expiry_review` 复核单。数据保留矩阵见[数据保留](#数据保留)。
 - **管理界面** — MVP 配置新增 token 上限与项目/知识域限额 JSON 字段及前端校验；监控预算卡片展示 token 与分 scope 用量。
 
 ### 2026-12-27 · 第三轮加固：冲突治理、迁移与可观测性（Unreleased）

@@ -469,7 +469,7 @@ POST /api/events/turn-concluded
 - **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
 - **蒸馏一致性（R-09）** — 缺号策略/等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重。
-- **可观测与运维（R-12）** — 备份间隔/保留、日志与审计保留天数、告警评估间隔与 webhook；执行备份、激活权重导入导出。
+- **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
 
 <br/>
@@ -685,6 +685,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI 兼容对话模型，用于提炼；未配置时使用确定性提取 |
 | `LLM_SESSION_ID` | 自动生成 | 可选的进程级 `x-opencode-session` 默认值；蒸馏调用会用 `sean-<session_id>` 覆盖 |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Hebbian 学习 / 衰减 / trace 清理维护任务的间隔 |
+| `SEAN_RETENTION_INTERVAL` | `24h` | 保留清理任务间隔（审计归档/删除与运行事件日志清理） |
+| `SEAN_EXPIRE_INTERVAL` | `1h` | 到期任务间隔（生成到期复核单，并将已过 `valid_to` 的条目转为 `expired`） |
 | `MVP_CONFIG_SEED` | 随机 | 兼容旧配置保留；v1.0.0 起首次初始化使用固定默认值，不再依赖该 seed |
 | `SEAN_BOOTSTRAP_KEY` | 自动生成 | 可选的固定初始管理员 Key；否则写入 `bootstrap_admin_key.txt` |
 | `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | 每个定时任务的最大尝试次数 |
@@ -698,6 +700,20 @@ Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型�
 **OpenCode Go 对话入口**：LLM API Base 应设为 `https://opencode.ai/inference/go/openai/v1`。OpenCode Go 要求对话请求携带 `x-opencode-session` 请求头，SEAN 会自动发送稳定的会话标识（蒸馏使用 SEAN 的 session，其余使用进程级 ID，可用 `LLM_SESSION_ID` 覆盖默认值），并带自己的 `User-Agent`。通用入口 `https://opencode.ai/inference/openai/v1` 按 OpenCode 余额计费，余额为空时返回 402。Go 的 Embedding 模型使用同一个 Go base URL，不需要该请求头。
 
 存储方式（`DB_BACKEND`、`SQLITE_PATH`、`POSTGRES_DSN`、`SEARCH_BACKEND`、`LANCEDB_PATH`）可在 **配置 → 存储配置** 中编辑，持久化到 `<SEAN_DATA_DIR>/storage_config.json`（在打开数据库前读取），下次启动时覆盖这些环境变量。存储配置修改后需重启生效；**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建检索索引。PostgreSQL DSN 只写不回显。
+
+### 数据保留
+
+定时 `retention` 任务（`SEAN_RETENTION_INTERVAL`，默认 `24h`）是唯一的按时间清理入口。它读取持久化的运维配置（`/api/config/operations`，管理台 **配置 → 可观测与运维**）；到期复核单读取治理配置中的 `expiry_review_days`。
+
+| 数据 | 表 | 默认 | 规则 / 配置 |
+| ---- | -- | ---- | ----------- |
+| 审计日志 | `audit_log` | 90 天 | 超过 `audit_retention_days` 的行先归档到 `<SEAN_DATA_DIR>/audit-archive/audit-<UTC 时间戳>.ndjson`，再删除。 |
+| 运行事件日志 | `search_event`、`search_feedback`、`wiki_hint_event` | 30 天 | 超过 `log_retention_days` 的行删除；先删 `search_feedback` 再删其父 `search_event`，父检索过期时其反馈一并清理。 |
+| 激活 trace | `activation_trace` | 固定 7 天 | 写入 trace 时机会式清理，并由激活维护任务清理；不受 `log_retention_days` 控制。 |
+| 轮次结论 | `turn_conclusion` | 保留 | 摘要/元数据保留；原始内容在蒸馏成功后清空（`ClearTurnConclusionContent`），不按时间删除。 |
+| 知识谱系 | `knowledge`、`knowledge_version`、`knowledge_chunk`、`evidence`、Wiki 历史 | 直到显式删除 | 保留清理不会删除知识谱系；仅显式 `DeleteKnowledge`（管理端删除）会移除条目及派生数据。 |
+| 决策单 | `decision_ticket` | 直到知识被删除 | 到期任务为 `valid_to` 落在 `expiry_review_days`（默认 7；`0` 关闭）内的 active/provisional 条目各生成一张 open 的 `expiry_review` 复核单；已有 open 工单的条目不重复生成。超过 `valid_to` 的条目转为 `expired`。 |
+| 备份 | `<SEAN_DATA_DIR>/backups` | `backup_keep` 份快照 | `backup_interval_hours` / `backup_keep` 由备份任务与清理逻辑负责；保留清理不会触碰备份文件。 |
 
 ### Python Worker
 

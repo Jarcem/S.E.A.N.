@@ -346,7 +346,7 @@ func (s *Service) SaveOperationsConfig(ctx context.Context, cfg OperationsConfig
 	if err := s.St.SetSetting(ctx, operationsConfigSetting, string(raw)); err != nil {
 		return cfg, err
 	}
-	_ = s.audit(ctx, actor, "config_change", "operations_config", "default", "", "allow", fmt.Sprintf("backup_interval_hours=%d backup_keep=%d audit_retention_days=%d", cfg.BackupIntervalHours, cfg.BackupKeep, cfg.AuditRetentionDays))
+	_ = s.audit(ctx, actor, "config_change", "operations_config", "default", "", "allow", fmt.Sprintf("backup_interval_hours=%d backup_keep=%d log_retention_days=%d audit_retention_days=%d", cfg.BackupIntervalHours, cfg.BackupKeep, cfg.LogRetentionDays, cfg.AuditRetentionDays))
 	return cfg, nil
 }
 

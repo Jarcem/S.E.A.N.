@@ -1174,7 +1174,7 @@ Content-Type: application/json
                 <div class="field">
                   <label class="field-label" for="gov-expiry-days">到期复核提前天数 <code>expiry_review_days</code></label>
                   <input id="gov-expiry-days" type="number" step="1" min="0" max="365" inputmode="numeric">
-                  <span class="field-hint">默认 7；到期前的失效复核单。</span>
+                  <span class="field-hint">默认 7；到期前生成 expiry_review 复核单，0 关闭。</span>
                 </div>
               </div>
               <div class="field-row">
@@ -1292,9 +1292,9 @@ Content-Type: application/json
                   <span class="field-hint">默认 14。</span>
                 </div>
                 <div class="field">
-                  <label class="field-label" for="ops-log-retention">应用日志保留（天） <code>log_retention_days</code></label>
+                  <label class="field-label" for="ops-log-retention">运行事件日志保留（天） <code>log_retention_days</code></label>
                   <input id="ops-log-retention" type="number" step="1" min="1" max="3650" inputmode="numeric">
-                  <span class="field-hint">默认 30。</span>
+                  <span class="field-hint">默认 30；清理 search_event / search_feedback / wiki_hint_event（不影响审计、知识/证据与激活 trace 固定 7 天）。</span>
                 </div>
               </div>
               <div class="field-grid-3">

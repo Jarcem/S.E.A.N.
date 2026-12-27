@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -10,9 +11,28 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
-// auditRetentionDays is the default audit_log retention window (R-05). It can
-// be raised or lowered without changing the cleanup job shape.
-const auditRetentionDays = 90
+// Retention matrix (R-05 / R-12)
+//
+// RunRetention is the single age-based cleanup pass. It reads OperationsConfig
+// (LoadOperationsConfig), so the admin-console knobs are authoritative:
+//
+//   - audit_log: rows older than audit_retention_days (default 90) are archived
+//     as NDJSON under <DataDir>/audit-archive and only then deleted.
+//   - operational telemetry: search_event, search_feedback and wiki_hint_event
+//     rows older than log_retention_days (default 30) are deleted; feedback is
+//     removed before its parent search_event so no orphan feedback remains.
+//   - activation_trace: fixed 7-day TTL; pruned opportunistically on write and
+//     by activation maintenance (unchanged; not driven by log_retention_days).
+//   - turn_conclusion: metadata/digest rows are retained; raw content is
+//     cleared after successful distillation (ClearTurnConclusionContent), not
+//     by age.
+//   - knowledge, knowledge_version, knowledge_chunk, evidence and wiki lineage:
+//     retained until an explicit right-to-erasure DeleteKnowledge call; this
+//     job never removes knowledge lineage.
+//   - decision_ticket: kept until its knowledge is erased. ExpireKnowledge opens
+//     expiry_review tickets within expiry_review_days.
+//   - backups: backup_interval_hours and backup_keep remain handled by the
+//     backup job/pruner; RunRetention never touches backup files.
 
 // DeleteKnowledge removes one knowledge item end-to-end (right to erasure): the
 // search index is dropped, the knowledge row and its derived data are deleted,
@@ -32,25 +52,58 @@ func (s *Service) DeleteKnowledge(ctx context.Context, id, actor string) error {
 	return nil
 }
 
-// RunRetention prunes audit_log rows beyond the retention window. Other
-// time-bound data (activation_trace) is already pruned opportunistically on
-// write; turn_conclusion content is cleared at distillation time.
+// RunRetention archives and prunes audit_log rows beyond the configured audit
+// retention window and cleans operational telemetry beyond log_retention_days.
+// It returns the number of audit rows archived and deleted.
 func (s *Service) RunRetention(ctx context.Context) (int64, error) {
-	cutoff := time.Now().UTC().Add(-auditRetentionDays * 24 * time.Hour).Format(time.RFC3339)
+	ops, err := s.LoadOperationsConfig(ctx)
+	if err != nil {
+		ops = DefaultOperationsConfig()
+	}
+	// Defensive normalization for corrupt/legacy settings: a zero window must
+	// never turn the periodic cleanup into a full-table wipe.
+	if ops.AuditRetentionDays <= 0 {
+		ops.AuditRetentionDays = DefaultOperationsConfig().AuditRetentionDays
+	}
+	if ops.LogRetentionDays <= 0 {
+		ops.LogRetentionDays = DefaultOperationsConfig().LogRetentionDays
+	}
+	now := time.Now().UTC()
+	auditCutoff := now.Add(-time.Duration(ops.AuditRetentionDays) * 24 * time.Hour).Format(time.RFC3339Nano)
+	logCutoff := now.Add(-time.Duration(ops.LogRetentionDays) * 24 * time.Hour).Format(time.RFC3339Nano)
+
 	archiveDir := filepath.Join(s.Cfg.DataDir, "audit-archive")
-	path, n, err := s.St.ArchiveAuditBefore(ctx, cutoff, archiveDir)
+	path, n, err := s.St.ArchiveAuditBefore(ctx, auditCutoff, archiveDir)
 	if err != nil {
 		return 0, err
 	}
-	_ = s.audit(ctx, "system", "retention_cleanup", "audit_log", "", "", "allow", "archived="+path)
+	counts, err := s.St.DeleteOperationalLogsBefore(ctx, logCutoff)
+	if err != nil {
+		return n, err
+	}
+	detail := fmt.Sprintf("archived=%s audit_retention_days=%d log_retention_days=%d audit_deleted=%d search_feedback_deleted=%d search_event_deleted=%d wiki_hint_event_deleted=%d",
+		path, ops.AuditRetentionDays, ops.LogRetentionDays, n, counts.SearchFeedback, counts.SearchEvents, counts.WikiHintEvents)
+	_ = s.audit(ctx, "system", "retention_cleanup", "audit_log", "", "", "allow", detail)
 	return n, nil
 }
 
-// ExpireKnowledge transitions active/provisional knowledge whose valid_to has
-// passed into "expired" and removes it from the search index (R-16). It returns
-// the number of items expired.
+// ExpireKnowledge is the expiry-job entry point (R-03/R-16). It first opens
+// expiry_review decision tickets for active/provisional knowledge expiring
+// within the configured expiry_review_days window (default 7; 0 disables), then
+// transitions due items (valid_to passed) into "expired" and removes them from
+// the search index. Ticket creation is idempotent per knowledge: an item that
+// already has an open decision ticket is not given another one. It returns the
+// number of items expired.
 func (s *Service) ExpireKnowledge(ctx context.Context) (int, error) {
-	due, err := s.St.ListExpiredDue(ctx, domain.Now())
+	now := time.Now().UTC()
+	gov, err := s.LoadGovernanceConfig(ctx)
+	if err != nil {
+		gov = DefaultGovernanceConfig()
+	}
+	if err := s.createExpiryReviewTickets(ctx, now, gov.ExpiryReviewDays); err != nil {
+		return 0, err
+	}
+	due, err := s.St.ListExpiredDue(ctx, now.Format(time.RFC3339Nano))
 	if err != nil {
 		return 0, err
 	}
@@ -66,6 +119,51 @@ func (s *Service) ExpireKnowledge(ctx context.Context) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// createExpiryReviewTickets opens one expiry_review decision ticket for each
+// active/provisional knowledge item whose valid_to falls within the next
+// reviewDays days. reviewDays <= 0 disables expiry-review tickets, and
+// unparsable valid_to values are ignored. Existing open tickets (any kind) for
+// the same knowledge suppress duplicates.
+func (s *Service) createExpiryReviewTickets(ctx context.Context, now time.Time, reviewDays int) error {
+	if reviewDays <= 0 {
+		return nil
+	}
+	after := now.Format(time.RFC3339Nano)
+	untilTime := now.Add(time.Duration(reviewDays) * 24 * time.Hour)
+	until := untilTime.Format(time.RFC3339Nano)
+	candidates, err := s.St.ListExpiringBetween(ctx, after, until)
+	if err != nil {
+		return err
+	}
+	for _, k := range candidates {
+		if k.ValidTo == nil {
+			continue
+		}
+		validTo, err := time.Parse(time.RFC3339Nano, *k.ValidTo)
+		if err != nil || !validTo.After(now) || validTo.After(untilTime) {
+			continue
+		}
+		reason := fmt.Sprintf("knowledge expires at %s (within %d day(s) expiry review window); review before expiry", *k.ValidTo, reviewDays)
+		t := domain.DecisionTicket{
+			ID:          domain.NewID("ticket"),
+			KnowledgeID: k.ID,
+			Kind:        "expiry_review",
+			Reason:      reason,
+			Status:      "open",
+			CreatedBy:   "system",
+			CreatedAt:   domain.Now(),
+		}
+		created, err := s.St.CreateExpiryReviewTicketIfAbsent(ctx, t)
+		if err != nil {
+			return err
+		}
+		if created {
+			_ = s.audit(ctx, "system", "expiry_review_ticket", "knowledge", k.ID, k.ACLPolicyID, "allow", reason)
+		}
+	}
+	return nil
 }
 
 // BackupSQLite snapshots the SQLite database into data/backups and returns the

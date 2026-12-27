@@ -469,7 +469,7 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 - **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window.
 - **Distillation consistency (R-09)** — gap policy/wait timeout, per-session lease minutes, maximum distillation retries.
 - **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight.
-- **Observability and operations (R-12)** — backup interval/keep, log and audit retention, alert evaluation interval and webhook; run backup and import/export activation weights.
+- **Observability and operations (R-12)** — backup interval/keep, operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook; run backup and import/export activation weights. See [Data retention](#data-retention) for the full matrix.
 - **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area.
 
 <br/>
@@ -685,6 +685,8 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat provider for distillation; without it, deterministic extraction is used |
 | `LLM_SESSION_ID` | generated | Optional process-wide default for the `x-opencode-session` header; distillation calls override it with `sean-<session_id>` |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Interval of the Hebbian learning / decay / trace-pruning maintenance job |
+| `SEAN_RETENTION_INTERVAL` | `24h` | Interval of the retention job (audit archive/delete and operational telemetry cleanup) |
+| `SEAN_EXPIRE_INTERVAL` | `1h` | Interval of the expiry job (expiry-review tickets and transitioning passed `valid_to` items to `expired`) |
 | `MVP_CONFIG_SEED` | random | Kept for legacy config compatibility; since v1.0.0 first-run initialization uses fixed defaults and no longer depends on this seed |
 | `SEAN_BOOTSTRAP_KEY` | generated | Optional fixed first admin key; otherwise written to `bootstrap_admin_key.txt` |
 | `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | Maximum attempts per scheduled job |
@@ -698,6 +700,20 @@ The embedding and LLM provider settings are also editable in the admin console (
 **OpenCode Go chat endpoint**: set the LLM base to `https://opencode.ai/inference/go/openai/v1`. OpenCode Go requires an `x-opencode-session` header on chat requests, so SEAN sends a stable session id automatically (the SEAN session for distillation, otherwise a process-scoped id; override the default with `LLM_SESSION_ID`) plus its own `User-Agent`. The generic `https://opencode.ai/inference/openai/v1` endpoint is billed against the OpenCode balance and returns 402 when that balance is empty. Go embedding models use the same Go base URL and do not need the header.
 
 The storage layout (`DB_BACKEND`, `SQLITE_PATH`, `POSTGRES_DSN`, `SEARCH_BACKEND`, `LANCEDB_PATH`) is editable in **Configuration → Storage**. It is persisted in `<SEAN_DATA_DIR>/storage_config.json` (read before the database opens) and overrides these environment variables on the next start. Storage changes require a restart; switching DB backend does **not** migrate existing data, and changing the search backend or LanceDB path requires rebuilding the retrieval index. The PostgreSQL DSN is write-only in the console.
+
+### Data retention
+
+The scheduled `retention` job (`SEAN_RETENTION_INTERVAL`, default `24h`) is the single age-based cleanup pass. It reads the persisted operations config (`/api/config/operations`, admin console **Configuration → Observability and operations**); expiry-review tickets read `expiry_review_days` from the governance config.
+
+| Data | Table(s) | Default | Rule / control |
+| ---- | -------- | ------- | -------------- |
+| Audit trail | `audit_log` | 90 days | Rows older than `audit_retention_days` are archived to `<SEAN_DATA_DIR>/audit-archive/audit-<UTC timestamp>.ndjson` and then deleted. |
+| Operational telemetry | `search_event`, `search_feedback`, `wiki_hint_event` | 30 days | Rows older than `log_retention_days` are deleted; `search_feedback` is deleted before its parent `search_event`, including feedback attached to an expired search. |
+| Activation traces | `activation_trace` | 7 days (fixed) | Pruned opportunistically on trace write and by activation maintenance; not controlled by `log_retention_days`. |
+| Turn conclusions | `turn_conclusion` | Kept | Digests/metadata stay; raw content is cleared after successful distillation (`ClearTurnConclusionContent`), not by age. |
+| Knowledge lineage | `knowledge`, `knowledge_version`, `knowledge_chunk`, `evidence`, wiki history | Until erased | Never deleted by retention; explicit `DeleteKnowledge` (admin erase) removes the item and derived rows. |
+| Decision tickets | `decision_ticket` | Until knowledge erase | The expiry job creates one open `expiry_review` ticket per active/provisional item whose `valid_to` is within `expiry_review_days` (default 7; `0` disables); items that already have an open ticket are not duplicated. Items past `valid_to` become `expired`. |
+| Backups | `<SEAN_DATA_DIR>/backups` | `backup_keep` snapshots | `backup_interval_hours` / `backup_keep` are handled by the backup job and pruner; retention never touches backup files. |
 
 ### Python worker
 

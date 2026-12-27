@@ -75,7 +75,9 @@ func (s *Store) ArchiveAuditBefore(ctx context.Context, cutoff, destDir string) 
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return "", 0, err
 	}
-	name := "audit-" + time.Now().UTC().Format("20060102T150405Z") + ".ndjson"
+	// Nanosecond precision keeps two retention runs in the same second from
+	// overwriting an earlier archive before its rows have been deleted.
+	name := "audit-" + time.Now().UTC().Format("20060102T150405.000000000Z") + ".ndjson"
 	path := filepath.Join(destDir, name)
 	f, err := os.Create(path)
 	if err != nil {
@@ -111,6 +113,55 @@ func (s *Store) DeleteAuditBefore(ctx context.Context, cutoff string) (int64, er
 	return n, nil
 }
 
+// OperationalRetentionCounts reports how many operational telemetry rows a
+// retention pass removed. Values are row counts, not unique searches: one
+// search can have several search_feedback rows.
+type OperationalRetentionCounts struct {
+	SearchFeedback int64
+	SearchEvents   int64
+	WikiHintEvents int64
+}
+
+// DeleteOperationalLogsBefore removes operational telemetry older than cutoff
+// (RFC3339 text) under the R-05/R-12 retention matrix: search_feedback,
+// search_event and wiki_hint_event. Feedback rows are deleted first, and
+// feedback attached to an expired search_event is removed even when its own
+// created_at is newer, so no orphan feedback survives its parent event. The
+// deletes run in one transaction and return per-table counts; knowledge,
+// evidence, version lineage and turn_conclusion metadata are intentionally
+// untouched.
+func (s *Store) DeleteOperationalLogsBefore(ctx context.Context, cutoff string) (OperationalRetentionCounts, error) {
+	var counts OperationalRetentionCounts
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return counts, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, s.q("DELETE FROM search_feedback WHERE created_at < ? OR search_id IN (SELECT id FROM search_event WHERE created_at < ?)"), cutoff, cutoff)
+	if err != nil {
+		return counts, fmt.Errorf("delete search_feedback: %w", err)
+	}
+	counts.SearchFeedback, _ = res.RowsAffected()
+
+	res, err = tx.ExecContext(ctx, s.q("DELETE FROM search_event WHERE created_at < ?"), cutoff)
+	if err != nil {
+		return counts, fmt.Errorf("delete search_event: %w", err)
+	}
+	counts.SearchEvents, _ = res.RowsAffected()
+
+	res, err = tx.ExecContext(ctx, s.q("DELETE FROM wiki_hint_event WHERE created_at < ?"), cutoff)
+	if err != nil {
+		return counts, fmt.Errorf("delete wiki_hint_event: %w", err)
+	}
+	counts.WikiHintEvents, _ = res.RowsAffected()
+
+	if err := tx.Commit(); err != nil {
+		return OperationalRetentionCounts{}, fmt.Errorf("commit operational retention cleanup: %w", err)
+	}
+	return counts, nil
+}
+
 // ListExpiredDue returns active/provisional knowledge whose valid_to has passed,
 // ready for the lifecycle expiry job (R-16).
 func (s *Store) ListExpiredDue(ctx context.Context, cutoff string) ([]domain.Knowledge, error) {
@@ -128,6 +179,50 @@ func (s *Store) ListExpiredDue(ctx context.Context, cutoff string) ([]domain.Kno
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// ListExpiringBetween returns active/provisional knowledge whose valid_to falls
+// in (after, until], ready for expiry review ticket generation (R-03/R-16).
+func (s *Store) ListExpiringBetween(ctx context.Context, after, until string) ([]domain.Knowledge, error) {
+	rows, err := s.query(ctx, "SELECT "+knowledgeCols+" FROM knowledge WHERE status IN ('active','provisional') AND valid_to IS NOT NULL AND valid_to > ? AND valid_to <= ? ORDER BY valid_to, id", after, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Knowledge{}
+	for rows.Next() {
+		k, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// CreateExpiryReviewTicketIfAbsent inserts an open expiry_review decision ticket
+// unless the knowledge item already has any open decision ticket. It returns
+// true only when a new row was inserted, so repeated or overlapping expiry-job
+// runs never create duplicate open tickets per knowledge (R-03/R-16).
+func (s *Store) CreateExpiryReviewTicketIfAbsent(ctx context.Context, t domain.DecisionTicket) (bool, error) {
+	if t.ID == "" {
+		t.ID = domain.NewID("ticket")
+	}
+	if t.Status == "" {
+		t.Status = "open"
+	}
+	const insert = "INSERT INTO decision_ticket(" + decisionTicketCols + ") SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM decision_ticket WHERE knowledge_id = ? AND status = 'open')"
+	res, err := s.exec(ctx, insert,
+		t.ID, t.KnowledgeID, t.Kind, t.Reason, t.Status, t.CreatedBy, t.CreatedAt, t.DecidedAt, t.DecidedBy, t.Note,
+		t.KnowledgeID)
+	if err != nil {
+		return false, fmt.Errorf("create expiry review ticket: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // BackupSQLite writes a consistent snapshot of the SQLite database to dest using

@@ -239,7 +239,18 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/admin/wiki/{id}/edit", s.adminHandler(adminKnowledgePublishScope, s.handleEditWiki))
 	s.Mux.HandleFunc("POST /api/admin/wiki/reconcile", s.adminHandler(adminSystemMaintainScope, s.handleReconcileWiki))
 	s.Mux.HandleFunc("GET /api/admin/wiki/drafts", s.adminHandler(adminKnowledgeReadScope, s.handleListWikiDrafts))
+	s.Mux.HandleFunc("GET /api/admin/wiki/drafts/{id}", s.adminHandler(adminKnowledgeReadScope, s.handleGetWikiDraft))
 	s.Mux.HandleFunc("POST /api/admin/wiki/drafts/{id}/apply", s.adminHandler(adminKnowledgePublishScope, s.handleApplyWikiDraft))
+	s.Mux.HandleFunc("POST /api/admin/wiki/drafts/{id}/approve", s.adminHandler(adminKnowledgePublishScope, s.handleApproveWikiDraft))
+	s.Mux.HandleFunc("POST /api/admin/wiki/drafts/{id}/reject", s.adminHandler(adminKnowledgePublishScope, s.handleRejectWikiDraft))
+	// Wiki-M impact analysis and complete patch model. Impact is read-only;
+	// patch generation accepts either the knowledge publish or system maintain
+	// scope (design §10); patch rollback is a publish-scoped mutation.
+	s.Mux.HandleFunc("GET /api/admin/wiki/impact", s.adminHandler(adminKnowledgeReadScope, s.handleWikiImpact))
+	s.Mux.HandleFunc("POST /api/admin/wiki/impact", s.adminHandler(adminKnowledgeReadScope, s.handleWikiImpactPost))
+	s.Mux.HandleFunc("POST /api/admin/wiki/patches/generate", s.adminHandlerAny([]adminScope{adminKnowledgePublishScope, adminSystemMaintainScope}, s.handleGenerateWikiPatch))
+	s.Mux.HandleFunc("POST /api/admin/wiki/patches/{id}/rollback", s.adminHandler(adminKnowledgePublishScope, s.handleRollbackWikiPatch))
+	s.Mux.HandleFunc("POST /api/admin/wiki/drafts/{id}/rollback", s.adminHandler(adminKnowledgePublishScope, s.handleRollbackWikiPatch))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/approve", s.adminHandler(adminKnowledgeApproveScope, s.handleDecideTicket))
 	s.Mux.HandleFunc("GET /api/admin/activation/weights", s.adminHandler(adminKnowledgeReadScope, s.handleExportActivationWeights))
 	// SNN-V2/V3: feedback learning config, manual knowledge links and graph health.

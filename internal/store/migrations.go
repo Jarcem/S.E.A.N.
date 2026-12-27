@@ -78,6 +78,19 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"evidence", "content_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"evidence", "verification", "TEXT NOT NULL DEFAULT ''"},
 		{"evidence", "verified_at", "TEXT NOT NULL DEFAULT ''"},
+		// Wiki-M complete patch model. Legacy wiki_draft rows default to an
+		// Update patch with no evidence/confidence recorded.
+		{"wiki_draft", "patch_type", "TEXT NOT NULL DEFAULT 'Update'"},
+		{"wiki_draft", "evidence_ids", "TEXT NOT NULL DEFAULT '[]'"},
+		{"wiki_draft", "confidence", "REAL NOT NULL DEFAULT 0"},
+		{"wiki_draft", "target", "TEXT NOT NULL DEFAULT ''"},
+		{"wiki_draft", "merge_targets", "TEXT NOT NULL DEFAULT '[]'"},
+		{"wiki_draft", "decision_ticket_id", "TEXT NOT NULL DEFAULT ''"},
+		{"wiki_draft", "before_knowledge_version", "INTEGER NOT NULL DEFAULT 0"},
+		{"wiki_draft", "before_knowledge_status", "TEXT NOT NULL DEFAULT ''"},
+		{"wiki_draft", "published_commit", "TEXT NOT NULL DEFAULT ''"},
+		{"wiki_draft", "published_version", "INTEGER NOT NULL DEFAULT 0"},
+		{"wiki_draft", "created_by", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {

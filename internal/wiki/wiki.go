@@ -336,3 +336,22 @@ func (s *Store) Rollback(nodeID, commitHash string) error {
 	_, err = s.git("update-ref", nodeRef, commitHash)
 	return err
 }
+
+// Delete removes the node's current ref from the wiki namespace. Git history
+// is append-only so earlier commits remain in the object database, but the node
+// is no longer listed or readable. It is used to roll back a Create patch that
+// had no previous version to return to.
+func (s *Store) Delete(nodeID string) error {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return errors.New("wiki: nodeID is empty")
+	}
+	nodeRef := ref(nodeID)
+	if _, err := s.git("rev-parse", "--verify", "--quiet", nodeRef); err != nil {
+		return fmt.Errorf("%w: %s", ErrNotFound, nodeID)
+	}
+	if _, err := s.git("update-ref", "-d", nodeRef); err != nil {
+		return err
+	}
+	return nil
+}

@@ -239,7 +239,22 @@ type KnowledgeClassification struct {
 	CreatedAt       string  `json:"created_at"`
 }
 
+// Wiki patch types (Wiki-M). Every published patch writes the proposed page
+// body back to the knowledge item and the formal Wiki ref.
+const (
+	WikiPatchCreate   = "Create"
+	WikiPatchUpdate   = "Update"
+	WikiPatchLink     = "Link"
+	WikiPatchCorrect  = "Correct"
+	WikiPatchConflict = "Conflict"
+	WikiPatchExpire   = "Expire"
+	WikiPatchMerge    = "Merge"
+)
+
 // WikiDraft is one pending LLM-Wiki patch draft (Wiki-M draft/formal area).
+// A draft doubles as its patch record; ID is both the draft id and patch id.
+// Legacy rows that predate patch types have an empty PatchType and are treated
+// as Update.
 type WikiDraft struct {
 	ID          string `json:"id"`
 	KnowledgeID string `json:"knowledge_id"`
@@ -249,8 +264,32 @@ type WikiDraft struct {
 	Status      string `json:"status"`
 	RunID       string `json:"run_id,omitempty"`
 	Reason      string `json:"reason,omitempty"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	// PatchType is one of Create/Update/Link/Correct/Conflict/Expire/Merge.
+	// Empty means Update (backward-compatible legacy drafts).
+	PatchType string `json:"patch_type,omitempty"`
+	// EvidenceIDs is a JSON array text of real knowledge/evidence ids that
+	// support this patch. It is kept as text for old SQLite/Postgres rows.
+	EvidenceIDs string  `json:"evidence_ids,omitempty"`
+	Confidence  float64 `json:"confidence,omitempty"`
+	// Target is the redirect/canonical node for Merge and the conflicting peer
+	// node for Conflict.
+	Target string `json:"target,omitempty"`
+	// MergeTargets is a JSON array text of node ids merged away by a Merge.
+	MergeTargets string `json:"merge_targets,omitempty"`
+	// DecisionTicketID links a held draft to its wiki_maintenance ticket.
+	DecisionTicketID string `json:"decision_ticket_id,omitempty"`
+	// BeforeKnowledgeVersion is the knowledge version before apply; rollback
+	// restores it from the knowledge_version chain.
+	BeforeKnowledgeVersion int `json:"before_knowledge_version,omitempty"`
+	// BeforeKnowledgeStatus is the knowledge lifecycle status before apply so
+	// rollback can restore exactly (knowledge_version legacy rows say
+	// "published" for newly seeded items).
+	BeforeKnowledgeStatus string `json:"before_knowledge_status,omitempty"`
+	PublishedCommit       string `json:"published_commit,omitempty"`
+	PublishedVersion      int    `json:"published_version,omitempty"`
+	CreatedBy             string `json:"created_by,omitempty"`
+	CreatedAt             string `json:"created_at"`
+	UpdatedAt             string `json:"updated_at"`
 }
 type KnowledgeConflict struct {
 	ID               string `json:"id"`

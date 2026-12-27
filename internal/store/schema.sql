@@ -253,7 +253,18 @@ CREATE TABLE IF NOT EXISTS wiki_draft (
   run_id TEXT NOT NULL DEFAULT '',
   reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  patch_type TEXT NOT NULL DEFAULT 'Update',
+  evidence_ids TEXT NOT NULL DEFAULT '[]',
+  confidence REAL NOT NULL DEFAULT 0,
+  target TEXT NOT NULL DEFAULT '',
+  merge_targets TEXT NOT NULL DEFAULT '[]',
+  decision_ticket_id TEXT NOT NULL DEFAULT '',
+  before_knowledge_version INTEGER NOT NULL DEFAULT 0,
+  before_knowledge_status TEXT NOT NULL DEFAULT '',
+  published_commit TEXT NOT NULL DEFAULT '',
+  published_version INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_wiki_draft_status ON wiki_draft(status, created_at);
 CREATE TABLE IF NOT EXISTS knowledge_classification (

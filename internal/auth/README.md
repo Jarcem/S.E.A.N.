@@ -31,13 +31,18 @@ ok, err := enf.Enforce(auth.RoleSubject(p.Role), p.ACLPolicyID, obj, act)
 // 推荐：scopes 白名单 ∩ Casbin，角色直判 + key 级显式 deny 覆盖：
 ok, err = enf.Allowed(p, p.ACLPolicyID, obj, act, tool)
 
-// 预过滤可读 ACL 域（设计 §6.2；results 保留候选顺序并去重）：
+// 预过滤可读 ACL 域（设计 §6.2；非 admin 仅返回其绑定的 ACLPolicyID，admin 保持全局；results 保留候选顺序并去重）：
 ids, err := enf.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, allACLIDs)
 ```
 
 `Enforce`/`Allowed` 的 `dom` 是 `acl_policy_id` 字符串（`""` 归一化为 `"*"`）。
 `EnforcePrincipal` 同时评估 `key:<id>`（或 `user:<id>`）与 `role:<Role>` 两个主体：
 任一主体命中 deny 即拒绝（因此 key 级 deny 可覆盖 role allow），否则任一 allow 即通过。
+
+**跨 ACL 隔离**：默认角色矩阵会写入每个 ACL 域，因此不能只凭 Casbin 角色规则判断跨域可读。
+非 admin principal 只能访问自身 `ACLPolicyID` 对应的域：`Allowed`/`EnforcePrincipal` 对跨域请求直接拒绝，
+`AllowedDomains` 也只可能返回该域（候选列表里没有它时返回空）；没有 ACL 绑定（空或 `*`）的非 admin principal 一律拒绝（fail closed）。
+admin 保持全局，不受自身 `ACLPolicyID` 限制。
 
 ## 预置角色矩阵（设计 §4.3）
 
@@ -168,12 +173,16 @@ ok, err := enf.Enforce(auth.RoleSubject(p.Role), p.ACLPolicyID, obj, act)
 // Recommended: scopes allowlist intersect Casbin; direct role decision plus key-level explicit deny override:
 ok, err = enf.Allowed(p, p.ACLPolicyID, obj, act, tool)
 
-// Pre-filter readable ACL domains (design §6.2; results keep candidate order and dedupe):
+// Pre-filter readable ACL domains (design §6.2; non-admin only gets its bound ACLPolicyID, admin stays global; results keep candidate order and dedupe):
 ids, err := enf.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, allACLIDs)
 ```
 
 `dom` in `Enforce`/`Allowed` is the `acl_policy_id` string (`""` normalizes to `"*"`).
 `EnforcePrincipal` evaluates both `key:<id>` (or `user:<id>`) and `role:<Role>` subjects: any deny rejects (a key-level deny can override a role allow); otherwise any allow passes.
+
+**Cross-ACL isolation**: the default role matrix is seeded into every ACL domain, so Casbin role rules alone must not decide cross-domain readability.
+A non-admin principal may only access the domain of its own `ACLPolicyID`: `Allowed`/`EnforcePrincipal` deny cross-domain requests outright, and `AllowedDomains` can only return that own domain (empty when the candidate list does not contain it). A non-admin without an ACL binding (empty or `"*"`) is denied (fail closed).
+Admin remains global and is not limited by its own `ACLPolicyID`.
 
 ## Built-in role matrix (design §4.3)
 

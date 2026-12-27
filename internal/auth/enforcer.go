@@ -180,6 +180,10 @@ func (e *Enforcer) Enforce(sub, dom, obj, act string) (bool, error) {
 //
 //	EnforcePrincipal(p, p.ACLPolicyID, obj, act)
 //
+// Non-admin principals are confined to their own ACLPolicyID: a request for
+// any other domain is denied before Casbin is consulted, because the default
+// role matrix is seeded into every ACL domain. Admin remains global.
+//
 // For role-only evaluation use Enforce(RoleSubject(p.Role), ...).
 // Authentication (IsActive) and scopes (Allowed) are separate steps.
 func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, error) {
@@ -187,6 +191,9 @@ func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, er
 		return false, errNilEnforcer
 	}
 	if strings.TrimSpace(obj) == "" || strings.TrimSpace(act) == "" {
+		return false, nil
+	}
+	if !principalDomainAllowed(p, dom) {
 		return false, nil
 	}
 	subjects := make([]string, 0, 2)
@@ -222,6 +229,21 @@ func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, er
 	return anyAllow, nil
 }
 
+// principalDomainAllowed reports whether dom lies inside the principal's ACL
+// scope. The admin role is global; every non-admin principal is confined to
+// its own ACLPolicyID, and a non-admin without an ACL binding (empty or "*")
+// gets no domain at all (fail closed).
+func principalDomainAllowed(p Principal, dom string) bool {
+	if p.Role == RoleAdmin {
+		return true
+	}
+	own := NormalizeDomain(p.ACLPolicyID)
+	if own == GlobalDomain {
+		return false
+	}
+	return NormalizeDomain(dom) == own
+}
+
 // Allowed evaluates the intersection required by design §5.5: the operation
 // must both be inside the api_key.scopes whitelist and pass Casbin for the
 // principal. tool is the tool / operation name (may be "" when the caller only
@@ -229,9 +251,15 @@ func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, er
 // "resource:action" scope entries.
 //
 // Allowed is purely authorization; the caller must already have authenticated
-// the API key (Principal.IsActive) and in general use the principal's own
-// ACLPolicyID as dom.
+// the API key (Principal.IsActive). dom must be the principal's own
+// ACLPolicyID for non-admin principals: the default role matrix is seeded into
+// every ACL domain, so Casbin alone would grant a role access across ACLs.
+// Cross-ACL requests from a non-admin principal are denied here regardless of
+// the Casbin rules in the target domain; admin remains global.
 func (e *Enforcer) Allowed(p Principal, dom, obj, act, tool string) (bool, error) {
+	if !principalDomainAllowed(p, dom) {
+		return false, nil
+	}
 	if !p.Scopes.Allows(ScopeRequest{Tool: tool, Action: act, Resource: ResourceTypeOf(obj)}) {
 		return false, nil
 	}
@@ -443,6 +471,13 @@ func (e *Enforcer) Reload(policies []PolicyRow, bindings []RoleBindingRow) error
 // normalized domains. When acts is empty it checks search and read (the
 // prefilter actions of design §6.2).
 //
+// Non-admin principals are confined to the ACL policy they are bound to
+// (p.ACLPolicyID): the default role matrix is seeded into every ACL domain, so
+// Casbin role rules alone would let e.g. an acl_a-bound rd-agent read acl_b.
+// A non-admin with no ACL policy binding gets no domains at all (fail closed),
+// even if a wildcard candidate is supplied. Admin remains global and is
+// evaluated against every candidate as before.
+//
 // It is a convenience for the server-side prefilter: pass a coarse object such
 // as "knowledge/*" to project the set of readable knowledge domains, and still
 // re-run Allowed for single-object reads.
@@ -458,6 +493,11 @@ func (e *Enforcer) AllowedDomains(p Principal, obj string, acts []string, candid
 			continue
 		}
 		seen[dom] = struct{}{}
+		if !principalDomainAllowed(p, dom) {
+			// Cross-ACL candidates are never readable by a non-admin even when
+			// the default role matrix grants the role the action in that domain.
+			continue
+		}
 		for _, act := range acts {
 			ok, err := e.Allowed(p, dom, obj, act, "")
 			if err != nil {

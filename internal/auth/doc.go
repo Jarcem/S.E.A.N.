@@ -19,6 +19,10 @@
 //
 //	ok, err := enf.Allowed(principal, principal.ACLPolicyID, obj, act, tool)
 //
+// Allowed and EnforcePrincipal confine non-admin principals to their own
+// ACLPolicyID (admin is global); AllowedDomains likewise only projects that
+// own ACL, because the preset role matrix is seeded into every ACL domain.
+//
 // Package auth never persists raw API keys: only key_hash and the 16-hex
 // fingerprint may be stored or logged.
 package auth

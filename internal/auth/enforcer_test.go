@@ -736,20 +736,35 @@ func TestAllowedDomains(t *testing.T) {
 	rd := PrincipalFromAPIKey(domain.APIKey{
 		ID: "key_rd", Name: "rd", Role: RoleRDAgent, ACLPolicyID: "acl_a", Status: "active", Scopes: []string{"search_knowledge"},
 	})
+	// The default role matrix is seeded into every ACL domain, so Casbin alone
+	// would allow rd-agent to search/read acl_b as well. Non-admin principals
+	// are confined to the ACL policy they are bound to: only acl_a may be
+	// returned even when every ACL is supplied as a candidate.
 	got, err := e.AllowedDomains(rd, "knowledge/*", []string{ActionSearch, ActionRead}, []string{"acl_a", "acl_b", "acl_c", "acl_a"})
 	if err != nil {
 		t.Fatalf("AllowedDomains: %v", err)
 	}
-	if want := []string{"acl_a", "acl_b"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AllowedDomains = %v, want %v", got, want)
+	if want := []string{"acl_a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AllowedDomains = %v, want %v (non-admin must only get its own ACL)", got, want)
 	}
-	// Empty acts defaults to search/read; the scope only allows search.
+	// Candidate order is preserved and the own ACL is still deduplicated when
+	// it appears after other (cross-ACL) candidates.
+	got, err = e.AllowedDomains(rd, "knowledge/*", []string{ActionSearch}, []string{"acl_b", "acl_c", "acl_a", "acl_a", "acl_b"})
+	if err != nil {
+		t.Fatalf("AllowedDomains(own ACL last): %v", err)
+	}
+	if want := []string{"acl_a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AllowedDomains(own ACL last) = %v, want %v", got, want)
+	}
+	// Empty acts defaults to search/read; cross-ACL candidates are never
+	// returned, and there is no fallback to the own ACL when it is absent from
+	// the candidates.
 	got, err = e.AllowedDomains(rd, "knowledge/*", nil, []string{"acl_b", "acl_c"})
 	if err != nil {
 		t.Fatalf("AllowedDomains(default acts): %v", err)
 	}
-	if want := []string{"acl_b"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AllowedDomains(default acts) = %v, want %v", got, want)
+	if len(got) != 0 {
+		t.Fatalf("AllowedDomains(default acts) = %v, want none", got)
 	}
 	// The scope whitelist filters actions too: publish is not in scopes.
 	got, err = e.AllowedDomains(rd, "knowledge/*", []string{ActionPublish}, []string{"acl_a", "acl_b"})
@@ -759,15 +774,46 @@ func TestAllowedDomains(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("AllowedDomains(publish) = %v, want none", got)
 	}
-	admin := Principal{Kind: ActorTypeAPIKey, ID: "key_admin", Role: RoleAdmin, Status: KeyStatusActive}
-	got, err = e.AllowedDomains(admin, "knowledge/*", []string{ActionRead}, []string{"acl_a", "acl_z"})
-	if err != nil {
-		t.Fatalf("AllowedDomains(admin): %v", err)
+	// Every non-admin role is confined to its own ACL domain.
+	for _, role := range []string{RoleRDAgent, RoleReviewer, RoleWebUser, RoleMaintenanceBot} {
+		p := PrincipalFromAPIKey(domain.APIKey{ID: "key_" + role, Name: role, Role: role, ACLPolicyID: "acl_a", Status: "active"})
+		got, err := e.AllowedDomains(p, "knowledge/*", []string{ActionSearch, ActionRead}, []string{"acl_a", "acl_b"})
+		if err != nil {
+			t.Fatalf("AllowedDomains(%s): %v", role, err)
+		}
+		if want := []string{"acl_a"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s AllowedDomains = %v, want %v", role, got, want)
+		}
 	}
-	if want := []string{"acl_a", "acl_z"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AllowedDomains(admin) = %v, want %v", got, want)
+	// A non-admin principal with no ACL binding (or an explicit "*" binding)
+	// gets no domains at all, even if "*" is supplied as a candidate.
+	for _, aclID := range []string{"", "  ", "*"} {
+		noACL := Principal{Kind: ActorTypeAPIKey, ID: "key_noacl", Role: RoleRDAgent, ACLPolicyID: aclID, Status: KeyStatusActive}
+		got, err := e.AllowedDomains(noACL, "knowledge/*", nil, []string{"acl_a", "acl_b", "*"})
+		if err != nil {
+			t.Fatalf("AllowedDomains(no ACL %q): %v", aclID, err)
+		}
+		if len(got) != 0 {
+			t.Errorf("AllowedDomains(no ACL %q) = %v, want none", aclID, got)
+		}
 	}
-	// An explicit deny for one domain removes it from the projection.
+	// Admin remains global: every candidate, deduplicated and in candidate
+	// order, regardless of its own ACLPolicyID.
+	admins := []Principal{
+		{Kind: ActorTypeAPIKey, ID: "key_admin", Role: RoleAdmin, Status: KeyStatusActive},
+		PrincipalFromAPIKey(domain.APIKey{ID: "key_admin2", Name: "admin2", Role: RoleAdmin, ACLPolicyID: "acl_a", Status: "active"}),
+	}
+	for _, admin := range admins {
+		got, err = e.AllowedDomains(admin, "knowledge/*", []string{ActionRead}, []string{"acl_a", "acl_z", "acl_a"})
+		if err != nil {
+			t.Fatalf("AllowedDomains(admin): %v", err)
+		}
+		if want := []string{"acl_a", "acl_z"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("AllowedDomains(admin) = %v, want %v", got, want)
+		}
+	}
+	// An explicit deny in the own domain removes it from the projection; the
+	// other seeded domain remains inaccessible.
 	if _, err := e.AddPolicy(Deny(RoleSubject(RoleRDAgent), "acl_a", "knowledge/secret", ActionSearch)); err != nil {
 		t.Fatalf("AddPolicy(deny): %v", err)
 	}
@@ -775,8 +821,60 @@ func TestAllowedDomains(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllowedDomains(deny): %v", err)
 	}
-	if want := []string{"acl_b"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AllowedDomains(deny) = %v, want %v", got, want)
+	if len(got) != 0 {
+		t.Fatalf("AllowedDomains(deny) = %v, want none", got)
+	}
+}
+
+func TestNonAdminPrincipalConfinedToOwnACL(t *testing.T) {
+	e := newTestEnforcer(t, "acl_a", "acl_b")
+	// Precondition: the default matrix is seeded in both domains, so a raw
+	// role check is allowed in acl_b. The leak came from using that role check
+	// for a principal bound to another ACL.
+	if ok, err := e.Enforce(RoleSubject(RoleRDAgent), "acl_b", "knowledge/project-alpha", ActionSearch); err != nil || !ok {
+		t.Fatalf("precondition: rd-agent must be seeded in acl_b: ok=%v err=%v", ok, err)
+	}
+	rdA := PrincipalFromAPIKey(domain.APIKey{ID: "key_rd_a", Name: "rd-a", Role: RoleRDAgent, ACLPolicyID: "acl_a", Status: "active"})
+	// A principal bound to acl_a has no permission in acl_b, even though Casbin
+	// has an allow rule for its role there.
+	if ok, err := e.Allowed(rdA, "acl_b", "knowledge/project-alpha", ActionSearch, "search_knowledge"); err != nil || ok {
+		t.Fatalf("Allowed(rd-a, acl_b) = %v, %v; want false, nil", ok, err)
+	}
+	if ok, err := e.EnforcePrincipal(rdA, "acl_b", "knowledge/project-alpha", ActionRead); err != nil || ok {
+		t.Fatalf("EnforcePrincipal(rd-a, acl_b) = %v, %v; want false, nil", ok, err)
+	}
+	if ok, err := e.Allowed(rdA, "acl_b", "knowledge/secret-proj", ActionSearch, "search_knowledge"); err != nil || ok {
+		t.Fatalf("Allowed(rd-a, acl_b secret) = %v, %v; want false, nil", ok, err)
+	}
+	// Its own domain stays readable.
+	if ok, err := e.Allowed(rdA, "acl_a", "knowledge/project-alpha", ActionSearch, "search_knowledge"); err != nil || !ok {
+		t.Fatalf("Allowed(rd-a, acl_a) = %v, %v; want true, nil", ok, err)
+	}
+	if ok, err := e.EnforcePrincipal(rdA, "acl_a", "knowledge/project-alpha", ActionRead); err != nil || !ok {
+		t.Fatalf("EnforcePrincipal(rd-a, acl_a) = %v, %v; want true, nil", ok, err)
+	}
+	// A non-admin principal without an ACL binding cannot read any domain,
+	// including the global "*" domain.
+	noACL := Principal{Kind: ActorTypeAPIKey, ID: "key_noacl", Role: RoleRDAgent, Status: KeyStatusActive}
+	for _, dom := range []string{"", "*", "acl_a"} {
+		if ok, err := e.Allowed(noACL, dom, "knowledge/project-alpha", ActionSearch, ""); err != nil || ok {
+			t.Errorf("Allowed(no ACL, %q) = %v, %v; want false, nil", dom, ok, err)
+		}
+		if ok, err := e.EnforcePrincipal(noACL, dom, "knowledge/project-alpha", ActionSearch); err != nil || ok {
+			t.Errorf("EnforcePrincipal(no ACL, %q) = %v, %v; want false, nil", dom, ok, err)
+		}
+	}
+	// Admin remains global, including keys with or without an ACL binding.
+	for _, admin := range []Principal{
+		PrincipalFromAPIKey(domain.APIKey{ID: "key_admin", Name: "admin", Role: RoleAdmin, ACLPolicyID: "acl_a", Status: "active"}),
+		{Kind: ActorTypeAPIKey, ID: "key_admin_global", Role: RoleAdmin, Status: KeyStatusActive},
+	} {
+		if ok, err := e.Allowed(admin, "acl_b", "knowledge/project-alpha", ActionSearch, "search_knowledge"); err != nil || !ok {
+			t.Errorf("Allowed(admin, acl_b) = %v, %v; want true, nil", ok, err)
+		}
+		if ok, err := e.EnforcePrincipal(admin, "acl_b", "iam/key", ActionManage); err != nil || !ok {
+			t.Errorf("EnforcePrincipal(admin, acl_b) = %v, %v; want true, nil", ok, err)
+		}
 	}
 }
 

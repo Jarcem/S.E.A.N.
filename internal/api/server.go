@@ -314,30 +314,43 @@ func (s *Server) authenticateKey(ctx context.Context, raw string) (auth.Principa
 }
 func (s *Server) can(p auth.Principal, obj, act, tool string) bool {
 	ok, err := s.Auth.Allowed(p, p.ACLPolicyID, obj, act, tool)
-	if err != nil {
+	if err != nil || !ok {
 		return false
 	}
-	return ok
+	// Read/search operations must also resolve to a concrete allowed ACL
+	// domain. Without this an unauthorized principal (or one whose ACL row is
+	// missing) would pass an empty ACL filter to the search backend, which
+	// LanceDB treats as "no ACL restriction". Write-only actions (propose,
+	// etc.) are not gated here because they target the key's own ACL directly.
+	if p.Role != auth.RoleAdmin && (act == auth.ActionSearch || act == auth.ActionRead) {
+		return len(s.allowedACLIDs(p)) > 0
+	}
+	return true
 }
+
+// allowedACLIDs returns the ACL policy domains whose knowledge p may read.
+// Admin remains global and sees every ACL. Non-admin principals are confined
+// to the ACL policy they are bound to (AllowedDomains enforces this), and the
+// result is fail-closed: on a lookup or authorization error, or when no ACL is
+// authorized, it returns an empty list instead of falling back to the key's
+// own ACLPolicyID (which could be empty and be stripped into an unfiltered
+// LanceDB query). Callers must treat an empty list as "no readable ACL", never
+// as "no ACL filter"; search paths are additionally gated by can().
 func (s *Server) allowedACLIDs(p auth.Principal) []string {
 	acls, err := s.St.ListACLs(context.Background())
 	if err != nil {
-		return []string{p.ACLPolicyID}
+		return nil
 	}
 	ids := make([]string, 0, len(acls))
 	for _, a := range acls {
 		ids = append(ids, a.ID)
 	}
-	if p.Role == "admin" {
+	if p.Role == auth.RoleAdmin {
 		return ids
 	}
 	allowed, err := s.Auth.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, ids)
 	if err != nil {
-		return []string{p.ACLPolicyID}
-	}
-	// Always include the key's own policy if permitted to read.
-	if len(allowed) == 0 {
-		return []string{p.ACLPolicyID}
+		return nil
 	}
 	return allowed
 }

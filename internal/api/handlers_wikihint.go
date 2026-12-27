@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/Jarcem/S.E.A.N/internal/auth"
 	"github.com/Jarcem/S.E.A.N/internal/service"
@@ -19,6 +20,9 @@ func (s *Server) handleWikiHint(w http.ResponseWriter, r *http.Request, p auth.P
 	if err := readJSON(r, &in); err != nil {
 		writeError(w, badRequest(err.Error()))
 		return
+	}
+	if strings.TrimSpace(in.SessionID) == "" {
+		in.SessionID = agentSessionID("", r)
 	}
 	out, err := s.Svc.WikiHint(r.Context(), in, s.allowedACLIDs(p), p.ID)
 	if err != nil {

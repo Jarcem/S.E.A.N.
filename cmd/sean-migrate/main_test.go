@@ -1,0 +1,292 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/scheduler"
+	"github.com/Jarcem/S.E.A.N/internal/store"
+)
+
+// schemaTableNames parses every CREATE TABLE statement out of the shared
+// schema.sql so the coverage test fails whenever a new table is added without
+// adding it to the migrate list.
+func schemaTableNames(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "store", "schema.sql"))
+	if err != nil {
+		t.Fatalf("read schema.sql: %v", err)
+	}
+	re := regexp.MustCompile(`(?mi)^\s*CREATE TABLE(?: IF NOT EXISTS)?\s+([a-zA-Z0-9_]+)`)
+	out := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+		out[m[1]] = true
+	}
+	if len(out) == 0 {
+		t.Fatal("parsed no CREATE TABLE statements from schema.sql")
+	}
+	return out
+}
+
+func openSQLiteStore(t *testing.T, name string) *store.Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	st, err := store.Open(context.Background(), config.Config{DBBackend: "sqlite", SQLitePath: path})
+	if err != nil {
+		t.Fatalf("open %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := scheduler.NewStore(context.Background(), st); err != nil {
+		t.Fatalf("prepare %s scheduler table: %v", name, err)
+	}
+	return st
+}
+
+func TestMigrateTableListCoversSchema(t *testing.T) {
+	schemaTables := schemaTableNames(t)
+
+	listed := map[string]bool{}
+	for _, name := range tables {
+		if listed[name] {
+			t.Errorf("migrate table list contains duplicate %q", name)
+		}
+		listed[name] = true
+	}
+	// schema_migrations is owned by the destination's store.Open migration;
+	// copying source rows would conflict with the versions the target records.
+	if listed["schema_migrations"] {
+		t.Error("schema_migrations must not be copied by sean-migrate")
+	}
+	for name := range schemaTables {
+		if name == "schema_migrations" {
+			continue
+		}
+		if !listed[name] {
+			t.Errorf("migrate table list is missing schema.sql table %q", name)
+		}
+	}
+	// scheduler_job is created by internal/scheduler rather than schema.sql.
+	if !listed["scheduler_job"] {
+		t.Error("migrate table list is missing scheduler_job")
+	}
+	for name := range listed {
+		if name == "scheduler_job" || schemaTables[name] {
+			continue
+		}
+		t.Errorf("migrate table list contains unknown table %q", name)
+	}
+
+	// Cross-check the parsed/static list against the physical SQLite schema so
+	// a parser change or a table created outside schema.sql cannot slip by.
+	src := openSQLiteStore(t, "coverage.db")
+	rows, err := src.DB.QueryContext(context.Background(), `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	live := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		live[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for name := range schemaTables {
+		if !live[name] {
+			t.Errorf("schema.sql table %q missing from opened database", name)
+		}
+	}
+	for name := range live {
+		if name == "schema_migrations" || name == "scheduler_job" {
+			continue
+		}
+		if !listed[name] {
+			t.Errorf("opened database table %q is missing from migrate table list", name)
+		}
+	}
+	for name := range listed {
+		if !live[name] {
+			t.Errorf("migrate table %q does not exist in the opened source database", name)
+		}
+	}
+}
+
+func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
+	ctx := context.Background()
+	src := openSQLiteStore(t, "source.db")
+	dst := openSQLiteStore(t, "target.db")
+
+	const ts = "2026-12-27T10:00:00Z"
+	seeds := []struct {
+		query string
+		args  []any
+	}{
+		{
+			query: `INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)`,
+			args:  []any{"custom_setting", "keep-me", ts},
+		},
+		{
+			query: `INSERT INTO wiki_draft(id,knowledge_id,node_id,content,base_commit,status,run_id,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			args:  []any{"draft_1", "k_1", "node_1", "draft body with \"quotes\", 中文 and\nnewlines", "abc123", "draft", "run_1", "manual edit", ts, ts},
+		},
+		{
+			query: `INSERT INTO wiki_summary_card(knowledge_id,title,summary,project_id,knowledge_domain,confidence,status,updated_at,active) VALUES(?,?,?,?,?,?,?,?,?)`,
+			args:  []any{"k_1", "卡片标题", "card summary", "proj_a", "domain_a", 0.875, "active", ts, 1},
+		},
+		{
+			query: `INSERT INTO wiki_hint_event(id,session_id,turn_id,platform,query,hints,hint_count,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+			args:  []any{"hint_1", "sess_1", "turn_1", "mcp", "how do we deploy?", `[{"id":"h1","title":"deploy"}]`, 1, ts},
+		},
+		{
+			query: `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			args:  []any{"job_1", "distillation", `{"task_id":"distill_1"}`, "pending", 2, "transient", ts, ts, ts},
+		},
+	}
+	for _, s := range seeds {
+		if _, err := src.DB.ExecContext(ctx, s.query, s.args...); err != nil {
+			t.Fatalf("seed %q: %v", s.query, err)
+		}
+	}
+	embedding := []byte{0x00, 0x01, 0xff, 0x22, 0x0a, 0x5c}
+	if _, err := src.DB.ExecContext(ctx, `INSERT INTO knowledge_chunk(id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id) VALUES(?,?,?,?,?,?,?,?,?)`, "chunk_1", "k_1", 0, "chunk text", "hash_1", embedding, "acl_default", 3, "doc_1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.DB.ExecContext(ctx, `INSERT INTO knowledge_chunk(id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id) VALUES(?,?,?,?,?,?,?,?,?)`, "chunk_null", "k_1", 1, "no embedding", "hash_2", nil, "acl_default", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := migrateTables(ctx, src, dst, tables, &out); err != nil {
+		t.Fatalf("migrateTables: %v", err)
+	}
+	for _, want := range []string{
+		"wiki_draft: 1 -> 1",
+		"wiki_summary_card: 1 -> 1",
+		"wiki_hint_event: 1 -> 1",
+		"scheduler_job: 1 -> 1",
+		"settings: 2 -> 2",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("migration output missing %q:\n%s", want, out.String())
+		}
+	}
+
+	// Every migrated table must have matching row counts on both sides.
+	for _, name := range tables {
+		srcN, err := countRows(ctx, src.DB, name)
+		if err != nil {
+			t.Fatalf("count source %s: %v", name, err)
+		}
+		dstN, err := countRows(ctx, dst.DB, name)
+		if err != nil {
+			t.Fatalf("count target %s: %v", name, err)
+		}
+		if srcN != dstN {
+			t.Errorf("%s row count source=%d target=%d", name, srcN, dstN)
+		}
+	}
+
+	// New tables: verify every column survived the SELECT * / INSERT copy.
+	var draftContent, draftBase, draftStatus, draftReason string
+	if err := dst.DB.QueryRowContext(ctx, `SELECT content,base_commit,status,reason FROM wiki_draft WHERE id=?`, "draft_1").Scan(&draftContent, &draftBase, &draftStatus, &draftReason); err != nil {
+		t.Fatal(err)
+	}
+	if draftContent != "draft body with \"quotes\", 中文 and\nnewlines" || draftBase != "abc123" || draftStatus != "draft" || draftReason != "manual edit" {
+		t.Errorf("wiki_draft row mismatch: content=%q base=%q status=%q reason=%q", draftContent, draftBase, draftStatus, draftReason)
+	}
+	var cardTitle, cardSummary string
+	var cardConfidence float64
+	var cardActive int
+	if err := dst.DB.QueryRowContext(ctx, `SELECT title,summary,confidence,active FROM wiki_summary_card WHERE knowledge_id=?`, "k_1").Scan(&cardTitle, &cardSummary, &cardConfidence, &cardActive); err != nil {
+		t.Fatal(err)
+	}
+	if cardTitle != "卡片标题" || cardSummary != "card summary" || cardConfidence != 0.875 || cardActive != 1 {
+		t.Errorf("wiki_summary_card row mismatch: title=%q summary=%q confidence=%v active=%d", cardTitle, cardSummary, cardConfidence, cardActive)
+	}
+	var hintQuery, hints string
+	var hintCount int
+	if err := dst.DB.QueryRowContext(ctx, `SELECT query,hints,hint_count FROM wiki_hint_event WHERE id=?`, "hint_1").Scan(&hintQuery, &hints, &hintCount); err != nil {
+		t.Fatal(err)
+	}
+	if hintQuery != "how do we deploy?" || hints != `[{"id":"h1","title":"deploy"}]` || hintCount != 1 {
+		t.Errorf("wiki_hint_event row mismatch: query=%q hints=%q count=%d", hintQuery, hints, hintCount)
+	}
+	var jobType, jobPayload, jobStatus, jobLastError string
+	var jobAttempt int
+	if err := dst.DB.QueryRowContext(ctx, `SELECT job_type,payload,status,attempt,last_error FROM scheduler_job WHERE id=?`, "job_1").Scan(&jobType, &jobPayload, &jobStatus, &jobAttempt, &jobLastError); err != nil {
+		t.Fatal(err)
+	}
+	if jobType != "distillation" || jobPayload != `{"task_id":"distill_1"}` || jobStatus != "pending" || jobAttempt != 2 || jobLastError != "transient" {
+		t.Errorf("scheduler_job row mismatch: type=%q payload=%q status=%q attempt=%d err=%q", jobType, jobPayload, jobStatus, jobAttempt, jobLastError)
+	}
+
+	// BLOB values (including NULL) must survive as raw bytes; text columns stay text.
+	var gotEmb []byte
+	if err := dst.DB.QueryRowContext(ctx, `SELECT embedding FROM knowledge_chunk WHERE id=?`, "chunk_1").Scan(&gotEmb); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotEmb, embedding) {
+		t.Errorf("embedding bytes = %v, want %v", gotEmb, embedding)
+	}
+	var gotNull []byte
+	if err := dst.DB.QueryRowContext(ctx, `SELECT embedding FROM knowledge_chunk WHERE id=?`, "chunk_null").Scan(&gotNull); err != nil {
+		t.Fatal(err)
+	}
+	if gotNull != nil {
+		t.Errorf("NULL embedding copied as %v", gotNull)
+	}
+
+	// settings: the destination's own migration row must not be duplicated and
+	// the user setting must be copied.
+	var custom string
+	if err := dst.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, "custom_setting").Scan(&custom); err != nil {
+		t.Fatalf("custom setting missing: %v", err)
+	}
+	if custom != "keep-me" {
+		t.Errorf("custom setting = %q, want keep-me", custom)
+	}
+	var defaults string
+	if err := dst.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, "activation_defaults_version").Scan(&defaults); err != nil {
+		t.Fatalf("activation_defaults_version missing: %v", err)
+	}
+	if defaults != "2" {
+		t.Errorf("activation_defaults_version = %q, want 2", defaults)
+	}
+
+	// schema_migrations is not copied; both sides should report the same
+	// current version without duplicate-key failures.
+	srcVer, err := src.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstVer, err := dst.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dstVer != srcVer {
+		t.Errorf("schema version target=%q source=%q", dstVer, srcVer)
+	}
+}
+
+func TestBuildInsertSQLUsesBackendPlaceholders(t *testing.T) {
+	cols := []string{"id", "title", "active"}
+	if got, want := buildInsertSQL("wiki_summary_card", cols, "postgres"), "INSERT INTO wiki_summary_card (id,title,active) VALUES ($1,$2,$3)"; got != want {
+		t.Errorf("postgres insert SQL = %q, want %q", got, want)
+	}
+	if got, want := buildInsertSQL("wiki_summary_card", cols, "sqlite"), "INSERT INTO wiki_summary_card (id,title,active) VALUES (?,?,?)"; got != want {
+		t.Errorf("sqlite insert SQL = %q, want %q", got, want)
+	}
+	if got, want := buildInsertSQL("settings", []string{"key", "value", "updated_at"}, "postgres"), "INSERT INTO settings (key,value,updated_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING"; got != want {
+		t.Errorf("settings insert SQL = %q, want %q", got, want)
+	}
+}

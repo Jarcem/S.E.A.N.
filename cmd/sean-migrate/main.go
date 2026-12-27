@@ -8,13 +8,22 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
 
+// tables lists every user/business table that must be migrated, including
+// scheduler_job (owned by internal/scheduler and created outside schema.sql).
+// schema_migrations is deliberately excluded: the destination records its own
+// schema versions when store.Open migrates it, so copying source rows would
+// collide with those infrastructure rows. A test keeps this list in sync with
+// every CREATE TABLE in internal/store/schema.sql.
 var tables = []string{
 	"settings", "acl_policy", "api_key", "role_binding",
 	"source_document", "source_import_job",
@@ -22,8 +31,10 @@ var tables = []string{
 	"turn_conclusion", "session_state", "distillation_task",
 	"activation_node", "activation_edge", "activation_config",
 	"audit_log", "decision_ticket", "activation_trace", "activation_cooccurrence",
-	"schema_migrations", "search_event", "search_feedback",
+	"search_event", "search_feedback",
 	"knowledge_conflict", "knowledge_classification", "wiki_change_event",
+	"wiki_draft", "wiki_summary_card", "wiki_hint_event",
+	"scheduler_job",
 }
 
 func main() {
@@ -44,6 +55,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer src.Close()
+	// scheduler_job lives outside schema.sql and is created lazily when the
+	// server boots. Ensure it exists on the source so old databases that never
+	// started the scheduler can still be checked/migrated.
+	if _, err := scheduler.NewStore(ctx, src); err != nil {
+		fmt.Fprintln(os.Stderr, "prepare source scheduler table:", err)
+		os.Exit(1)
+	}
 
 	if *check {
 		for _, t := range tables {
@@ -68,25 +86,90 @@ func main() {
 		os.Exit(1)
 	}
 	defer dst.Close()
+	// The destination's store.Open creates the schema.sql tables but not the
+	// scheduler-owned table, so create it before copying scheduler_job.
+	if _, err := scheduler.NewStore(ctx, dst); err != nil {
+		fmt.Fprintln(os.Stderr, "prepare target scheduler table:", err)
+		os.Exit(1)
+	}
 
-	for _, t := range tables {
-		if err := copyTable(ctx, src.DB, dst.DB, t); err != nil {
-			fmt.Fprintf(os.Stderr, "copy %s: %v\n", t, err)
-			os.Exit(1)
-		}
-		srcN, _ := countRows(ctx, src.DB, t)
-		dstN, _ := countRows(ctx, dst.DB, t)
-		fmt.Printf("%s: %d -> %d\n", t, srcN, dstN)
+	if err := migrateTables(ctx, src, dst, tables, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 
-func countRows(ctx context.Context, db *sql.DB, table string) (int64, error) {
+// sqlQuerier is implemented by both *sql.DB and *sql.Tx.
+type sqlQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// sqlExecutor is implemented by both *sql.DB and *sql.Tx.
+type sqlExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// migrateTables copies every named table inside one target transaction and
+// verifies that the source and target row counts match afterwards.
+func migrateTables(ctx context.Context, src, dst *store.Store, names []string, out io.Writer) error {
+	tx, err := dst.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin target transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, t := range names {
+		if err := copyTable(ctx, src.DB, tx, dst.Backend, t); err != nil {
+			return fmt.Errorf("copy %s: %w", t, err)
+		}
+		srcN, err := countRows(ctx, src.DB, t)
+		if err != nil {
+			return fmt.Errorf("count source %s: %w", t, err)
+		}
+		dstN, err := countRows(ctx, tx, t)
+		if err != nil {
+			return fmt.Errorf("count target %s: %w", t, err)
+		}
+		if srcN != dstN {
+			return fmt.Errorf("copy %s: row count mismatch: source=%d target=%d", t, srcN, dstN)
+		}
+		if out != nil {
+			fmt.Fprintf(out, "%s: %d -> %d\n", t, srcN, dstN)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit target transaction: %w", err)
+	}
+	return nil
+}
+
+func countRows(ctx context.Context, db sqlQuerier, table string) (int64, error) {
 	var n int64
 	err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n)
 	return n, err
 }
 
-func copyTable(ctx context.Context, src, dst *sql.DB, table string) error {
+// buildInsertSQL builds an explicit-column INSERT for the destination backend.
+// PostgreSQL uses $N placeholders; SQLite uses ?. settings is the only table
+// where the destination already contains a seed row
+// (activation_defaults_version written by store.Open's data migration), so it
+// keeps the destination's value instead of failing on the primary key.
+func buildInsertSQL(table string, cols []string, backend string) string {
+	placeholders := make([]string, len(cols))
+	for i := range cols {
+		if backend == "postgres" {
+			placeholders[i] = "$" + strconv.Itoa(i+1)
+		} else {
+			placeholders[i] = "?"
+		}
+	}
+	query := "INSERT INTO " + table + " (" + strings.Join(cols, ",") + ") VALUES (" + strings.Join(placeholders, ",") + ")"
+	if table == "settings" {
+		query += " ON CONFLICT DO NOTHING"
+	}
+	return query
+}
+
+func copyTable(ctx context.Context, src *sql.DB, dst sqlExecutor, dstBackend, table string) error {
 	rows, err := src.QueryContext(ctx, "SELECT * FROM "+table)
 	if err != nil {
 		return err
@@ -96,8 +179,7 @@ func copyTable(ctx context.Context, src, dst *sql.DB, table string) error {
 	if err != nil {
 		return err
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",")
-	insertSQL := "INSERT INTO " + table + " VALUES (" + placeholders + ")"
+	insertSQL := buildInsertSQL(table, cols, dstBackend)
 	for rows.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -107,11 +189,9 @@ func copyTable(ctx context.Context, src, dst *sql.DB, table string) error {
 		if err := rows.Scan(ptrs...); err != nil {
 			return err
 		}
-		for i, v := range vals {
-			if b, ok := v.([]byte); ok {
-				vals[i] = string(b)
-			}
-		}
+		// Keep []byte values as []byte: SQLite BLOB columns map to PostgreSQL
+		// BYTEA, and pgx cannot binary-encode a Go string into bytea. TEXT
+		// values still arrive as strings, which both backends accept.
 		if _, err := dst.ExecContext(ctx, insertSQL, vals...); err != nil {
 			return err
 		}

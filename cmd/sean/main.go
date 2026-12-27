@@ -89,8 +89,43 @@ func run() error {
 		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
+
+	srv, err := api.New(ctx, svc, st, cfg)
+	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
+		return err
+	}
+	srv.Lifecycle = lc
+	svc.AttachMetrics(srv.Metrics)
+	_ = lc.Set(lifecycle.StateReady, "server initialized")
+
+	// The stdio bridge only serves MCP (search/propose/feedback) for a local
+	// agent session. It must not boot the scheduler or enqueue maintenance
+	// jobs (reconcile, retention, backups, ...), which belong to the long-lived
+	// HTTP service. MCP does not depend on the scheduler: service-side enqueue
+	// helpers fall back to a goroutine when no scheduler is attached, and none
+	// of the MCP tools enqueue jobs. The worker still starts above when the
+	// search backend is LanceDB, because stdio search needs it.
+	if *stdio {
+		raw := os.Getenv("SEAN_API_KEY")
+		if raw == "" {
+			return errors.New("SEAN_API_KEY is required with -stdio")
+		}
+		p, err := srv.AuthenticateRawKey(ctx, raw)
+		if err != nil {
+			return fmt.Errorf("stdio authentication: %w", err)
+		}
+		mcpServer := srv.NewMCPServer(p)
+		log.Printf("sean %s MCP stdio ready", version)
+		if err := mcpServer.Run(ctx, &mcp.StdioTransport{}); err != nil {
+			return fmt.Errorf("mcp stdio: %w", err)
+		}
+		return nil
+	}
+
 	jobs, err := scheduler.NewStore(ctx, st)
 	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
 	svc.AttachScheduler(jobs)
@@ -256,32 +291,6 @@ func run() error {
 	_ = enqueueWikiMaintenance()
 	exec.Start(ctx)
 	defer exec.Stop()
-
-	srv, err := api.New(ctx, svc, st, cfg)
-	if err != nil {
-		_ = lc.Set(lifecycle.StateFailed, err.Error())
-		return err
-	}
-	srv.Lifecycle = lc
-	svc.AttachMetrics(srv.Metrics)
-	_ = lc.Set(lifecycle.StateReady, "server initialized")
-
-	if *stdio {
-		raw := os.Getenv("SEAN_API_KEY")
-		if raw == "" {
-			return errors.New("SEAN_API_KEY is required with -stdio")
-		}
-		p, err := srv.AuthenticateRawKey(ctx, raw)
-		if err != nil {
-			return fmt.Errorf("stdio authentication: %w", err)
-		}
-		mcpServer := srv.NewMCPServer(p)
-		log.Printf("sean %s MCP stdio ready", version)
-		if err := mcpServer.Run(ctx, &mcp.StdioTransport{}); err != nil {
-			return fmt.Errorf("mcp stdio: %w", err)
-		}
-		return nil
-	}
 
 	h := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	errCh := make(chan error, 1)

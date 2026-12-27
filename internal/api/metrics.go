@@ -13,7 +13,7 @@ import (
 var latencyBuckets = []float64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
 
 type histogram struct {
-	counts []int64 // cumulative per bucket, aligned with latencyBuckets
+	counts []int64 // per-bucket (non-cumulative) counts, aligned with latencyBuckets
 	sum    float64
 	count  int64
 }
@@ -79,6 +79,7 @@ func (m *metricSet) ObserveHistogram(name string, labels map[string]string, ms f
 	for i, b := range latencyBuckets {
 		if ms <= b {
 			h.counts[i]++
+			break
 		}
 	}
 	m.mu.Unlock()
@@ -92,7 +93,10 @@ func labelKey(labels map[string]string) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, k+"="+labels[k])
+		// Prometheus text exposition requires label values to be quoted and
+		// escaped; otherwise a value containing a quote/newline can corrupt the
+		// scrape output.
+		parts = append(parts, k+"=\""+escapeLabel(labels[k])+"\"")
 	}
 	return strings.Join(parts, ",")
 }
@@ -130,12 +134,19 @@ func (m *metricSet) render() string {
 	}
 	for name, byName := range m.histograms {
 		for lk, h := range byName {
+			// counts holds per-bucket observations; cumulative sums are
+			// computed here so every exported _bucket is a true cumulative
+			// count and le="+Inf" always equals the total observation count.
+			prefix := ""
+			if lk != "" {
+				prefix = lk + ","
+			}
 			var cum int64
 			for i, b := range latencyBuckets {
 				cum += h.counts[i]
-				lines = append(lines, fmt.Sprintf("sean_%s_bucket{%s,le=\"%g\"} %d", name, lk, b, cum))
+				lines = append(lines, fmt.Sprintf("sean_%s_bucket{%sle=\"%g\"} %d", name, prefix, b, cum))
 			}
-			lines = append(lines, fmt.Sprintf("sean_%s_bucket{%s,le=\"+Inf\"} %d", name, lk, h.count))
+			lines = append(lines, fmt.Sprintf("sean_%s_bucket{%sle=\"+Inf\"} %d", name, prefix, h.count))
 			lines = append(lines, fmt.Sprintf("sean_%s_sum{%s} %.3f", name, lk, h.sum))
 			lines = append(lines, fmt.Sprintf("sean_%s_count{%s} %d", name, lk, h.count))
 		}
@@ -151,7 +162,12 @@ func (s *Server) collectGauges(ctx context.Context) {
 			s.Metrics.SetGauge("activation_weight_version", int64(n))
 		}
 	}
-	s.Metrics.SetGauge("schema_version", 1)
+	schemaVersion, err := s.St.SchemaVersion(ctx)
+	if err == nil {
+		if n, perr := strconv.ParseInt(strings.TrimSpace(schemaVersion), 10, 64); perr == nil {
+			s.Metrics.SetGauge("schema_version", n)
+		}
+	}
 	dbBackend := int64(0)
 	if s.Cfg.DBBackend == "postgres" {
 		dbBackend = 1

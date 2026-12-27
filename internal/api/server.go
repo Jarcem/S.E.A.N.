@@ -104,10 +104,29 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.Mux.ServeHTTP(sw, r)
 		durMs := float64(time.Since(start).Milliseconds())
-		labels := map[string]string{"method": r.Method, "route": r.URL.Path, "status": strconv.Itoa(sw.status)}
+		labels := map[string]string{"method": r.Method, "route": routeLabel(r), "status": strconv.Itoa(sw.status)}
 		s.Metrics.IncLabeled("http_requests_total", labels)
 		s.Metrics.ObserveHistogram("http_request_duration_ms", labels, durMs)
 	})
+}
+
+// routeLabel returns the matched ServeMux route pattern for metrics. ServeMux
+// records the pattern on the request before invoking the handler (Go 1.22+),
+// so untrusted URL segments never become metric label values. The method is
+// already a separate label, so it is stripped from r.Pattern; requests that
+// match no pattern (404/405) fall into a single "unmatched" bucket.
+func routeLabel(r *http.Request) string {
+	pat := r.Pattern
+	if pat == "" {
+		return "unmatched"
+	}
+	if i := strings.IndexByte(pat, ' '); i >= 0 {
+		pat = pat[i+1:]
+	}
+	if pat == "" {
+		return "unmatched"
+	}
+	return pat
 }
 
 func (s *Server) ensureBootstrapAdmin(ctx context.Context) error {

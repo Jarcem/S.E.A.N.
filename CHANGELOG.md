@@ -1,5 +1,19 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-27 · SNN relatedness default 0.37 and GitHub Release update check / SNN 关联性默认 0.37 与 GitHub Release 更新检查
+
+### English
+
+- **SNN relatedness default weight**: `DefaultTaxonomyReplanConfig()` now sets `snn_relatedness_weight=0.37` (previously `0`). The weighted relatedness continues to be sent to taxonomy classification as an additional feature (with raw score, weight and weight version recorded in the audit trail) and observed in `sean_snn_relatedness_score`; the admin Taxonomy form hint and docs reflect the new default. Existing stored taxonomy configs keep their saved value; fresh or unset configs use 0.37. Validation still requires `[0,1]`.
+- **GitHub Release update check**: new `internal/updatecheck` package and `internal/version` package centralize the current version (`1.0.2`) across CLI/HTTP/MCP/monitor. In HTTP server mode, SEAN runs a read-only check immediately at startup and then every hour (default `1h`; override with `SEAN_UPDATE_CHECK_ENABLED=false` to disable, `SEAN_UPDATE_CHECK_INTERVAL` to change cadence) against the GitHub Release latest API `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest` (override endpoint with `SEAN_UPDATE_CHECK_URL`; optional token via `SEAN_UPDATE_CHECK_TOKEN`). The checker parses the release tag with semver comparison (leading `v`, 1–3 components, pre-release rules, build metadata ignored), records status/latest version/URL/checked time in settings under `update_check_status`, exposes it as `update` in `GET /api/admin/monitor` and in the monitor service-status card, logs available updates, and writes a one-time `update_available` audit for each newly discovered latest version. Failed checks persist the error, preserve last successful release metadata, and never block startup. It is read-only (no download/install). `-stdio` mode does not run the check. Tests cover release fetch, update/up-to-date/prerelease/error paths, semver compare, monitor exposure, service persistence/audit idempotency and helper defaults.
+- **Remaining limits**: `snn_relatedness_weight` now defaults to 0.37 as requested, but real labeled offline calibration/validation is still pending; update checks use the public GitHub API without a token by default (optional token supported) and are informational only.
+
+### 中文
+
+- **SNN 关联性默认权重**：`DefaultTaxonomyReplanConfig()` 的 `snn_relatedness_weight` 由 `0` 调整为 `0.37`。加权关联性继续作为 taxonomy 分类的附加特征（审计记录原始分、权重与权重版本）并记录 `sean_snn_relatedness_score`；管理端 Taxonomy 表单提示与文档同步新默认值。已保存的 taxonomy 配置保持原值，新库/未保存配置使用 0.37；校验范围仍为 `[0,1]`。
+- **GitHub Release 更新检查**：新增 `internal/updatecheck` 与 `internal/version`，CLI/HTTP/MCP/监控统一使用当前版本（`1.0.2`）。HTTP 服务模式启动时立即执行一次只读检查，之后每小时执行一次（默认 `1h`；`SEAN_UPDATE_CHECK_ENABLED=false` 可关闭，`SEAN_UPDATE_CHECK_INTERVAL` 可调间隔），请求 GitHub Release latest API `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`（`SEAN_UPDATE_CHECK_URL` 可覆盖端点，`SEAN_UPDATE_CHECK_TOKEN` 可提供可选 token）。检查器按语义化版本比较 release tag（支持前导 `v`、1–3 段版本、预发布规则、忽略 build metadata），将状态/最新版本/URL/检查时间持久化到 settings `update_check_status`，通过 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示，发现更新时写日志，并为每个新发现的最新版本写一次 `update_available` 审计。检查失败保存错误并保留上次成功元数据，不阻塞启动；仅检查不下载/安装。`-stdio` 模式不执行检查。测试覆盖 Release 获取、有更新/已最新/预发布/错误路径、版本比较、监控展示、service 持久化与审计幂等、辅助默认值。
+- **剩余限制**：`snn_relatedness_weight` 已按要求默认 0.37，真实标注数据的离线校准/验证仍待进行；更新检查默认使用公开 GitHub API（可配 token，限流较低时可能失败，会在监控中显示错误），仅作提示不自动更新。
+
 ## Unreleased — 2026-12-27 · M1.1 residual closure: evidence chain, unified LLM budgets, dynamic role bindings and complete Wiki-M Patches / M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch
 
 ### English

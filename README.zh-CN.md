@@ -91,7 +91,9 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **动态 role_binding 运行时** — 启动加载 `role_binding` 为 Casbin g 规则并在运行时即时生效；`POST/GET/DELETE /api/admin/role-bindings` 真正管理绑定，`PATCH /api/admin/api-keys/{id}`（及旧 `update_api_key=true`）保留 Key 角色更新；主体在自身 ACL 内合并 base role + bindings，额外绑定 ACL 只应用绑定角色（base role 不泄漏）；绑定变更吊销相关会话并写审计。
 - **Wiki-M 完整 Patch 与影响面** — `wiki_draft` 扩展 patch 类型、证据、置信度、合并目标与前后版本；实现 `Create/Update/Link/Correct/Conflict/Expire/Merge` 七类 Patch，LLM 严格 JSON 合约 + 确定性 fallback，证据/高风险/密钥/置信度门、乐观锁 stale、索引失败补偿、Merge supersede + redirect、Expire 去索引与回滚；影响面分析覆盖显式边、同源文档、同域版本、冲突/工单、Wiki 内链/反链；新增 `/api/admin/wiki/impact`、`/patches/generate`、`/drafts/{id}/approve|reject|rollback`、`/patches/{id}/rollback`。
 - **SNN-V / AUC 剩余工程** — `search_event` 增加 `hint_id` / `contract_version` / `entry_source`；`hint_id` 精确链路（hint→search→adoption），无精确链时保留 30 分钟近似；实验报告校验 `assignment_source` 随机化、scope 越界与 ≥14 天时长；SNN relatedness 权重接入 taxonomy 与 `sean_snn_relatedness_score` 指标；维护任务自动裁剪历史超上限显式边；`/api/agent/search` / `recall` / `wiki-hint` 增加 per-IP 限流（120 / 120 / 240 次每分钟，`429 E4291`）；落盘 2026-12-22 使用率基线归档与 eval 数据说明；评测延迟优先使用服务端 `server_elapsed_ms`。
-- **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 仍为 0 待离线校准；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
+- **SNN relatedness 默认权重** — `snn_relatedness_weight` 默认值由 `0` 调整为 `0.37`（已保存的 taxonomy 配置保持原值；新库/未保存配置使用 0.37）；taxonomy 继续以加权关联性作为附加特征并记录原始分/权重/版本审计与 `sean_snn_relatedness_score` 指标。真实标注数据的离线对比/校准仍建议在试点进行。
+- **GitHub Release 更新检查** — 服务启动时立即执行一次、之后每小时（默认 `1h`，`SEAN_UPDATE_CHECK_INTERVAL` 可调）只读请求 GitHub Release latest API（`https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`），按语义化版本与当前版本比较。结果写入 settings 并在 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示；发现新版本记录 `update_available` 审计与日志，仅提示不自动下载/安装。检查失败保存错误并保留上次成功元数据；`-stdio` 不执行检查；`SEAN_UPDATE_CHECK_ENABLED=false` 可关闭，`SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` 可覆盖源或提供 token。
+- **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 默认按本轮设置为 0.37，但仍待真实标注数据验证；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
 
 ### 2026-12-27 · SNN-V 与 AUC：图学习、评测与使用率闭环（Unreleased）
 
@@ -440,7 +442,7 @@ POST /api/events/turn-concluded
 
 监控页是 12 列仪表盘，每 15 秒自动刷新：
 
-- **服务状态条** — 运行状态、数据库 / 检索引擎、Schema 版本、Worker 健康、运行时长、版本，以及当前 Embedding / LLM 提供方。
+- **服务状态条** — 运行状态、数据库 / 检索引擎、Schema 版本、Worker 健康、运行时长、版本、当前 Embedding / LLM 提供方，以及 GitHub Release 更新检查结果（发现新版本时显示提示与 Release 链接）。
 - **关键指标** — MCP 检索 / 提案调用与错误、HTTP 请求、知识数、待复核、观察期、导入任务、调度队列、API Key。
 - **知识与队列** — 知识按状态 / 知识域 / 项目分布；导入任务与调度任务状态。
 - **SNN 激活层** — 全局 α、最大跳数、阈值、边权归一化、图节点 / 边数与自强化保护。
@@ -471,7 +473,7 @@ POST /api/events/turn-concluded
 - **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
 - **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
 - **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
-- **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重。
+- **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重（`snn_relatedness_weight` 默认 0.37）。
 - **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
 - **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
@@ -684,7 +686,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET/POST | `/api/admin/activation/graph-health` | SNN-V2 图健康、边/度数统计与 A/B 前置检查 |
 | POST/GET | `/api/admin/knowledge/{id}/links` | 添加 / 列出人工关联边（同 ACL；管理员发布权限） |
 | DELETE | `/api/admin/knowledge/{id}/links/{target}` | 移除人工关联边 |
-| GET | `/api/admin/monitor` | 聚合运行监控总览 |
+| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `usage`、`distill_budget`、`update` 更新检查状态） |
 | GET | `/api/admin/experiments/report` | SNN-V4 在线实验 A/B 报告（`experiment_id`、`days`） |
 | GET | `/api/admin/wiki` | 列出当前 LLM-Wiki 节点（元数据与摘要） |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki 节点详情：当前或历史正文（`?commit=`）、版本历史、关联知识/证据 |
@@ -905,9 +907,9 @@ S.E.A.N/
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据真实性链、置信度、敏感信息模式、高风险主题与有效期。提案必须至少有一条可验证证据链（内部 chunk/来源文档或 turn digest）；仅自述/篡改/跨 ACL 证据保持 `provisional`。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
-- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现，v1.0.2 起默认开启（权重仍为 0），待离线验证。
+- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现，v1.0.2 起默认开启（`snn_relatedness_weight` 默认 0.37；已有保存配置保持原值），待真实数据验证。
 - 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）、人工关联边与多页导入的 `structure` 结构边（相邻页 0.6，单页/嵌入式维持原单条知识行为）。Wiki 互链、Ontology 等其余显式边来源仍属后续。
-- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补（无精确链时回退同 session 30 分钟近似）。真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、AUC 两周实验与目标值尚未运行/验证；SNN relatedness 权重默认仍为 0。
+- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补（无精确链时回退同 session 30 分钟近似）。真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、AUC 两周实验与目标值尚未运行/验证；SNN relatedness 权重默认 0.37，仍待真实标注数据验证。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
 - 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。

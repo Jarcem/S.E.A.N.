@@ -419,6 +419,22 @@ func (s *Service) connectKnowledge(ctx context.Context, k domain.Knowledge, chun
 		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: k.ID, DstID: c.id, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
 		_ = s.St.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: c.id, DstID: k.ID, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: domain.Now()})
 	}
+	// SNN-V2: connect knowledge sharing the same non-empty source_document_id
+	// within this ACL (explicit_link/source=structure). The current importer
+	// emits one knowledge item per source document, so this is normally a
+	// no-op; it materializes when multiple knowledge rows share a document.
+	scope := map[string]bool{k.ID: true}
+	for _, c := range top {
+		scope[c.id] = true
+	}
+	if err := s.connectStructureEdges(ctx, k); err != nil {
+		return err
+	}
+	// Enforce the per-node explicit neighbour cap (20) after adding the new
+	// similarity edges and any structure edges.
+	if _, err := s.reconcileExplicitNeighborCaps(ctx, scope); err != nil {
+		return err
+	}
 	s.invalidateActivation()
 	return nil
 }

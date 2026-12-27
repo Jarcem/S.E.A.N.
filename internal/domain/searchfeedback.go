@@ -47,6 +47,8 @@ type SearchFeedback struct {
 type SearchFeedbackAggregate struct {
 	SearchesTotal          int
 	FeedbackSearches       int
+	ActivationEligible     int // activation_enabled=1 and result_count>0
+	ActivationExposed      int // ActivationEligible with activation_only_count>0
 	ReturnedItems          int
 	Adopted                int
 	Rejected               int

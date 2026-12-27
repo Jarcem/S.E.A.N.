@@ -99,6 +99,12 @@ func (s *Store) searchFeedbackAggregate(ctx context.Context, since string, arm *
 	if err := s.queryRow(ctx, "SELECT COUNT(*) FROM search_event WHERE created_at >= ?"+filter, args...).Scan(&agg.SearchesTotal); err != nil {
 		return agg, fmt.Errorf("count search events: %w", err)
 	}
+	// activation_only_exposure_rate denominator/numerator (SNN-V design §2):
+	// searches with activation enabled and at least one returned item, and
+	// those among them that surfaced at least one activation-only item.
+	if err := s.queryRow(ctx, "SELECT COALESCE(SUM(CASE WHEN activation_enabled = 1 AND result_count > 0 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN activation_enabled = 1 AND result_count > 0 AND activation_only_count > 0 THEN 1 ELSE 0 END),0) FROM search_event WHERE created_at >= ?"+filter, args...).Scan(&agg.ActivationEligible, &agg.ActivationExposed); err != nil {
+		return agg, fmt.Errorf("count activation exposure: %w", err)
+	}
 	if err := s.queryRow(ctx, "SELECT COUNT(DISTINCT sf.search_id) FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= ?"+filter, args...).Scan(&agg.FeedbackSearches); err != nil {
 		return agg, fmt.Errorf("count feedback searches: %w", err)
 	}

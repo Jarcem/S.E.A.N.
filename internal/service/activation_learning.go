@@ -125,6 +125,29 @@ func (s *Service) RunActivationMaintenance(ctx context.Context) (map[string]int,
 		s.invalidateActivation()
 	}
 
+	// SNN-V3: recompute feedback-derived edges from the current feedback
+	// state only when the feature is explicitly enabled. RunFeedbackLearning
+	// is also callable directly for tests and operator tooling.
+	fbCfg, err := s.LoadActivationFeedbackConfig(ctx)
+	if err != nil {
+		return summary, err
+	}
+	if fbCfg.Enabled {
+		fbSummary, err := s.runFeedbackLearning(ctx, fbCfg, now)
+		if err != nil {
+			return summary, err
+		}
+		for k, v := range fbSummary {
+			if k == "enabled" {
+				continue
+			}
+			summary[k] += v
+		}
+		summary["feedback_enabled"] = 1
+	} else {
+		summary["feedback_enabled"] = 0
+	}
+
 	cutoffTrace := now.Add(-activationTraceTTL).Format(time.RFC3339Nano)
 	if n, err := s.St.DeleteActivationTracesBefore(ctx, cutoffTrace); err == nil {
 		summary["traces_pruned"] = int(n)

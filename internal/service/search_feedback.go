@@ -57,41 +57,50 @@ type SearchFeedbackResult struct {
 // SearchFeedbackSummary is the adoption/noise statistics shown in the admin
 // monitor. Rates are null when their denominator is zero.
 type SearchFeedbackSummary struct {
-	WindowDays                 int                                 `json:"window_days"`
-	Since                      string                              `json:"since"`
-	SearchesTotal              int                                 `json:"searches_total"`
-	SearchesWithFeedback       int                                 `json:"searches_with_feedback"`
-	FeedbackCoverageRate       *float64                            `json:"feedback_coverage_rate"`
-	ReturnedItems              int                                 `json:"returned_items"`
-	Adopted                    int                                 `json:"adopted"`
-	Rejected                   int                                 `json:"rejected"`
-	Unused                     int                                 `json:"unused"`
-	AdoptionRate               *float64                            `json:"adoption_rate"`
-	RejectionRate              *float64                            `json:"rejection_rate"`
-	ActivationOnlyItems        int                                 `json:"activation_only_items"`
-	ActivationOnlyAdopted      int                                 `json:"activation_only_adopted"`
-	ActivationOnlyRejected     int                                 `json:"activation_only_rejected"`
-	ActivationOnlyUnused       int                                 `json:"activation_only_unused"`
-	ActivationOnlyAdoptionRate *float64                            `json:"activation_only_adoption_rate"`
-	NoiseRate                  *float64                            `json:"noise_rate"`
-	TaskOutcomes               map[string]int                      `json:"task_outcomes"`
-	ByActivationEnabled        map[string]SearchFeedbackArmSummary `json:"by_activation_enabled"`
-}
-
-// SearchFeedbackArmSummary is the item-level feedback view for one activation
-// arm (on/off), used for the SNN A/B adoption comparison.
-type SearchFeedbackArmSummary struct {
+	WindowDays                 int      `json:"window_days"`
+	Since                      string   `json:"since"`
 	SearchesTotal              int      `json:"searches_total"`
 	SearchesWithFeedback       int      `json:"searches_with_feedback"`
+	FeedbackCoverageRate       *float64 `json:"feedback_coverage_rate"`
 	ReturnedItems              int      `json:"returned_items"`
 	Adopted                    int      `json:"adopted"`
 	Rejected                   int      `json:"rejected"`
 	Unused                     int      `json:"unused"`
 	AdoptionRate               *float64 `json:"adoption_rate"`
+	RejectionRate              *float64 `json:"rejection_rate"`
 	ActivationOnlyItems        int      `json:"activation_only_items"`
 	ActivationOnlyAdopted      int      `json:"activation_only_adopted"`
+	ActivationOnlyRejected     int      `json:"activation_only_rejected"`
+	ActivationOnlyUnused       int      `json:"activation_only_unused"`
 	ActivationOnlyAdoptionRate *float64 `json:"activation_only_adoption_rate"`
 	NoiseRate                  *float64 `json:"noise_rate"`
+	// ActivationOnlyExposureRate is the SNN-V A/B precheck metric:
+	// searches with >=1 activation-only item / searches with activation
+	// enabled and result_count>0. Nil when there is no eligible search.
+	ActivationOnlyExposedSearches  int                                 `json:"activation_only_exposed_searches"`
+	ActivationOnlyEligibleSearches int                                 `json:"activation_only_eligible_searches"`
+	ActivationOnlyExposureRate     *float64                            `json:"activation_only_exposure_rate"`
+	TaskOutcomes                   map[string]int                      `json:"task_outcomes"`
+	ByActivationEnabled            map[string]SearchFeedbackArmSummary `json:"by_activation_enabled"`
+}
+
+// SearchFeedbackArmSummary is the item-level feedback view for one activation
+// arm (on/off), used for the SNN A/B adoption comparison.
+type SearchFeedbackArmSummary struct {
+	SearchesTotal                  int      `json:"searches_total"`
+	SearchesWithFeedback           int      `json:"searches_with_feedback"`
+	ReturnedItems                  int      `json:"returned_items"`
+	Adopted                        int      `json:"adopted"`
+	Rejected                       int      `json:"rejected"`
+	Unused                         int      `json:"unused"`
+	AdoptionRate                   *float64 `json:"adoption_rate"`
+	ActivationOnlyItems            int      `json:"activation_only_items"`
+	ActivationOnlyAdopted          int      `json:"activation_only_adopted"`
+	ActivationOnlyAdoptionRate     *float64 `json:"activation_only_adoption_rate"`
+	NoiseRate                      *float64 `json:"noise_rate"`
+	ActivationOnlyExposedSearches  int      `json:"activation_only_exposed_searches"`
+	ActivationOnlyEligibleSearches int      `json:"activation_only_eligible_searches"`
+	ActivationOnlyExposureRate     *float64 `json:"activation_only_exposure_rate"`
 }
 
 func normalizeSearchVerdict(v string) (string, error) {
@@ -263,24 +272,27 @@ func (s *Service) SearchFeedbackSummary(ctx context.Context, days int) (*SearchF
 		return nil, err
 	}
 	out := &SearchFeedbackSummary{
-		WindowDays:                 days,
-		Since:                      since,
-		SearchesTotal:              agg.SearchesTotal,
-		SearchesWithFeedback:       agg.FeedbackSearches,
-		FeedbackCoverageRate:       ratioValue(agg.FeedbackSearches, agg.SearchesTotal),
-		ReturnedItems:              agg.ReturnedItems,
-		Adopted:                    agg.Adopted,
-		Rejected:                   agg.Rejected,
-		Unused:                     agg.Unused,
-		AdoptionRate:               ratioValue(agg.Adopted, agg.ReturnedItems),
-		RejectionRate:              ratioValue(agg.Rejected, agg.ReturnedItems),
-		ActivationOnlyItems:        agg.ActivationOnlyItems,
-		ActivationOnlyAdopted:      agg.ActivationOnlyAdopted,
-		ActivationOnlyRejected:     agg.ActivationOnlyRejected,
-		ActivationOnlyUnused:       agg.ActivationOnlyUnused,
-		ActivationOnlyAdoptionRate: ratioValue(agg.ActivationOnlyAdopted, agg.ActivationOnlyItems),
-		NoiseRate:                  ratioValue(agg.ActivationOnlyItems-agg.ActivationOnlyAdopted, agg.ActivationOnlyItems),
-		TaskOutcomes:               agg.TaskOutcomes,
+		WindowDays:                     days,
+		Since:                          since,
+		SearchesTotal:                  agg.SearchesTotal,
+		SearchesWithFeedback:           agg.FeedbackSearches,
+		FeedbackCoverageRate:           ratioValue(agg.FeedbackSearches, agg.SearchesTotal),
+		ReturnedItems:                  agg.ReturnedItems,
+		Adopted:                        agg.Adopted,
+		Rejected:                       agg.Rejected,
+		Unused:                         agg.Unused,
+		AdoptionRate:                   ratioValue(agg.Adopted, agg.ReturnedItems),
+		RejectionRate:                  ratioValue(agg.Rejected, agg.ReturnedItems),
+		ActivationOnlyItems:            agg.ActivationOnlyItems,
+		ActivationOnlyAdopted:          agg.ActivationOnlyAdopted,
+		ActivationOnlyRejected:         agg.ActivationOnlyRejected,
+		ActivationOnlyUnused:           agg.ActivationOnlyUnused,
+		ActivationOnlyAdoptionRate:     ratioValue(agg.ActivationOnlyAdopted, agg.ActivationOnlyItems),
+		NoiseRate:                      ratioValue(agg.ActivationOnlyItems-agg.ActivationOnlyAdopted, agg.ActivationOnlyItems),
+		ActivationOnlyExposedSearches:  agg.ActivationExposed,
+		ActivationOnlyEligibleSearches: agg.ActivationEligible,
+		ActivationOnlyExposureRate:     ratioValue(agg.ActivationExposed, agg.ActivationEligible),
+		TaskOutcomes:                   agg.TaskOutcomes,
 	}
 	if out.TaskOutcomes == nil {
 		out.TaskOutcomes = map[string]int{}
@@ -289,17 +301,20 @@ func (s *Service) SearchFeedbackSummary(ctx context.Context, days int) (*SearchF
 		out.ByActivationEnabled = map[string]SearchFeedbackArmSummary{}
 		for arm, a := range byArm {
 			out.ByActivationEnabled[arm] = SearchFeedbackArmSummary{
-				SearchesTotal:              a.SearchesTotal,
-				SearchesWithFeedback:       a.FeedbackSearches,
-				ReturnedItems:              a.ReturnedItems,
-				Adopted:                    a.Adopted,
-				Rejected:                   a.Rejected,
-				Unused:                     a.Unused,
-				AdoptionRate:               ratioValue(a.Adopted, a.ReturnedItems),
-				ActivationOnlyItems:        a.ActivationOnlyItems,
-				ActivationOnlyAdopted:      a.ActivationOnlyAdopted,
-				ActivationOnlyAdoptionRate: ratioValue(a.ActivationOnlyAdopted, a.ActivationOnlyItems),
-				NoiseRate:                  ratioValue(a.ActivationOnlyItems-a.ActivationOnlyAdopted, a.ActivationOnlyItems),
+				SearchesTotal:                  a.SearchesTotal,
+				SearchesWithFeedback:           a.FeedbackSearches,
+				ReturnedItems:                  a.ReturnedItems,
+				Adopted:                        a.Adopted,
+				Rejected:                       a.Rejected,
+				Unused:                         a.Unused,
+				AdoptionRate:                   ratioValue(a.Adopted, a.ReturnedItems),
+				ActivationOnlyItems:            a.ActivationOnlyItems,
+				ActivationOnlyAdopted:          a.ActivationOnlyAdopted,
+				ActivationOnlyAdoptionRate:     ratioValue(a.ActivationOnlyAdopted, a.ActivationOnlyItems),
+				NoiseRate:                      ratioValue(a.ActivationOnlyItems-a.ActivationOnlyAdopted, a.ActivationOnlyItems),
+				ActivationOnlyExposedSearches:  a.ActivationExposed,
+				ActivationOnlyEligibleSearches: a.ActivationEligible,
+				ActivationOnlyExposureRate:     ratioValue(a.ActivationExposed, a.ActivationEligible),
 			}
 		}
 	}

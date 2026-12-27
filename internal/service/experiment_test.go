@@ -62,7 +62,7 @@ func TestAssignExperiment(t *testing.T) {
 func TestSearchKnowledgeRecordsExperiment(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
-	if _, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Experiment assignment tracking", Summary: "Knowledge used to verify server-side A/B experiment assignment is recorded.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}, "key_test", acl); err != nil {
+	if _, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Experiment assignment tracking", Summary: "Knowledge used to verify server-side A/B experiment assignment is recorded.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}, "key_test", acl); err != nil {
 		t.Fatal(err)
 	}
 	exp := SearchExperiment{ID: "exp1", Enabled: true, Salt: "salt", Ratio: 0.5}

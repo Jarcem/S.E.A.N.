@@ -47,6 +47,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// testProposalEvidence returns explicit caller-supplied evidence for proposals
+// that a test expects to pass the quality gate and auto-publish. Proposals
+// without evidence intentionally stay provisional for human review.
+func testProposalEvidence() []ProposeEvidence {
+	return []ProposeEvidence{{EvidenceType: "manual", RefPath: "test:proposal", Quote: "explicit test evidence"}}
+}
+
 func TestImportThenHybridSearch(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)

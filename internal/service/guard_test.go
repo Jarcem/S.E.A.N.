@@ -10,7 +10,7 @@ func TestSelfReinforcementGuardAppliedFlag(t *testing.T) {
 	s, _, acl := testService(t)
 	// Make one active (searchable) item so the guard flag path is exercised.
 	s.MVP.ObservationHours = 0
-	if _, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Guard probe", Summary: "Knowledge used to verify the self-reinforcement guard flag.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}, "key", acl); err != nil {
+	if _, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Guard probe", Summary: "Knowledge used to verify the self-reinforcement guard flag.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}, "key", acl); err != nil {
 		t.Fatal(err)
 	}
 

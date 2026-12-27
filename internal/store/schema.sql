@@ -151,6 +151,7 @@ CREATE TABLE IF NOT EXISTS distillation_task (
   turn_seq INTEGER NOT NULL,
   api_key_id TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
+  attempt INTEGER NOT NULL DEFAULT 0,
   error_message TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

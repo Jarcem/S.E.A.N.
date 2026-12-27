@@ -13,7 +13,7 @@ import (
 func TestDeleteKnowledgeEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
-	res, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "To erase", Summary: "Knowledge that should be erasable.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}, "key_test", acl)
+	res, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "To erase", Summary: "Knowledge that should be erasable.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}, "key_test", acl)
 	if err != nil {
 		t.Fatal(err)
 	}

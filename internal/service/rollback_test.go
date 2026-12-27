@@ -13,7 +13,7 @@ func TestRollbackWikiVersion(t *testing.T) {
 	}
 	// Publish v1 directly by disabling the observation window.
 	s.MVP.ObservationHours = 0
-	res, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Rollback v1", Summary: "First published version used to verify rollback.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}, "key_test", acl)
+	res, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Rollback v1", Summary: "First published version used to verify rollback.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}, "key_test", acl)
 	if err != nil {
 		t.Fatal(err)
 	}

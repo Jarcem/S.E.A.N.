@@ -144,6 +144,7 @@ type DistillationTask struct {
 	TurnSeq      int    `json:"turn_seq"`
 	APIKeyID     string `json:"api_key_id"`
 	Status       string `json:"status"`
+	Attempt      int    `json:"attempt"`
 	ErrorMessage string `json:"error_message,omitempty"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`

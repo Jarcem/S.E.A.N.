@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
@@ -96,16 +97,16 @@ func (s *Store) SetTurnConclusionStatus(ctx context.Context, id, status string) 
 	return err
 }
 
-const taskCols = "id,session_id,turn_seq,api_key_id,status,error_message,created_at,updated_at"
+const taskCols = "id,session_id,turn_seq,api_key_id,status,attempt,error_message,created_at,updated_at"
 
 func scanDistillTask(sc rowScanner) (domain.DistillationTask, error) {
 	var t domain.DistillationTask
-	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.APIKeyID, &t.Status, &t.ErrorMessage, &t.CreatedAt, &t.UpdatedAt)
+	err := sc.Scan(&t.ID, &t.SessionID, &t.TurnSeq, &t.APIKeyID, &t.Status, &t.Attempt, &t.ErrorMessage, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
 func (s *Store) InsertDistillationTask(ctx context.Context, t domain.DistillationTask) error {
-	_, err := s.exec(ctx, "INSERT INTO distillation_task("+taskCols+") VALUES(?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.APIKeyID, t.Status, t.ErrorMessage, t.CreatedAt, t.UpdatedAt)
+	_, err := s.exec(ctx, "INSERT INTO distillation_task("+taskCols+") VALUES(?,?,?,?,?,?,?,?,?)", t.ID, t.SessionID, t.TurnSeq, t.APIKeyID, t.Status, t.Attempt, t.ErrorMessage, t.CreatedAt, t.UpdatedAt)
 	return err
 }
 
@@ -125,18 +126,51 @@ func (s *Store) FindDistillationTask(ctx context.Context, sessionID string, turn
 	return t, err
 }
 
-// ClaimDistillationTask atomically moves a pending distillation task to running.
-// It returns false when another worker already claimed it or it is not pending.
-func (s *Store) ClaimDistillationTask(ctx context.Context, id string) (bool, error) {
-	res, err := s.exec(ctx, "UPDATE distillation_task SET status='running', updated_at=? WHERE id=? AND status='pending'", domain.Now(), id)
+// ClaimDistillationTask atomically claims one attempt of a distillation task and
+// increments its attempt counter. A task is claimable when it is pending or
+// failed, or when it is running but its lease is stale (updated_at older than
+// sessionLeaseMinutes). At most 1+maxRetries total attempts are allowed.
+//
+// Optional trailing arguments are (sessionLeaseMinutes, maxRetries). Omitted
+// arguments use the shipped defaults (10 minutes, 3 retries).
+func (s *Store) ClaimDistillationTask(ctx context.Context, id string, policy ...int) (bool, error) {
+	leaseMinutes, maxRetries := 10, 3
+	if len(policy) > 0 && policy[0] > 0 {
+		leaseMinutes = policy[0]
+	}
+	if len(policy) > 1 && policy[1] >= 0 {
+		maxRetries = policy[1]
+	}
+	now := time.Now().UTC()
+	nowS := now.Format(time.RFC3339Nano)
+	staleBefore := now.Add(-time.Duration(leaseMinutes) * time.Minute).Format(time.RFC3339Nano)
+	maxAttempts := 1 + maxRetries
+	res, err := s.exec(ctx,
+		"UPDATE distillation_task SET status='running', attempt=attempt+1, error_message='', updated_at=? WHERE id=? AND attempt < ? AND (status IN ('pending','failed') OR (status='running' AND updated_at <= ?))",
+		nowS, id, maxAttempts, staleBefore)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
 }
+
+// ReleaseDistillationClaim rolls back a claim that has not started executing
+// (for example because the per-session lease was busy). It returns the task to
+// pending and decrements the attempt counter so waiting for a lease does not
+// consume the task's retry budget. The update only applies while the task is
+// still running at the given attempt.
+func (s *Store) ReleaseDistillationClaim(ctx context.Context, id string, attempt int) (bool, error) {
+	res, err := s.exec(ctx, "UPDATE distillation_task SET status='pending', attempt=CASE WHEN attempt > 0 THEN attempt - 1 ELSE 0 END, updated_at=? WHERE id=? AND status='running' AND attempt=?", domain.Now(), id, attempt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (s *Store) UpdateDistillationTask(ctx context.Context, t domain.DistillationTask) error {
-	_, err := s.exec(ctx, "UPDATE distillation_task SET status=?, error_message=?, updated_at=? WHERE id=?", t.Status, t.ErrorMessage, t.UpdatedAt, t.ID)
+	_, err := s.exec(ctx, "UPDATE distillation_task SET status=?, attempt=?, error_message=?, updated_at=? WHERE id=?", t.Status, t.Attempt, t.ErrorMessage, t.UpdatedAt, t.ID)
 	return err
 }
 

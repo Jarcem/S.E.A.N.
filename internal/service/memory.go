@@ -302,13 +302,32 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if task.Status == "done" {
 		return nil
 	}
-	claimed, err := s.St.ClaimDistillationTask(ctx, taskID)
+	dcc, dccErr := s.LoadDistillConsistencyConfig(ctx)
+	if dccErr != nil {
+		dcc = DefaultDistillConsistencyConfig()
+	}
+	defaults := DefaultDistillConsistencyConfig()
+	if dcc.SessionLeaseMinutes <= 0 {
+		dcc.SessionLeaseMinutes = defaults.SessionLeaseMinutes
+	}
+	if dcc.DistillMaxRetries < 0 {
+		dcc.DistillMaxRetries = defaults.DistillMaxRetries
+	}
+	claimed, err := s.St.ClaimDistillationTask(ctx, taskID, dcc.SessionLeaseMinutes, dcc.DistillMaxRetries)
 	if err != nil {
 		return err
 	}
 	if !claimed {
-		// Another worker owns this task (or it completed concurrently).
+		// Another worker owns this task, it completed concurrently, or its
+		// attempt budget (1+distill_max_retries) is exhausted.
 		return nil
+	}
+	// Refresh the task so Attempt carries the increment performed by the atomic
+	// claim; fall back to the pre-claim value plus one if the refresh fails.
+	if latest, gerr := s.St.GetDistillationTask(ctx, taskID); gerr == nil {
+		task = latest
+	} else {
+		task.Attempt++
 	}
 	task.Status = "running"
 	task.ErrorMessage = ""
@@ -316,10 +335,6 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq)
 	if err != nil {
 		return s.failDistill(ctx, task, err)
-	}
-	dcc, dccErr := s.LoadDistillConsistencyConfig(ctx)
-	if dccErr != nil {
-		dcc = DefaultDistillConsistencyConfig()
 	}
 	gapPolicy := dcc.GapPolicy
 	state, stateOK, err := s.St.GetSessionState(ctx, task.SessionID)
@@ -340,7 +355,17 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	// R-09: per-session lease serializes distillation for the same session.
 	if !s.sessLease.acquire(task.SessionID, time.Duration(dcc.SessionLeaseMinutes)*time.Minute) {
 		_ = s.audit(ctx, "system", "session_lock_wait", "session_state", task.SessionID, "", "allow", "another distillation task holds the session lease")
-		return nil
+		// A busy session lease is a transient condition, not a distillation
+		// failure. Release the claim back to pending and roll back this
+		// attempt, then return a retryable error so the scheduler retries.
+		released, rerr := s.St.ReleaseDistillationClaim(ctx, task.ID, task.Attempt)
+		if rerr != nil {
+			return fmt.Errorf("session lease busy for %s (release claim: %w)", task.SessionID, rerr)
+		}
+		if !released {
+			return fmt.Errorf("session lease busy for %s (claim changed before release)", task.SessionID)
+		}
+		return fmt.Errorf("session lease busy for %s; task requeued", task.SessionID)
 	}
 	defer s.sessLease.release(task.SessionID)
 	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
@@ -601,7 +626,7 @@ type ProposeInput struct {
 	ProjectID       string            `json:"project_id"`
 	KnowledgeDomain string            `json:"knowledge_domain"`
 	PostID          string            `json:"post_id,omitempty"`
-	Confidence      float64           `json:"confidence,omitempty"`
+	Confidence      float64           `json:"confidence,omitempty"` // self-reported; capped at MVP.ConfidencePublish
 	SourceType      string            `json:"source_type"`
 	Evidence        []ProposeEvidence `json:"evidence,omitempty"`
 	IdempotencyKey  string            `json:"idempotency_key,omitempty"`
@@ -620,6 +645,12 @@ type ProposeResult struct {
 	Next        string `json:"next"`
 }
 
+// ProposeKnowledge stores a caller-supplied knowledge candidate. Evidence is
+// never fabricated: a proposal without caller-supplied evidence fails the
+// quality gate and stays provisional for human review. Caller-supplied
+// Confidence is treated as self-reported and is capped at the server's
+// MVP.ConfidencePublish threshold, so it cannot self-promote a candidate past
+// the gate; lower values are preserved.
 func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyID, aclPolicyID string) (ProposeResult, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Summary = strings.TrimSpace(in.Summary)
@@ -641,6 +672,13 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	if in.Confidence <= 0 {
 		in.Confidence = 0.6
 	}
+	// Caller-supplied confidence is self-reported and must not be able to
+	// self-promote a proposal past the quality gate. Cap it at the server's
+	// publish threshold; lower values are preserved so low-confidence
+	// proposals still fail the gate and wait for human review.
+	if in.Confidence > s.MVP.ConfidencePublish {
+		in.Confidence = s.MVP.ConfidencePublish
+	}
 	idemKey := ""
 	if in.IdempotencyKey != "" {
 		idemKey = "propose_idem:" + in.IdempotencyKey
@@ -654,12 +692,11 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	id := domain.NewID("k")
 	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, Version: 1, Owner: "key:" + apiKeyID, CreatedAt: now, UpdatedAt: now}
 	evs := make([]domain.Evidence, 0, len(in.Evidence))
-	if len(in.Evidence) == 0 {
-		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: "manual", RefPath: "propose_knowledge", Quote: truncateRunes(in.Summary, 300)})
-	} else {
-		for _, e := range in.Evidence {
-			evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: e.EvidenceType, RefPath: e.RefPath, Quote: e.Quote})
-		}
+	// Only caller-supplied evidence is persisted. Never fabricate a "manual"
+	// evidence row from the summary: a proposal without evidence must fail the
+	// quality gate, stay provisional and receive a review ticket.
+	for _, e := range in.Evidence {
+		evs = append(evs, domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: id, EvidenceType: e.EvidenceType, RefPath: e.RefPath, Quote: e.Quote})
 	}
 	decision := EvaluateQualityGate(k, evs, s.MVP.ConfidencePublish)
 	if decision.Passed && !s.gate.allow() {

@@ -8,7 +8,7 @@ import (
 func TestProposeIdempotencyKey(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
-	in := ProposeInput{Title: "Idempotent", Summary: "Idempotent knowledge proposal.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, IdempotencyKey: "idem-1"}
+	in := ProposeInput{Title: "Idempotent", Summary: "Idempotent knowledge proposal.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence(), IdempotencyKey: "idem-1"}
 	r1, err := s.ProposeKnowledge(ctx, in, "k", acl)
 	if err != nil {
 		t.Fatal(err)

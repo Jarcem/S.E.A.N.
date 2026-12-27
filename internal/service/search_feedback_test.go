@@ -15,7 +15,7 @@ import (
 func TestSearchKnowledgeRecordsSearchEvent(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
-	if _, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Feedback adoption tracking", Summary: "Record feedback for search results to measure adoption and noise.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}, "key_test", acl); err != nil {
+	if _, err := s.ProposeKnowledge(ctx, ProposeInput{Title: "Feedback adoption tracking", Summary: "Record feedback for search results to measure adoption and noise.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}, "key_test", acl); err != nil {
 		t.Fatal(err)
 	}
 	resp, err := s.SearchKnowledge(ctx, "feedback adoption tracking", SearchOptions{TopK: 5, APIKeyID: "key_test", SessionID: "sess-feedback", ExperimentID: "exp-1", ExperimentArm: "on", AssignmentSource: "hash"}, []string{acl})

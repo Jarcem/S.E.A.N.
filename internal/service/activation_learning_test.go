@@ -15,7 +15,7 @@ func TestActivationTraceGatingAndHebbianLearning(t *testing.T) {
 	s, st, acl := testService(t)
 
 	propose := func(title, summary string) string {
-		res, err := s.ProposeKnowledge(ctx, ProposeInput{Title: title, Summary: summary, ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}, "key_test", acl)
+		res, err := s.ProposeKnowledge(ctx, ProposeInput{Title: title, Summary: summary, ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}, "key_test", acl)
 		if err != nil {
 			t.Fatalf("propose %q: %v", title, err)
 		}

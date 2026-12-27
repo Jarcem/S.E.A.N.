@@ -71,6 +71,7 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"search_event", "experiment_id", "TEXT NOT NULL DEFAULT ''"},
 		{"search_event", "experiment_arm", "TEXT NOT NULL DEFAULT ''"},
 		{"search_event", "assignment_source", "TEXT NOT NULL DEFAULT ''"},
+		{"distillation_task", "attempt", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {

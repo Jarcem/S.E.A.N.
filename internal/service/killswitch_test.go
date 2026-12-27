@@ -13,6 +13,7 @@ func TestAutoPublishKillSwitch(t *testing.T) {
 	res, err := s.ProposeKnowledge(ctx, ProposeInput{
 		Title: "Kill switch keeps provisional", Summary: "High-confidence proposal must not auto-publish when the kill switch is off.",
 		ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99,
+		Evidence: testProposalEvidence(),
 	}, "key_test", acl)
 	if err != nil {
 		t.Fatal(err)

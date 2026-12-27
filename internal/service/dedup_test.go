@@ -9,7 +9,7 @@ func TestProposeDetectsDuplicate(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
 	s.MVP.ObservationHours = 0
-	in := ProposeInput{Title: "Duplicate", Summary: "Near-identical knowledge used to verify semantic duplicate detection.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99}
+	in := ProposeInput{Title: "Duplicate", Summary: "Near-identical knowledge used to verify semantic duplicate detection.", ProjectID: "proj", KnowledgeDomain: "notes", SourceType: "manual", Confidence: 0.99, Evidence: testProposalEvidence()}
 	r1, err := s.ProposeKnowledge(ctx, in, "k", acl)
 	if err != nil {
 		t.Fatal(err)

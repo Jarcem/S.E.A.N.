@@ -180,6 +180,9 @@ func Evaluate(cases []EvalCase, calls []CallRecord, protocol Protocol, opts Eval
 		if math.IsNaN(rec.LatencyMS) || math.IsInf(rec.LatencyMS, 0) || rec.LatencyMS < 0 {
 			return nil, fmt.Errorf("case_id %q arm %q: invalid latency_ms %v", rec.CaseID, rec.Arm, rec.LatencyMS)
 		}
+		if math.IsNaN(rec.ServerElapsedMS) || math.IsInf(rec.ServerElapsedMS, 0) || rec.ServerElapsedMS < 0 {
+			return nil, fmt.Errorf("case_id %q arm %q: invalid server_elapsed_ms %v", rec.CaseID, rec.Arm, rec.ServerElapsedMS)
+		}
 		switch rec.Arm {
 		case "on":
 			if onCalls[idx].ok {
@@ -329,8 +332,8 @@ func buildCaseOutcome(c EvalCase, on, off CallRecord) caseOutcome {
 	o := caseOutcome{
 		onIDs:      onIDs,
 		offIDs:     offIDs,
-		latencyOn:  on.LatencyMS,
-		latencyOff: off.LatencyMS,
+		latencyOn:  observedLatencyMS(on),
+		latencyOff: observedLatencyMS(off),
 	}
 	aoSeen := map[string]bool{}
 	for _, r := range on.Results {
@@ -436,6 +439,16 @@ func latencyStats(values []float64) LatencyStats {
 	p50 := percentile(sorted, 0.50)
 	p95 := percentile(sorted, 0.95)
 	return LatencyStats{N: len(sorted), P50MS: &p50, P95MS: &p95}
+}
+
+// observedLatencyMS picks the server-internal retrieval+activation duration
+// when the API reports it (SNN-V design latency metric), falling back to the
+// client-observed HTTP round trip for older servers or replayed call files.
+func observedLatencyMS(rec CallRecord) float64 {
+	if rec.ServerElapsedMS > 0 {
+		return rec.ServerElapsedMS
+	}
+	return rec.LatencyMS
 }
 
 func evaluateThresholds(metrics, snnWin MetricSet, stats Statistics, sample SampleSummary) ThresholdEvaluation {

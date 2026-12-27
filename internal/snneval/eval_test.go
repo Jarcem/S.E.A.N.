@@ -136,6 +136,23 @@ func TestEvaluateMetricsFormulas(t *testing.T) {
 	}
 }
 
+func TestEvaluateUsesServerElapsedMSWhenReported(t *testing.T) {
+	cases := []EvalCase{{CaseID: "s1", Stratum: StratumSNNWin, Query: "q", GoldKnowledgeIDs: []string{"g1"}}}
+	onResp := SearchResponse{SearchID: "srch_on", Results: []SearchResult{{KnowledgeID: "g1"}}, ServerElapsedMS: 7.5}
+	offResp := SearchResponse{SearchID: "srch_off", Results: []SearchResult{{KnowledgeID: "g1"}}}
+	calls := []CallRecord{
+		NewCallRecord(cases[0], "on", true, 1, onResp, 100),   // server timing preferred over client RTT
+		NewCallRecord(cases[0], "off", false, 2, offResp, 20), // fallback to client RTT when absent
+	}
+	s := mustEvaluate(t, cases, calls, EvalOptions{Seed: 7, Bootstrap: 200})
+	if s.Metrics.LatencyOn.N != 1 || s.Metrics.LatencyOn.P50MS == nil || *s.Metrics.LatencyOn.P50MS != 7.5 {
+		t.Fatalf("on latency = %+v, want server 7.5", s.Metrics.LatencyOn)
+	}
+	if s.Metrics.LatencyOff.N != 1 || s.Metrics.LatencyOff.P50MS == nil || *s.Metrics.LatencyOff.P50MS != 20 {
+		t.Fatalf("off latency = %+v, want client fallback 20", s.Metrics.LatencyOff)
+	}
+}
+
 func TestThresholdEvaluationPassesWithSufficientSample(t *testing.T) {
 	cases, calls := thresholdFixture(t, 30, 30, 15)
 	s := mustEvaluate(t, cases, calls, EvalOptions{Seed: DefaultSeed, Bootstrap: 500})

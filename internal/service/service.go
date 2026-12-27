@@ -232,6 +232,7 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 		s.Metrics.ObserveHistogram("search_activation_only_items", map[string]string{}, float64(activationOnly))
 	}
 	resp.SearchID = domain.NewID("srch")
+	resp.ServerElapsedMS = float64(time.Since(start).Microseconds()) / 1000.0
 	s.recordSearchEvent(ctx, opts, resp)
 	return resp, nil
 }

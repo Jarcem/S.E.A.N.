@@ -40,8 +40,9 @@ type SearchResult struct {
 
 // SearchResponse is the subset of the search response the harness consumes.
 type SearchResponse struct {
-	SearchID string         `json:"search_id"`
-	Results  []SearchResult `json:"results"`
+	SearchID        string         `json:"search_id"`
+	Results         []SearchResult `json:"results"`
+	ServerElapsedMS float64        `json:"server_elapsed_ms,omitempty"`
 }
 
 // Client calls POST /api/agent/search over real HTTP.
@@ -167,18 +168,22 @@ type CallResultItem struct {
 // CallRecord is one line of calls.jsonl: one query/arm call with its search_id,
 // returned results, activation-only ids and client-observed latency.
 type CallRecord struct {
-	CaseID            string           `json:"case_id"`
-	Stratum           string           `json:"stratum"`
-	Query             string           `json:"query"`
-	ProjectID         string           `json:"project_id,omitempty"`
-	KnowledgeDomain   string           `json:"knowledge_domain,omitempty"`
-	SessionID         string           `json:"session_id,omitempty"`
-	PostID            string           `json:"post_id,omitempty"`
-	Arm               string           `json:"arm"`
-	ActivationEnabled bool             `json:"activation_enabled"`
-	CallOrder         int              `json:"call_order"`
-	SearchID          string           `json:"search_id"`
-	LatencyMS         float64          `json:"latency_ms"`
+	CaseID            string  `json:"case_id"`
+	Stratum           string  `json:"stratum"`
+	Query             string  `json:"query"`
+	ProjectID         string  `json:"project_id,omitempty"`
+	KnowledgeDomain   string  `json:"knowledge_domain,omitempty"`
+	SessionID         string  `json:"session_id,omitempty"`
+	PostID            string  `json:"post_id,omitempty"`
+	Arm               string  `json:"arm"`
+	ActivationEnabled bool    `json:"activation_enabled"`
+	CallOrder         int     `json:"call_order"`
+	SearchID          string  `json:"search_id"`
+	LatencyMS         float64 `json:"latency_ms"`
+	// ServerElapsedMS is the server-internal retrieval + activation duration
+	// returned by the API. When present it is the design's latency metric; the
+	// client round-trip LatencyMS remains recorded for context.
+	ServerElapsedMS   float64          `json:"server_elapsed_ms,omitempty"`
 	Results           []CallResultItem `json:"results"`
 	ActivationOnlyIDs []string         `json:"activation_only_ids"`
 }
@@ -213,6 +218,7 @@ func NewCallRecord(c EvalCase, arm string, activationEnabled bool, callOrder int
 		CallOrder:         callOrder,
 		SearchID:          resp.SearchID,
 		LatencyMS:         math.Round(latencyMS*1000) / 1000,
+		ServerElapsedMS:   math.Round(resp.ServerElapsedMS*1000) / 1000,
 		Results:           items,
 		ActivationOnlyIDs: aoIDs,
 	}

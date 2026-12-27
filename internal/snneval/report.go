@@ -175,7 +175,7 @@ func RenderReport(s *Summary) string {
 	fmt.Fprintf(&b, "| `must_not_hit_off` (all cases, supplementary) | %s |\n", formatMetric(s.Metrics.MustNotHitOff))
 	b.WriteString("\n")
 
-	fmt.Fprintf(&b, "### Latency (client-observed, all cases)\n\n")
+	fmt.Fprintf(&b, "### Latency (server-internal when reported, else client-observed, all cases)\n\n")
 	fmt.Fprintf(&b, "| Arm | n | P50 (ms) | P95 (ms) |\n| --- | --- | --- | --- |\n")
 	fmt.Fprintf(&b, "| on | %d | %s | %s |\n", s.Metrics.LatencyOn.N, formatLatencyCell(s.Metrics.LatencyOn.P50MS), formatLatencyCell(s.Metrics.LatencyOn.P95MS))
 	fmt.Fprintf(&b, "| off | %d | %s | %s |\n\n", s.Metrics.LatencyOff.N, formatLatencyCell(s.Metrics.LatencyOff.P50MS), formatLatencyCell(s.Metrics.LatencyOff.P95MS))

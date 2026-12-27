@@ -44,8 +44,11 @@
     { key: 'merge_window_seconds', id: 'mvp-merge-window', int: true },
     { key: 'daily_distill_limit', id: 'mvp-budget', int: true },
     { key: 'daily_token_limit', id: 'mvp-token-budget', int: true },
+    { key: 'daily_llm_call_limit', id: 'mvp-llm-call-limit', int: true },
     { key: 'project_daily_distill_limits', id: 'mvp-project-limits', type: 'json' },
     { key: 'domain_daily_distill_limits', id: 'mvp-domain-limits', type: 'json' },
+    { key: 'project_daily_token_limits', id: 'mvp-project-token-limits', type: 'json' },
+    { key: 'domain_daily_token_limits', id: 'mvp-domain-token-limits', type: 'json' },
     { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' },
     { key: 'reusable_min_confidence', id: 'mvp-reusable-min' },
     { key: 'hybrid_default_valid_days', id: 'mvp-hybrid-valid-days', int: true },
@@ -2824,8 +2827,18 @@
     if (values.wiki_hint_summary_chars !== undefined && (values.wiki_hint_summary_chars < 0 || values.wiki_hint_summary_chars > 1000)) {
       problems.push({ id: 'mvp-wiki-hint-chars', msg: 'Wiki-Hint 摘要字数需在 [0, 1000] 范围内。' });
     }
-    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['daily_token_limit', 'mvp-token-budget'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
+    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['daily_token_limit', 'mvp-token-budget'], ['daily_llm_call_limit', 'mvp-llm-call-limit'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
       if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '时间窗口与每日预算不能为负数。' });
+    });
+    [['project_daily_distill_limits', 'mvp-project-limits'], ['domain_daily_distill_limits', 'mvp-domain-limits'], ['project_daily_token_limits', 'mvp-project-token-limits'], ['domain_daily_token_limits', 'mvp-domain-token-limits']].forEach(function (pair) {
+      var m = values[pair[0]];
+      if (m && typeof m === 'object') {
+        Object.keys(m).forEach(function (k) {
+          if (typeof m[k] !== 'number' || m[k] < 0 || Math.floor(m[k]) !== m[k]) {
+            problems.push({ id: pair[1], msg: '限额 JSON 的值必须为非负整数（' + k + '）。' });
+          }
+        });
+      }
     });
     if (values.seed !== undefined && values.seed < 0) problems.push({ id: 'mvp-seed', msg: 'Seed 必须为非负整数。' });
     if (problems.length) {
@@ -4194,12 +4207,35 @@
       card.appendChild(el('p', { class: 'field-hint' }, '每日 token 上限：未设置（0 表示不限制）；已用 ' + monitorCountText(tokenUsed) + ' tokens。'));
     }
     var scopeLines = monitorScopeBudgetLines(budget.project_limits, '项目').concat(monitorScopeBudgetLines(budget.domain_limits, '知识域'));
+    function monitorTokenScopeLines(scopeMap, kind) {
+      if (!isObj(scopeMap)) return [];
+      var lines = [];
+      Object.keys(scopeMap).sort().forEach(function (name) {
+        var row = isObj(scopeMap[name]) ? scopeMap[name] : {};
+        var used = monitorCount(row.tokens_used, 0);
+        var limit = monitorCount(row.token_limit, 0);
+        lines.push(kind + ' ' + name + '：已用 ' + monitorCountText(used) + ' / ' + (limit > 0 ? monitorCountText(limit) + ' tokens' : '不限'));
+      });
+      return lines;
+    }
+    scopeLines = scopeLines.concat(monitorTokenScopeLines(budget.project_token_limits, '项目 token'), monitorTokenScopeLines(budget.domain_token_limits, '知识域 token'));
     if (scopeLines.length) {
       var scopeWrap = el('div', { class: 'budget-meta' });
       scopeLines.forEach(function (line) { scopeWrap.appendChild(el('span', null, line)); });
       card.appendChild(scopeWrap);
     }
-    card.appendChild(el('p', { class: 'field-hint' }, '仅统计实际调用 LLM 的提炼次数与 token；达到任一上限后回退为本地确定性提炼，按 UTC 日统计。项目/知识域限额只约束已配置的 scope，其余仅受全局上限约束。可在「配置」页动态调整，保存后即时生效。'));
+    var callLines = [
+      'LLM 尝试 ' + monitorCountText(monitorCount(budget.attempts, 0)) + ' 次',
+      '失败 ' + monitorCountText(monitorCount(budget.failures, 0)) + ' 次',
+      '重试 ' + monitorCountText(monitorCount(budget.retries, 0)) + ' 次',
+      '缓存命中 ' + monitorCountText(monitorCount(budget.cache_hits, 0)) + ' 次'
+    ];
+    if (monitorCount(budget.tokens_estimated, 0) > 0) callLines.push('估算 token ' + monitorCountText(monitorCount(budget.tokens_estimated, 0)));
+    if (monitorCount(budget.llm_call_limit, 0) > 0) callLines.push('调用上限 ' + monitorCountText(monitorCount(budget.llm_call_limit, 0)) + ' 次/日');
+    var callWrap = el('div', { class: 'budget-meta' });
+    callLines.forEach(function (line) { callWrap.appendChild(el('span', null, line)); });
+    card.appendChild(callWrap);
+    card.appendChild(el('p', { class: 'field-hint' }, '提炼次数按成功可复用提炼计；token 统计全部 LLM 调用（蒸馏、冲突裁决、Wiki-M、taxonomy 重规划），失败/重试按返回用量或估算计入，缓存命中不计 provider token。达到任一上限后蒸馏/维护回退本地确定性路径，冲突裁决 fail-closed；按 UTC 日统计。项目/知识域限额只约束已配置的 scope，其余仅受全局上限约束。可在「配置」页动态调整，保存后即时生效。'));
     return card;
   }
 

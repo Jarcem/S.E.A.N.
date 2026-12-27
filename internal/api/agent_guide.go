@@ -31,10 +31,10 @@ func (s *Server) handleAgentGuide(w http.ResponseWriter, r *http.Request) {
 		"endpoints": map[string]string{
 			"mcp":           "/mcp (streamable HTTP; Bearer agent key)",
 			"guide":         "GET /api/agent/guide (this contract; no secrets)",
-			"search_http":   "POST /api/agent/search (real HTTP entrypoint; same auth, validation, ACL, search_event and result fields as MCP search_knowledge; pass session_id or X-SEAN-Session-Id)",
-			"recall":        "POST /api/agent/recall (opt-in prefetch from user_message; one search returning search_id + results; full results are not auto-injected)",
+			"search_http":   "POST /api/agent/search (real HTTP entrypoint; same auth, validation, ACL, search_event and result fields as MCP search_knowledge; pass session_id or X-SEAN-Session-Id; optional hint_id/contract_version; 120 req/min per client IP)",
+			"recall":        "POST /api/agent/recall (opt-in prefetch from user_message; one search returning search_id + results; full results are not auto-injected; 120 req/min per client IP)",
 			"selftest":      "POST /api/agent/selftest (read-only capability check for the current key: auth, search/feedback permission, store, search backend, wiki_hint; no search_event/usage writes)",
-			"wiki_hint":     "POST /api/agent/wiki-hint (default-on non-citable title + short-summary hints; returns hint_id/hints/hint_text; never writes search_event and never counts as search)",
+			"wiki_hint":     "POST /api/agent/wiki-hint (default-on non-citable title + short-summary hints; returns hint_id/hints/hint_text; never writes search_event and never counts as search; pass hint_id to the follow-up search for exact attribution; 240 req/min per client IP)",
 			"feedback_http": "POST /api/search/feedback (HTTP form of search_feedback for a returned search_id)",
 		},
 		"platform_snippets": map[string]string{

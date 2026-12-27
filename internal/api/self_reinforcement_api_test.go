@@ -120,6 +120,29 @@ func TestAgentSearchSelfReinforcementHeaderAndFailSafe(t *testing.T) {
 
 func TestProposeSessionDrivesBreakerHoldViaAPI(t *testing.T) {
 	f := newACLIsolationFixture(t)
+	const (
+		breakerDocID   = "src_api_breaker_evidence"
+		breakerChunkID = "chunk_api_breaker_evidence"
+		breakerFile    = "breaker-evidence.txt"
+		breakerText    = "explicit test evidence for the API breaker proposal"
+	)
+	if err := f.st.InsertSourceDocument(context.Background(), domain.SourceDocument{
+		ID: breakerDocID, OriginalFilename: breakerFile, SourceType: "upload",
+		ContentHash: "hash-breaker-evidence", MimeType: "text/plain", SizeBytes: int64(len(breakerText)),
+		ProjectID: "proj-isolation", KnowledgeDomain: "general", ACLPolicyID: f.aclA,
+		Status: "active", CreatedBy: "test", CreatedAt: domain.Now(), UpdatedAt: domain.Now(),
+	}); err != nil {
+		t.Fatalf("seed breaker evidence source: %v", err)
+	}
+	if _, err := f.st.DB.ExecContext(context.Background(),
+		`INSERT INTO knowledge_chunk(id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id) VALUES(?,?,?,?,?,?,?,?,?)`,
+		breakerChunkID, "k_api_breaker_evidence_source", 0, breakerText, "hash-breaker-chunk", nil, f.aclA, 1, breakerDocID); err != nil {
+		t.Fatalf("seed breaker evidence chunk: %v", err)
+	}
+	breakerEvidence := []map[string]any{{
+		"evidence_type": "doc", "ref_path": breakerFile, "quote": "explicit test evidence",
+		"chunk_id": breakerChunkID, "source_document_id": breakerDocID, "page_no": 1,
+	}}
 	dupSummary := "Duplicate proposal summary for the API breaker."
 	seedGuardKnowledge(t, f, "kn_prop_dup", "Duplicate proposal anchor", dupSummary, "active", "")
 
@@ -129,7 +152,7 @@ func TestProposeSessionDrivesBreakerHoldViaAPI(t *testing.T) {
 			"title": "API proposal", "summary": summary,
 			"project_id": "proj-isolation", "knowledge_domain": "general",
 			"source_type": "manual", "confidence": 0.99,
-			"evidence": []map[string]any{{"evidence_type": "manual", "ref_path": "test:proposal", "quote": "explicit test evidence"}},
+			"evidence": breakerEvidence,
 		})
 		var out service.ProposeResult
 		if resp.StatusCode == http.StatusCreated {
@@ -192,7 +215,7 @@ func TestProposeSessionDrivesBreakerHoldViaAPI(t *testing.T) {
 		"title": "Body session proposal", "summary": "Incident retrospectives are scheduled within two business days.",
 		"project_id": "proj-isolation", "knowledge_domain": "general", "source_type": "manual", "confidence": 0.99,
 		"session_id": "sess-body-propose",
-		"evidence":   []map[string]any{{"evidence_type": "manual", "ref_path": "test:proposal", "quote": "explicit test evidence"}},
+		"evidence":   breakerEvidence,
 	})
 	if resp2.StatusCode != http.StatusCreated {
 		t.Fatalf("body session propose direct = %d: %s", resp2.StatusCode, body2)

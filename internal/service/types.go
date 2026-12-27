@@ -50,6 +50,11 @@ type SearchResponse struct {
 	Total             int          `json:"total"`
 	HasMore           bool         `json:"has_more"`
 	ActivationTraceID *string      `json:"activation_trace_id"`
+	// ServerElapsedMS is the server-internal retrieval + activation duration
+	// observed by SearchKnowledge (milliseconds, microsecond precision). It
+	// excludes network/auth/HTTP overhead and is used by the SNN-V offline
+	// eval harness for latency P50/P95 when present.
+	ServerElapsedMS float64 `json:"server_elapsed_ms,omitempty"`
 	// ActivationEnabled is the effective switch for this search; it is recorded
 	// in search_event for later adoption analysis and is not returned to agents.
 	ActivationEnabled bool `json:"-"`

@@ -161,7 +161,7 @@ func TestNewCallRecordSeparatesActivationOnlyIDs(t *testing.T) {
 	resp := SearchResponse{SearchID: "srch", Results: []SearchResult{
 		{KnowledgeID: "k1", ActivationOnly: false, Score: 1.2},
 		{KnowledgeID: "k2", ActivationOnly: true, ActivationScore: 0.8},
-	}}
+	}, ServerElapsedMS: 5.4321}
 	rec := NewCallRecord(c, "on", true, 1, resp, 12.34567)
 	if rec.CaseID != "c1" || rec.Arm != "on" || !rec.ActivationEnabled || rec.SearchID != "srch" || rec.CallOrder != 1 {
 		t.Fatalf("record = %+v", rec)
@@ -174,6 +174,9 @@ func TestNewCallRecordSeparatesActivationOnlyIDs(t *testing.T) {
 	}
 	if rec.LatencyMS != 12.346 {
 		t.Fatalf("latency = %v, want 12.346", rec.LatencyMS)
+	}
+	if rec.ServerElapsedMS != 5.432 {
+		t.Fatalf("server latency = %v, want 5.432", rec.ServerElapsedMS)
 	}
 	if rec.SessionID != "s" || rec.PostID != "post" {
 		t.Fatalf("context not copied: %+v", rec)

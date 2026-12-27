@@ -531,7 +531,9 @@ func (s *Service) generateWikiPatchWithLLM(ctx context.Context, k domain.Knowled
 	}
 	note := "no llm attempt"
 	for attempt := 0; attempt < wikiPatchLLMMaxAttempts; attempt++ {
-		outText, usage, err := s.LLM.Complete(ctx, wikiPatchLLMSystemPrompt, user)
+		meta := llmCallMetaFor(ctx, llmPurposeWiki, k.ProjectID, k.KnowledgeDomain)
+		meta.Attempt = attempt + 1
+		outText, usage, err := s.completeLLM(ctx, meta, wikiPatchLLMSystemPrompt, user)
 		total.PromptTokens += usage.PromptTokens
 		total.CompletionTokens += usage.CompletionTokens
 		total.TotalTokens += usage.TotalTokens
@@ -539,7 +541,6 @@ func (s *Service) generateWikiPatchWithLLM(ctx context.Context, k domain.Knowled
 			note = "llm call failed: " + err.Error()
 			break
 		}
-		s.consumeDailyDistillQuota(ctx, usage, k.ProjectID, k.KnowledgeDomain)
 		out, perr := parseWikiPatchLLMOutput(outText)
 		if perr != nil {
 			note = "invalid JSON: " + perr.Error()

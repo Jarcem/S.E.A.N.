@@ -8,13 +8,13 @@ Agent endpoints use `Authorization: Bearer <AGENT_KEY>` (or `X-API-Key`) and the
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/agent/guide` | Contract, tool descriptions, endpoints, selftest guidance and platform snippets. |
-| `POST /api/agent/search` | HTTP form of `search_knowledge`: hybrid retrieval with optional SNN activation, same validation, ACL filter, `search_event` and result fields (`search_id`, `results` including `activation_only`, `total`, `has_more`, `activation_trace_id`). |
-| `POST /api/agent/recall` | Opt-in prefetch: `{user_message, session_id, project_id, knowledge_domain, top_k, include_evidence}` runs one search and returns the same result shape. Callers must opt in and decide whether to use the full results; SEAN never injects them automatically. |
-| `POST /api/agent/wiki-hint` | Default-on non-citable hints: `{query, session_id, turn_id, platform, project_id, knowledge_domain, limit}` returns `{hint_id, hints, hint_text}`. |
+| `POST /api/agent/search` | HTTP form of `search_knowledge`: hybrid retrieval with optional SNN activation, same validation, ACL filter, `search_event` and result fields (`search_id`, `results` including `activation_only`, `total`, `has_more`, `activation_trace_id`, `server_elapsed_ms`, `self_reinforcement`). Rate limit: 120 requests/minute per client IP (`429 E4291`). |
+| `POST /api/agent/recall` | Opt-in prefetch: `{user_message, session_id, project_id, knowledge_domain, top_k, include_evidence, hint_id}` runs one search and returns the same result shape. Callers must opt in and decide whether to use the full results; SEAN never injects them automatically. Rate limit: 120 requests/minute per client IP (`429 E4291`). |
+| `POST /api/agent/wiki-hint` | Default-on non-citable hints: `{query, session_id, turn_id, platform, project_id, knowledge_domain, limit}` returns `{hint_id, hints, hint_text, self_reinforcement}`. Rate limit: 240 requests/minute per client IP (`429 E4291`). |
 | `POST /api/search/feedback` | HTTP form of `search_feedback` for a returned `search_id`. |
 | `POST /api/agent/selftest` | Read-only capability check for the current key: auth, search permission, feedback permission, store/DB, search backend/index and Wiki-Hint capability. |
 
-Session identity: pass `session_id` in the request body or as the `X-SEAN-Session-Id` header (the body wins when both are set). Use the same session id for every call in one session; `search_event.session_id` and `wiki_hint_event.session_id` depend on it.
+Session identity: pass `session_id` in the request body or as the `X-SEAN-Session-Id` header (the body wins when both are set). Use the same session id for every call in one session; `search_event.session_id` and `wiki_hint_event.session_id` depend on it. The response reports `self_reinforcement`: `applied` when a session is supplied, `degraded` when the guard is enabled but no session was supplied (fail-safe: only active knowledge is returned; HTTP also sets `X-SEAN-Self-Reinforcement: degraded`), and `off` when the guard is disabled for the scope.
 
 ## When to search
 Call `search_knowledge` (or `POST /api/agent/search`) BEFORE answering when the task depends on:
@@ -24,17 +24,17 @@ Call `search_knowledge` (or `POST /api/agent/search`) BEFORE answering when the 
 Skip it for greetings, general knowledge, pure arithmetic/formatting, or when the user explicitly says not to.
 
 ## How to search
-- Pass `session_id` (used for the self-reinforcement guard and analytics), plus `project_id` and `knowledge_domain` when known.
+- Pass `session_id` (used for the self-reinforcement guard and analytics), plus `project_id` and `knowledge_domain` when known. Without `session_id` the guard fails safe to active knowledge only and marks `self_reinforcement=degraded`.
 - Summarize the task into a concise `query`; use `top_k` 5-10; at most 1-2 searches per task.
-- `POST /api/agent/search` accepts `query` (required), `project_id`, `knowledge_domain`, `post_id`, `session_id`, `top_k`, `include_evidence`, `activation_enabled`, `trace_enabled`; the server defaults `top_k` to 10 and caps it at 50. `trace_enabled` also honors the `X-Activation-Trace` header.
+- `POST /api/agent/search` accepts `query` (required), `project_id`, `knowledge_domain`, `post_id`, `session_id`, `top_k`, `include_evidence`, `activation_enabled`, `trace_enabled`, `hint_id`, `contract_version`; the server defaults `top_k` to 10 and caps it at 50. `trace_enabled` also honors the `X-Activation-Trace` header. `hint_id` is optional and only used for attribution: it must reference an existing Wiki-Hint event, and when that hint recorded a session the search session must match; searches without `hint_id` work unchanged.
 - `POST /api/agent/recall` accepts `user_message` (required) in place of `query` and performs a single search.
-- The response contains a `search_id` and per-item `knowledge_id` / `activation_only` fields.
+- The response contains a `search_id` and per-item `knowledge_id` / `activation_only` fields. When `include_evidence` is true, each evidence item carries its verification chain (`source_document_id`, `chunk_id`, `page_no`, `content_hash`, `verification`, `verified_at`); `verification` is `verified_chunk`, `verified_source`, `verified_digest`, `mismatch` or `self_attested`.
 
 ## Wiki-Hint (non-citable hints)
 - Wiki-Hint is the narrow default hint mechanism (enabled by default, can be disabled in server config). Platform prompt hooks call `POST /api/agent/wiki-hint` before the prompt and inject only `hint_text`, clearly labelled as non-citable.
 - The payload has `hint_id`, `hints` (each with `knowledge_id`, `title`, `summary_short`) and `hint_text`. It never contains knowledge body, evidence or Wiki page content.
 - A hint is **not evidence**: cite only a `knowledge_id` returned by `search_knowledge` or `POST /api/agent/search`. Hints are recorded in `wiki_hint_event`, never in `search_event`; they never count as a search and `search_task_coverage` is unchanged.
-- When nothing matches, `hints` is `[]` and `hint_text` is empty. Hooks should fail open and continue without hints on empty text or error. The same `(session_id, turn_id)` is idempotent and returns the same `hint_id`.
+- When nothing matches, `hints` is `[]` and `hint_text` is empty. Hooks should fail open and continue without hints on empty text or error. The same `(session_id, turn_id)` is idempotent and returns the same `hint_id`. Passing that `hint_id` to the subsequent search/recall enables exact hint→search→adoption attribution; without it, attribution falls back to a same-session 30-minute window approximation.
 
 ## How to use results
 - Cite the returned `knowledge_id` as evidence.
@@ -51,8 +51,8 @@ After the task, call `search_feedback` (or `POST /api/search/feedback`) with:
 ## Write knowledge
 When you produce a durable, reusable conclusion, call `propose_knowledge` (or let the platform turn-end hook submit it). Do not submit duplicates.
 
-- Include at least one caller-supplied evidence item (`evidence_type`, `ref_path`, `quote`) when proposing; a proposal without evidence stays `provisional` for review.
-- Self-reported `confidence` is capped at the server publish threshold; evidence and confidence are caller-supplied signals, not independent verification.
+- Include at least one verifiable evidence item when proposing: `{evidence_type, ref_path, quote}` plus optional `chunk_id`, `source_document_id`, `page_no`. The server verifies the quote against the referenced internally stored chunk/source document (Docling-imported chunks, even if the raw source blob is no longer retained) or against the persisted turnConclusion digest for `chat` references (`ref_path` like `session:<sid>#turn-N`). Verified evidence gets `verification=verified_chunk|verified_source|verified_digest` and a content hash. A proposal with only unverifiable/self-attested evidence, missing evidence, or mismatched evidence stays `provisional` for review and is never auto-published.
+- Self-reported `confidence` is capped at the server publish threshold; it cannot bypass evidence verification. Evidence and confidence remain caller/model signals, but auto-publish requires at least one verified evidence chain.
 - A turn-conclusion `session_id` is bound to the ACL of the API Key that first submits it. Do not reuse the same `session_id` across ACLs; cross-ACL reuse returns `409`.
 
 ## Self-test and errors
@@ -60,6 +60,7 @@ When you produce a durable, reusable conclusion, call `propose_knowledge` (or le
 - `401 E4011`: missing, invalid, revoked or expired key (including selftest).
 - `403 E4031`: the key lacks the required permission or ACL domain; unauthorized knowledge is never returned. Feedback for another key's `search_id` is also `403`.
 - `400 E4001`: malformed JSON or invalid parameter (`query` / `user_message` is required and must be non-empty; wrong Content-Type).
+- `429 E4291`: rate limit exceeded on `/api/agent/search`, `/api/agent/recall` or `/api/agent/wiki-hint`.
 - `404`: the feedback `search_id` was not found. `500 E5001`: unexpected server or search-backend error; retry later.
 - `GET /api/agent/guide` and `POST /api/agent/selftest` are safe to call during adapter setup and troubleshooting.
 
@@ -78,13 +79,13 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 | 端点 | 用途 |
 |---|---|
 | `GET /api/agent/guide` | 契约、工具说明、端点、自检说明与平台提示片段。 |
-| `POST /api/agent/search` | `search_knowledge` 的 HTTP 形式：混合检索与可选 SNN 激活；校验、ACL 过滤、`search_event` 与结果字段（`search_id`、含 `activation_only` 的 `results`、`total`、`has_more`、`activation_trace_id`）与 MCP 一致。 |
-| `POST /api/agent/recall` | opt-in 预取：`{user_message, session_id, project_id, knowledge_domain, top_k, include_evidence}` 执行一次搜索并返回相同结果结构。调用方必须显式 opt-in 并自行决定是否使用完整结果；SEAN 不会自动注入。 |
-| `POST /api/agent/wiki-hint` | 默认开启的不可引用提示：`{query, session_id, turn_id, platform, project_id, knowledge_domain, limit}` 返回 `{hint_id, hints, hint_text}`。 |
+| `POST /api/agent/search` | `search_knowledge` 的 HTTP 形式：混合检索与可选 SNN 激活；校验、ACL 过滤、`search_event` 与结果字段（`search_id`、含 `activation_only` 的 `results`、`total`、`has_more`、`activation_trace_id`、`server_elapsed_ms`、`self_reinforcement`）与 MCP 一致。限流：每客户端 IP 120 次/分钟（`429 E4291`）。 |
+| `POST /api/agent/recall` | opt-in 预取：`{user_message, session_id, project_id, knowledge_domain, top_k, include_evidence, hint_id}` 执行一次搜索并返回相同结果结构。调用方必须显式 opt-in 并自行决定是否使用完整结果；SEAN 不会自动注入。限流：每客户端 IP 120 次/分钟（`429 E4291`）。 |
+| `POST /api/agent/wiki-hint` | 默认开启的不可引用提示：`{query, session_id, turn_id, platform, project_id, knowledge_domain, limit}` 返回 `{hint_id, hints, hint_text, self_reinforcement}`。限流：每客户端 IP 240 次/分钟（`429 E4291`）。 |
 | `POST /api/search/feedback` | 针对返回的 `search_id`，`search_feedback` 的 HTTP 形式。 |
 | `POST /api/agent/selftest` | 当前 Key 的只读能力检查：鉴权、search 权限、feedback 权限、store/DB、检索后端/索引与 Wiki-Hint 能力。 |
 
-会话标识：通过请求体 `session_id` 或 `X-SEAN-Session-Id` 头传入（两者都有时以请求体为准）。同一会话的每次调用使用同一个 session id；`search_event.session_id` 与 `wiki_hint_event.session_id` 依赖它。
+会话标识：通过请求体 `session_id` 或 `X-SEAN-Session-Id` 头传入（两者都有时以请求体为准）。同一会话的每次调用使用同一个 session id；`search_event.session_id` 与 `wiki_hint_event.session_id` 依赖它。响应会返回 `self_reinforcement`：有 session 时为 `applied`；guard 开启但未传 session 时为 `degraded`（fail-safe：仅返回 active 知识；HTTP 同时设置 `X-SEAN-Self-Reinforcement: degraded`）；scope 关闭 guard 时为 `off`。
 
 ## 何时搜索
 当任务依赖以下内容时，在回答前调用 `search_knowledge`（或 `POST /api/agent/search`）：
@@ -94,17 +95,17 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 问候、常识、纯算术/格式化，或用户明确要求不搜索时，跳过。
 
 ## 如何搜索
-- 传 `session_id`（用于自强化防护与分析），已知时同时传 `project_id` 和 `knowledge_domain`。
+- 传 `session_id`（用于自强化防护与分析），已知时同时传 `project_id` 和 `knowledge_domain`。未传 `session_id` 时 guard 会 fail-safe 为仅返回 active 知识并标记 `self_reinforcement=degraded`。
 - 把任务概括成简洁的 `query`；`top_k` 用 5-10；每个任务最多 1-2 次搜索。
-- `POST /api/agent/search` 接受 `query`（必填）、`project_id`、`knowledge_domain`、`post_id`、`session_id`、`top_k`、`include_evidence`、`activation_enabled`、`trace_enabled`；服务端将 `top_k` 默认设为 10、上限 50。`trace_enabled` 也识别 `X-Activation-Trace` 头。
+- `POST /api/agent/search` 接受 `query`（必填）、`project_id`、`knowledge_domain`、`post_id`、`session_id`、`top_k`、`include_evidence`、`activation_enabled`、`trace_enabled`、`hint_id`、`contract_version`；服务端将 `top_k` 默认设为 10、上限 50。`trace_enabled` 也识别 `X-Activation-Trace` 头。`hint_id` 可选，仅用于归因：必须引用已存在的 Wiki-Hint 事件；若该 hint 记录了 session，则检索 session 必须一致；不传 `hint_id` 的检索不受影响。
 - `POST /api/agent/recall` 用必填的 `user_message` 代替 `query`，只执行一次搜索。
-- 响应包含 `search_id` 与每项的 `knowledge_id` / `activation_only` 字段。
+- 响应包含 `search_id` 与每项的 `knowledge_id` / `activation_only` 字段。`include_evidence=true` 时每条证据带验证链字段（`source_document_id`、`chunk_id`、`page_no`、`content_hash`、`verification`、`verified_at`）；`verification` 取值为 `verified_chunk`、`verified_source`、`verified_digest`、`mismatch` 或 `self_attested`。
 
 ## Wiki-Hint（不可引用的提示）
 - Wiki-Hint 是窄范围的默认提示机制（默认开启，可在服务端配置关闭）。平台 prompt hook 在用户提交前调用 `POST /api/agent/wiki-hint`，只注入 `hint_text`，并明确标注为不可引用。
 - 响应字段为 `hint_id`、`hints`（每项含 `knowledge_id`、`title`、`summary_short`）与 `hint_text`；不包含知识正文、证据或 Wiki 全文。
 - hint **不是证据**：引用只能使用 `search_knowledge` 或 `POST /api/agent/search` 返回的 `knowledge_id`。hint 写入 `wiki_hint_event`，绝不写入 `search_event`，不计入检索，`search_task_coverage` 不变。
-- 无命中时 `hints` 为 `[]`、`hint_text` 为空；hook 遇到空文本或错误应 fail-open 继续。同一 `(session_id, turn_id)` 幂等，返回同一 `hint_id`。
+- 无命中时 `hints` 为 `[]`、`hint_text` 为空；hook 遇到空文本或错误应 fail-open 继续。同一 `(session_id, turn_id)` 幂等，返回同一 `hint_id`。将该 `hint_id` 传给后续 search/recall 可形成精确的提示→检索→采纳归因；不传则回退为同 session 30 分钟时间窗近似。
 
 ## 如何使用结果
 - 引用返回的 `knowledge_id` 作为证据。
@@ -121,8 +122,8 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 ## 写入知识
 产出可复用、可沉淀的结论时调用 `propose_knowledge`（或让平台 turn-end hook 提交）。不要提交重复内容。
 
-- 提案时至少提供一条调用方证据（`evidence_type`、`ref_path`、`quote`）；没有证据的提案会停留在 `provisional` 等待复核。
-- 调用方自报的 `confidence` 会被限制在服务端发布阈值以内；evidence 与 confidence 都是调用方提供的信息，不等同于独立验证。
+- 提案时至少提供一条可验证证据：`{evidence_type, ref_path, quote}`，并可附 `chunk_id`、`source_document_id`、`page_no`。服务端会校验 quote 是否命中引用的内部存储分块/来源文档（Docling 导入分块；即使原始文件已不保留，仍可通过分块+证据链验证）或 `chat` 引用对应的已持久化 turnConclusion digest（`ref_path` 形如 `session:<sid>#turn-N`）。验证通过写 `verification=verified_chunk|verified_source|verified_digest` 与内容哈希；仅自述/无可验证链/证据不匹配的提案会停留 `provisional` 等待复核，绝不自动发布。
+- 调用方自报的 `confidence` 会被限制在服务端发布阈值以内，且不能绕过证据验证；自动发布要求至少一条已验证证据链。
 - `turn-concluded` 事件的 `session_id` 首次被接受后绑定到提交者 API Key 的 ACL；不要在不同 ACL 之间复用同一 `session_id`，跨 ACL 复用会返回 `409`。
 
 ## 自检与错误处理
@@ -130,6 +131,7 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 - `401 E4011`：Key 缺失、无效、已吊销或已过期（包括 selftest）。
 - `403 E4031`：Key 缺少所需权限或 ACL 域；未授权知识绝不返回。为其他 Key 的 `search_id` 提交反馈也会返回 `403`。
 - `400 E4001`：JSON 格式错误或参数非法（`query` / `user_message` 必填且不能为空；Content-Type 错误）。
+- `429 E4291`：`/api/agent/search`、`/api/agent/recall` 或 `/api/agent/wiki-hint` 超过限流。
 - `404`：反馈的 `search_id` 不存在。`500 E5001`：服务端或检索后端异常，稍后重试。
 - `GET /api/agent/guide` 与 `POST /api/agent/selftest` 可在适配器安装与排障时安全调用。
 

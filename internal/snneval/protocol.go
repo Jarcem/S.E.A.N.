@@ -92,7 +92,7 @@ func NewProtocol(baseURL, evalsetFile, evalsetSHA256 string, cases int, seed int
 			"activation_only_precision":     "over all cases: Σ_q |AO(q) ∩ (gold ∪ acceptable_extra)| / Σ_q |AO(q)|; null when no activation-only items were returned",
 			"activation_only_exposure_rate": "over all cases: #{q : |AO(q)| > 0} / |Q|; per-stratum and snn_win values also reported; the G1 50% check uses the snn_win stratum",
 			"must_not_hit_on/off":           "supplementary mean over all cases of 1[R_arm(q) ∩ must_not_ids ≠ ∅]",
-			"latency_on/off":                "client-observed HTTP round-trip latency in ms (including response body read), P50/P95 by linear interpolation over order statistics",
+			"latency_on/off":                "server-internal retrieval+activation latency in ms (response server_elapsed_ms) when reported, else client-observed HTTP round-trip latency; P50/P95 by linear interpolation over order statistics",
 		},
 		StatisticalMethods: map[string]string{
 			"paired_bootstrap":    "10,000 paired case resamples with replacement over snn_win, fixed seed, percentile 95% CI (2.5th/97.5th) for incremental_gold_hit",
@@ -107,7 +107,7 @@ func NewProtocol(baseURL, evalsetFile, evalsetSHA256 string, cases int, seed int
 			"Real R-07 evalset, human error-citation reviews, and the ≥2-week online randomized A/B experiment (G4) remain external inputs; synthetic/smoke data does not constitute evidence.",
 			"The harness only issues POST /api/agent/search (no feedback, proposal, config or admin calls). The server may persist normal search telemetry (search_event, activation trace, co-occurrence rows) as part of serving a search.",
 			"If a server-side online experiment overrides activation_enabled, the effective arm differs from the requested arm; run offline evaluation with the online experiment disabled for valid paired arms.",
-			"Latency is client-observed HTTP round-trip time, not the server-internal retriever+activation duration; it includes network, auth and HTTP overhead.",
+			"Latency uses the server-internal retrieval+activation duration (server_elapsed_ms) when the server reports it; older servers without that field fall back to client-observed HTTP round-trip time, which includes network, auth and HTTP overhead.",
 			"Activation-only precision and exposure are computed from the on-arm activation_only items; off-arm activation_only items are expected to be empty.",
 		},
 	}

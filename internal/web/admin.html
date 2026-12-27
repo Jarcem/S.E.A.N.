@@ -562,6 +562,46 @@ Content-Type: application/json
               <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载 API Key 列表…</span></div>
             </div>
           </section>
+
+          <section class="card" id="role-bindings-card" aria-labelledby="role-bindings-title">
+            <div class="card-head">
+              <h2 id="role-bindings-title">动态角色绑定（role_binding）</h2>
+              <button class="btn btn-secondary btn-sm" id="rb-refresh" type="button">刷新列表</button>
+            </div>
+            <p class="field-hint">把 Key 主体绑定到某个角色与 ACL 域，作为 <code>api_key.role</code> / <code>api_key.acl_policy_id</code> 基础权限之外的附加授权；保存后即时生效并吊销相关会话。全局绑定（ACL 留空）适用于所有 ACL；跨 ACL 绑定仅应用绑定角色，不泄漏 Key 的基础角色。</p>
+            <form id="rb-form" class="form" novalidate>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="rb-key">API Key <em aria-hidden="true">*</em></label>
+                  <select id="rb-key" name="api_key_id"></select>
+                  <span class="field-hint">绑定主体为 <code>key:&lt;id&gt;</code>。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="rb-role">角色 <em aria-hidden="true">*</em></label>
+                  <select id="rb-role" name="role">
+                    <option value="rd-agent">rd-agent · 研发 Agent</option>
+                    <option value="reviewer">reviewer · 复核者</option>
+                    <option value="web-user">web-user · Web 用户</option>
+                    <option value="maintenance-bot">maintenance-bot · 维护机器人</option>
+                    <option value="admin">admin · 管理员</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="rb-acl">ACL 作用域 <code>acl_policy_id</code></label>
+                  <select id="rb-acl" name="acl_policy_id"></select>
+                  <span class="field-hint">留空（全局）表示对所有 ACL 域生效；选择具体 ACL 表示域内绑定。</span>
+                </div>
+              </div>
+              <p class="form-error" id="rb-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="rb-submit" type="submit">添加 / 更新角色绑定</button>
+                <span class="field-hint" id="rb-note" role="status"></span>
+              </div>
+            </form>
+            <div id="rb-list">
+              <div class="state-box state-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载角色绑定…</span></div>
+            </div>
+          </section>
         </section>
 
         <!-- 3. 权限策略 -->
@@ -886,6 +926,13 @@ Content-Type: application/json
                     <label class="field-label" for="mvp-domain-token-limits">按知识域每日 Token 上限 <code>domain_daily_token_limits</code></label>
                     <textarea id="mvp-domain-token-limits" rows="3" spellcheck="false" placeholder='{"delivery": 100000}'></textarea>
                     <span class="field-hint">JSON 对象：key 为 knowledge_domain，value 为非负整数每日 token 上限；未配置的知识域仅受全局上限约束（默认 {}）。</span>
+                  </div>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="mvp-llm-cache-ttl">LLM 响应缓存 TTL（秒） <code>llm_cache_ttl_seconds</code></label>
+                    <input id="mvp-llm-cache-ttl" type="number" step="1" min="0" max="86400" inputmode="numeric">
+                    <span class="field-hint">默认 0 关闭；大于 0 时对相同 LLM 请求启用进程内响应缓存（上限 256 条 / 1 MiB），缓存命中不计 provider token 与尝试次数。也可用环境变量 <code>LLM_CACHE_TTL_SECONDS</code> 兜底；保存后即时生效。</span>
                   </div>
                 </div>
                 <fieldset class="field">
@@ -1460,6 +1507,171 @@ Content-Type: application/json
               <pre class="code-block" id="wiki-plans-raw">—</pre>
             </details>
           </section>
+
+          <p class="eyebrow config-group-eyebrow">SNN 反馈学习 · 在线实验 · 系统更新</p>
+          <div class="grid-2" id="snn-experiment-update-grid">
+            <section class="card" id="activation-feedback-card" aria-labelledby="feedback-config-title">
+              <div class="card-head">
+                <h2 id="feedback-config-title">SNN 反馈学习（V3）</h2>
+                <button class="btn btn-secondary btn-sm" id="feedback-reload" type="button">重新读取</button>
+              </div>
+              <p class="field-hint">从当前 <code>search_feedback</code> 状态幂等重算 <code>feedback_cooccur</code> 边；默认关闭。参数保存后写审计，下一次激活维护生效。</p>
+              <form id="feedback-form" class="form" novalidate>
+                <div class="field-row">
+                  <label class="switch" for="feedback-enabled"><input id="feedback-enabled" type="checkbox"><span>启用反馈学习 <code>enabled</code></span></label>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="feedback-window-days">窗口天数 <code>window_days</code></label>
+                    <input id="feedback-window-days" type="number" step="1" min="1" max="365" inputmode="numeric">
+                    <span class="field-hint">默认 30。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="feedback-initial-weight">初始权重 <code>initial_weight</code></label>
+                    <input id="feedback-initial-weight" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">默认 0.2。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="feedback-cap">权重上限 <code>cap</code></label>
+                    <input id="feedback-cap" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">默认 0.9。</span>
+                  </div>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="feedback-delta-pos">正向步长 <code>delta_pos</code></label>
+                    <input id="feedback-delta-pos" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">默认 0.1。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="feedback-neg-coeff">负向系数 <code>neg_coeff</code></label>
+                    <input id="feedback-neg-coeff" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">默认 0.5。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="feedback-delta-neg">负向步长（校验/展示） <code>delta_neg</code></label>
+                    <input id="feedback-delta-neg" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">默认 0.05；公式使用 neg_coeff。</span>
+                  </div>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="feedback-min-adopted">最少 adopted <code>min_adopted_per_search</code></label>
+                    <input id="feedback-min-adopted" type="number" step="1" min="2" max="100" inputmode="numeric">
+                    <span class="field-hint">默认 2。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="feedback-max-adopted">最多 adopted <code>max_adopted_per_search</code></label>
+                    <input id="feedback-max-adopted" type="number" step="1" min="2" max="100" inputmode="numeric">
+                    <span class="field-hint">默认 10；超过不学习。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="feedback-session-dedupe">同会话去重天数 <code>session_dedupe_days</code></label>
+                    <input id="feedback-session-dedupe" type="number" step="1" min="1" max="365" inputmode="numeric">
+                    <span class="field-hint">默认 30。</span>
+                  </div>
+                </div>
+                <p class="form-error" id="feedback-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" type="submit">保存反馈学习配置</button>
+                  <span class="field-hint" id="feedback-note" role="status"></span>
+                </div>
+              </form>
+            </section>
+
+            <section class="card" id="experiment-config-card" aria-labelledby="experiment-config-title">
+              <div class="card-head">
+                <h2 id="experiment-config-title">在线 A/B 实验（SNN-V4）</h2>
+                <button class="btn btn-secondary btn-sm" id="experiment-reload" type="button">重新读取</button>
+              </div>
+              <p class="field-hint">开启后服务端按 session 哈希确定性分到 on/off 臂并覆盖 <code>activation_enabled</code>；报告见 <code>GET /api/admin/experiments/report</code>。实验 ID 必填；<code>ratio</code> 在 (0,1]；时间用 RFC3339。</p>
+              <form id="experiment-form" class="form" novalidate>
+                <div class="field-row">
+                  <label class="switch" for="experiment-enabled"><input id="experiment-enabled" type="checkbox"><span>启用在线实验 <code>enabled</code></span></label>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="experiment-id">实验 ID <code>id</code></label>
+                    <input id="experiment-id" type="text" autocomplete="off" spellcheck="false" placeholder="snnv-ab-2026-12">
+                    <span class="field-hint">必填；用于 search_event.experiment_id。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="experiment-ratio">on 臂比例 <code>ratio</code></label>
+                    <input id="experiment-ratio" type="number" step="0.001" min="0" max="1" inputmode="decimal">
+                    <span class="field-hint">范围 (0,1]，默认 0.5 表示各半。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="experiment-salt">分桶盐 <code>salt</code></label>
+                    <input id="experiment-salt" type="text" autocomplete="off" spellcheck="false" placeholder="可选">
+                  </div>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="experiment-scope-type">作用域类型 <code>scope_type</code></label>
+                    <select id="experiment-scope-type">
+                      <option value="">全局（空）</option>
+                      <option value="project">project</option>
+                      <option value="knowledge_domain">knowledge_domain</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="experiment-scope-id">作用域 ID <code>scope_id</code></label>
+                    <input id="experiment-scope-id" type="text" autocomplete="off" spellcheck="false" placeholder="project_id 或 knowledge_domain">
+                    <span class="field-hint">scope_type 非空时必填。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="experiment-start-at">开始时间 <code>start_at</code></label>
+                    <input id="experiment-start-at" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-28T00:00:00Z">
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="experiment-end-at">结束时间 <code>end_at</code></label>
+                  <input id="experiment-end-at" type="text" autocomplete="off" spellcheck="false" placeholder="2027-01-11T00:00:00Z">
+                  <span class="field-hint">RFC3339；空表示不限制。A/B 报告会校验 ≥14 天时长。</span>
+                </div>
+                <p class="form-error" id="experiment-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" type="submit">保存实验配置</button>
+                  <span class="field-hint" id="experiment-note" role="status"></span>
+                </div>
+              </form>
+            </section>
+
+            <section class="card" id="update-check-config-card" aria-labelledby="update-config-title">
+              <div class="card-head">
+                <h2 id="update-config-title">更新检查（GitHub Release）</h2>
+                <button class="btn btn-secondary btn-sm" id="update-reload" type="button">重新读取</button>
+              </div>
+              <p class="field-hint">启动时和之后按间隔只读检查 GitHub Release latest，仅提示不下载/安装。已保存配置优先于环境变量；URL/token 留空时回退 <code>SEAN_UPDATE_CHECK_URL</code> / <code>SEAN_UPDATE_CHECK_TOKEN</code>。</p>
+              <form id="update-form" class="form" novalidate>
+                <div class="field-row">
+                  <label class="switch" for="update-enabled"><input id="update-enabled" type="checkbox"><span>启用更新检查 <code>enabled</code></span></label>
+                </div>
+                <div class="field-grid-3">
+                  <div class="field">
+                    <label class="field-label" for="update-interval">检查间隔（分钟） <code>interval_minutes</code></label>
+                    <input id="update-interval" type="number" step="1" min="1" max="10080" inputmode="numeric">
+                    <span class="field-hint">默认 60（每小时一次）。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="update-api-url">Release API URL <code>release_api_url</code></label>
+                    <input id="update-api-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest">
+                    <span class="field-hint">留空使用默认 GitHub latest API。</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="update-token">GitHub Token（可选） <code>token</code></label>
+                    <input id="update-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持不变">
+                    <span class="field-hint">仅写不回显；用于缓解匿名 API 限流，可留空。</span>
+                  </div>
+                </div>
+                <p class="form-error" id="update-error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button class="btn btn-primary" type="submit">保存更新检查配置</button>
+                  <span class="field-hint" id="update-note" role="status"></span>
+                </div>
+              </form>
+            </section>
+          </div>
 
         </section>
 

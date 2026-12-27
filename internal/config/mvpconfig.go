@@ -34,7 +34,10 @@ type MVPConfig struct {
 	// DailyLLMCallLimit caps ALL provider LLM attempts per UTC day across every
 	// purpose (distillation, conflict resolution, Wiki refinement, taxonomy
 	// replanning), including failed attempts and retries. 0 means unlimited.
-	DailyLLMCallLimit         int            `json:"daily_llm_call_limit"`
+	DailyLLMCallLimit int `json:"daily_llm_call_limit"`
+	// Optional in-process LLM response cache TTL in seconds (0 = disabled).
+	// LLM_CACHE_TTL_SECONDS remains an environment fallback while this is 0.
+	LLMCacheTTLSeconds        int            `json:"llm_cache_ttl_seconds"`
 	ProjectDailyDistillLimits map[string]int `json:"project_daily_distill_limits"`
 	DomainDailyDistillLimits  map[string]int `json:"domain_daily_distill_limits"`
 	// Optional per-scope daily token budgets. Token usage is charged for every
@@ -91,6 +94,7 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		DailyDistillLimit:                 20 + r.IntN(181),
 		DailyTokenLimit:                   0,
 		DailyLLMCallLimit:                 0,
+		LLMCacheTTLSeconds:                0,
 		ProjectDailyDistillLimits:         map[string]int{},
 		DomainDailyDistillLimits:          map[string]int{},
 		ProjectDailyTokenLimits:           map[string]int{},
@@ -126,6 +130,7 @@ func DefaultMVPConfig() MVPConfig {
 		DailyDistillLimit:                 160,
 		DailyTokenLimit:                   0,
 		DailyLLMCallLimit:                 0,
+		LLMCacheTTLSeconds:                0,
 		ProjectDailyDistillLimits:         map[string]int{},
 		DomainDailyDistillLimits:          map[string]int{},
 		ProjectDailyTokenLimits:           map[string]int{},
@@ -163,6 +168,9 @@ func (c MVPConfig) Validate() error {
 	}
 	if c.DailyLLMCallLimit < 0 {
 		return fmt.Errorf("daily_llm_call_limit must be non-negative")
+	}
+	if c.LLMCacheTTLSeconds < 0 || c.LLMCacheTTLSeconds > 86400 {
+		return fmt.Errorf("llm_cache_ttl_seconds must be in [0,86400]")
 	}
 	if err := validateScopeLimits("project_daily_distill_limits", c.ProjectDailyDistillLimits); err != nil {
 		return err

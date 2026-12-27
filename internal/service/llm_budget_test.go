@@ -481,3 +481,39 @@ func TestUnifiedLLMBudgetCacheDisabledByDefault(t *testing.T) {
 		t.Fatalf("disabled cache budget = %+v, want attempts=2 tokens=24 cache_hits=0", snap)
 	}
 }
+
+// TestUnifiedLLMBudgetCacheTTLViaMVPConfig verifies the Web-UI/API-managed
+// llm_cache_ttl_seconds setting enables the same opt-in cache without the
+// LLM_CACHE_TTL_SECONDS environment variable.
+func TestUnifiedLLMBudgetCacheTTLViaMVPConfig(t *testing.T) {
+	t.Setenv("LLM_CACHE_TTL_SECONDS", "")
+	ctx := context.Background()
+	s, _, _ := testService(t)
+	s.MVP.DailyTokenLimit = 0
+	s.MVP.DailyLLMCallLimit = 0
+	s.MVP.LLMCacheTTLSeconds = 60
+	fake, client := newBudgetFakeLLM(t, successUsage(11))
+	s.LLM = client
+	meta := llmCallMeta{Purpose: llmPurposeConflict, ProjectID: "proj-a", KnowledgeDomain: "delivery", Attempt: 1}
+	if _, _, err := s.completeLLM(ctx, meta, "sys", "usr"); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	out, usage, err := s.completeLLM(ctx, meta, "sys", "usr")
+	if err != nil || usage.TotalTokens != 0 {
+		t.Fatalf("cached call = %q usage=%+v err=%v", out, usage, err)
+	}
+	if got := len(fake.callKinds()); got != 1 {
+		t.Fatalf("provider calls = %d, want 1", got)
+	}
+	if snap := s.DistillBudgetStatus(ctx); snap.CacheHits != 1 || snap.Attempts != 1 {
+		t.Fatalf("budget after MVP cache hit = %+v", snap)
+	}
+	// Dynamic setting change: disabling recreates/no-longer-uses the cache.
+	s.MVP.LLMCacheTTLSeconds = 0
+	if _, _, err := s.completeLLM(ctx, meta, "sys", "usr"); err != nil {
+		t.Fatalf("call after disabling cache: %v", err)
+	}
+	if got := len(fake.callKinds()); got != 2 {
+		t.Fatalf("provider calls after disabling cache = %d, want 2", got)
+	}
+}

@@ -358,25 +358,37 @@ func newLLMResponseCache(ttl time.Duration, maxEntries int) *llmResponseCache {
 	return &llmResponseCache{ttl: ttl, maxEntries: maxEntries, entries: map[string]llmCacheEntry{}}
 }
 
-func newLLMResponseCacheFromEnv() *llmResponseCache {
+// llmResponseCacheTTL resolves the effective cache TTL: the persisted MVP
+// setting (Web UI / API) wins when positive; LLM_CACHE_TTL_SECONDS remains an
+// environment fallback for configs that leave it at 0.
+func (s *Service) llmResponseCacheTTL() time.Duration {
+	if s.MVP.LLMCacheTTLSeconds > 0 {
+		return time.Duration(s.MVP.LLMCacheTTLSeconds) * time.Second
+	}
 	seconds := 0
 	if raw := strings.TrimSpace(os.Getenv(llmCacheTTLEnv)); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
 			seconds = v
 		}
 	}
-	return newLLMResponseCache(time.Duration(seconds)*time.Second, defaultLLMCacheMaxEntries)
+	return time.Duration(seconds) * time.Second
 }
 
-// llmResponseCacheStore lazily initialises the service cache from the
-// environment on first use and returns nil when caching is disabled.
+// llmResponseCacheStore returns the service cache for the current effective
+// TTL, recreating it when the setting changes, and nil when caching is off.
 func (s *Service) llmResponseCacheStore() *llmResponseCache {
-	s.cacheOnce.Do(func() {
-		c := newLLMResponseCacheFromEnv()
-		if c.ttl > 0 {
-			s.llmCache = c
-		}
-	})
+	ttl := s.llmResponseCacheTTL()
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	if ttl <= 0 {
+		s.llmCache = nil
+		s.llmCacheTTL = 0
+		return nil
+	}
+	if s.llmCache == nil || s.llmCacheTTL != ttl {
+		s.llmCache = newLLMResponseCache(ttl, defaultLLMCacheMaxEntries)
+		s.llmCacheTTL = ttl
+	}
 	return s.llmCache
 }
 

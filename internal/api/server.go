@@ -208,6 +208,8 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("DELETE /api/admin/knowledge/{id}", s.adminHandler(adminKnowledgePublishScope, s.handleDeleteKnowledge))
 	s.Mux.HandleFunc("POST /api/knowledge/{id}", s.adminHandler(adminKnowledgePublishScope, s.handleCorrectKnowledge))
 	s.Mux.HandleFunc("PATCH /api/admin/knowledge/{id}", s.adminHandler(adminKnowledgePublishScope, s.handleEditKnowledge))
+	s.Mux.HandleFunc("GET /api/config/update-check", s.adminHandler(adminConfigReadScope, s.handleGetUpdateCheckConfig))
+	s.Mux.HandleFunc("POST /api/config/update-check", s.adminHandler(adminConfigWriteScope, s.handleSetUpdateCheckConfig))
 	s.Mux.HandleFunc("GET /api/config/mvp", s.adminScopeIfAdmin(adminConfigReadScope, s.handleGetMVPConfig))
 	s.Mux.HandleFunc("POST /api/config/mvp", s.adminHandler(adminConfigWriteScope, s.handleSetMVPConfig))
 	s.Mux.HandleFunc("GET /api/config/activation", s.adminScopeIfAdmin(adminConfigReadScope, s.handleGetActivation))

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -322,59 +321,56 @@ func run() error {
 	}
 }
 
-// updateCheckEnabled reports whether startup/hourly GitHub Release checks are
-// enabled (default true; set SEAN_UPDATE_CHECK_ENABLED=false/0/off to disable).
-func updateCheckEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEAN_UPDATE_CHECK_ENABLED"))) {
-	case "0", "false", "no", "off", "disabled":
-		return false
-	default:
-		return true
-	}
-}
-
-// updateCheckInterval returns the update-check interval (default 1 hour).
-func updateCheckInterval() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("SEAN_UPDATE_CHECK_INTERVAL")); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return time.Hour
-}
-
-// startUpdateChecker schedules the startup + periodic update check. It uses
-// the service's persisted status so the admin monitor can display the latest
-// result; only the update checker goroutine owns these writes.
+// startUpdateChecker schedules the startup + periodic update check from the
+// persisted service config (editable in the admin UI; environment variables
+// provide defaults when no saved config exists). It runs immediately at
+// startup when enabled, then once per configured interval (default 60 minutes).
+// When disabled it polls the config every 30 seconds so enabling it in the Web
+// UI takes effect without a restart. stdio mode never calls this function.
 func startUpdateChecker(ctx context.Context, svc *service.Service) {
-	if !updateCheckEnabled() {
-		log.Printf("sean update check disabled (SEAN_UPDATE_CHECK_ENABLED)")
-		return
-	}
-	interval := updateCheckInterval()
 	go func() {
-		check := func() {
+		disabledLogged := false
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			cfg, err := svc.LoadUpdateCheckConfig(ctx)
+			if err != nil {
+				log.Printf("sean update check config error (using defaults): %v", err)
+				cfg = service.DefaultUpdateCheckConfig()
+			}
+			if !cfg.Enabled {
+				if !disabledLogged {
+					log.Printf("sean update check disabled (configured in admin UI or SEAN_UPDATE_CHECK_ENABLED)")
+					disabledLogged = true
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(30 * time.Second):
+					continue
+				}
+			}
+			disabledLogged = false
 			res, err := svc.RunUpdateCheck(ctx)
 			if ctx.Err() != nil {
 				return
 			}
 			if err != nil {
 				log.Printf("sean update check failed: %v", err)
-				return
-			}
-			if res.UpdateAvailable {
+			} else if res.UpdateAvailable {
 				log.Printf("sean update available: current %s, latest %s (%s)", res.CurrentVersion, res.LatestVersion, res.LatestURL)
 			}
-		}
-		check()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
+			wait := time.Duration(cfg.IntervalMinutes) * time.Minute
+			if wait <= 0 {
+				wait = time.Hour
+			}
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case <-ticker.C:
-				check()
+			case <-timer.C:
 			}
 		}
 	}()

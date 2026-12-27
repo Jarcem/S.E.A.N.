@@ -39,11 +39,12 @@ type Service struct {
 	sessLease sessionLease
 	breakerMu sync.Mutex
 	// budgetMu serialises R-08 unified LLM budget records (settings JSON and
-	// token counters); cacheOnce lazy-initialises the opt-in response cache.
-	budgetMu  sync.Mutex
-	cacheOnce sync.Once
-	llmCache  *llmResponseCache
-	Metrics   metrics.Collector
+	// token counters); cacheMu guards the opt-in in-process response cache.
+	budgetMu    sync.Mutex
+	cacheMu     sync.Mutex
+	llmCache    *llmResponseCache
+	llmCacheTTL time.Duration
+	Metrics     metrics.Collector
 }
 
 // ImportJobPayload is the scheduler payload for a source-import job.

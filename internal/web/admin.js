@@ -45,6 +45,7 @@
     { key: 'daily_distill_limit', id: 'mvp-budget', int: true },
     { key: 'daily_token_limit', id: 'mvp-token-budget', int: true },
     { key: 'daily_llm_call_limit', id: 'mvp-llm-call-limit', int: true },
+    { key: 'llm_cache_ttl_seconds', id: 'mvp-llm-cache-ttl', int: true },
     { key: 'project_daily_distill_limits', id: 'mvp-project-limits', type: 'json' },
     { key: 'domain_daily_distill_limits', id: 'mvp-domain-limits', type: 'json' },
     { key: 'project_daily_token_limits', id: 'mvp-project-token-limits', type: 'json' },
@@ -99,6 +100,43 @@
         { key: 'snn_relatedness_weight', id: 'tax-snn-weight' }
       ]
     },
+    feedback: {
+      path: '/api/config/activation-feedback', form: 'feedback-form', reload: 'feedback-reload', errorId: 'feedback-error', noteId: 'feedback-note', label: 'SNN 反馈学习配置',
+      fields: [
+        { key: 'enabled', id: 'feedback-enabled', type: 'checkbox' },
+        { key: 'window_days', id: 'feedback-window-days', int: true },
+        { key: 'initial_weight', id: 'feedback-initial-weight' },
+        { key: 'cap', id: 'feedback-cap' },
+        { key: 'delta_pos', id: 'feedback-delta-pos' },
+        { key: 'neg_coeff', id: 'feedback-neg-coeff' },
+        { key: 'delta_neg', id: 'feedback-delta-neg' },
+        { key: 'min_adopted_per_search', id: 'feedback-min-adopted', int: true },
+        { key: 'max_adopted_per_search', id: 'feedback-max-adopted', int: true },
+        { key: 'session_dedupe_days', id: 'feedback-session-dedupe', int: true }
+      ]
+    },
+    experiment: {
+      path: '/api/config/experiment', form: 'experiment-form', reload: 'experiment-reload', errorId: 'experiment-error', noteId: 'experiment-note', label: '在线实验配置',
+      fields: [
+        { key: 'id', id: 'experiment-id', type: 'text' },
+        { key: 'enabled', id: 'experiment-enabled', type: 'checkbox' },
+        { key: 'scope_type', id: 'experiment-scope-type', type: 'select' },
+        { key: 'scope_id', id: 'experiment-scope-id', type: 'text' },
+        { key: 'salt', id: 'experiment-salt', type: 'text' },
+        { key: 'start_at', id: 'experiment-start-at', type: 'text' },
+        { key: 'end_at', id: 'experiment-end-at', type: 'text' },
+        { key: 'ratio', id: 'experiment-ratio' }
+      ]
+    },
+    update: {
+      path: '/api/config/update-check', form: 'update-form', reload: 'update-reload', errorId: 'update-error', noteId: 'update-note', label: '更新检查配置',
+      fields: [
+        { key: 'enabled', id: 'update-enabled', type: 'checkbox' },
+        { key: 'interval_minutes', id: 'update-interval', int: true },
+        { key: 'release_api_url', id: 'update-api-url', type: 'text' },
+        { key: 'token', id: 'update-token', type: 'text' }
+      ]
+    },
     ops: {
       path: '/api/config/operations', form: 'ops-form', reload: 'ops-reload', errorId: 'ops-error', noteId: 'ops-note', label: '运维配置',
       fields: [
@@ -121,6 +159,7 @@
     loading: Object.create(null),
     sources: [],
     keys: [],
+    roleBindings: [],
     aclPolicies: null,
     aclLoaded: false,
     aclError: '',
@@ -557,6 +596,7 @@
     state.loading = Object.create(null);
     state.sources = [];
     state.keys = [];
+    state.roleBindings = [];
     state.knowledge = [];
     state.audit = [];
     state.selectedKnowledgeId = null;
@@ -587,7 +627,7 @@
 
     hideOneTimeKey();
 
-    ['sources-list', 'keys-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'content-list', 'content-detail', 'review-list', 'review-detail', 'audit-list', 'toasts'].forEach(function (id) {
+    ['sources-list', 'keys-list', 'rb-list', 'acls-list', 'knowledge-list', 'knowledge-detail', 'content-list', 'content-detail', 'review-list', 'review-detail', 'audit-list', 'toasts'].forEach(function (id) {
       var node = $(id);
       if (node) node.replaceChildren();
     });
@@ -1503,7 +1543,10 @@
       state.loaded.keys = true;
       renderKeys();
       await aclReady;
-      if (epoch === authEpoch) renderKeys();
+      if (epoch === authEpoch) {
+        renderKeys();
+        loadRoleBindings();
+      }
     } catch (err) {
       if (epoch !== authEpoch || (err && err.status === 401)) return;
       renderLoadError($('keys-list'), (err && err.message) || 'API Key 列表加载失败', loadKeys);
@@ -1555,6 +1598,127 @@
       if (epoch === authEpoch && err && err.status !== 401) showFormError('key-error', '创建失败：' + ((err && err.message) || '未知错误'));
     } finally {
       if (epoch === authEpoch) setButtonBusy($('key-submit'), false, '', '创建 API Key');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 动态角色绑定（role_binding）：与 api_key 的基础 role/ACL 叠加，保存即时生效
+  // ---------------------------------------------------------------------------
+  function fillRoleBindingSelectors() {
+    var keySel = $('rb-key');
+    if (keySel) {
+      var prevKey = keySel.value;
+      keySel.replaceChildren();
+      var list = state.keys || [];
+      keySel.appendChild(el('option', { value: '' }, list.length ? '请选择 API Key…' : '— 暂无 API Key，请先创建 —'));
+      list.forEach(function (item) {
+        var id = keyIdOf(item);
+        if (!id) return;
+        var name = s(pick(item, 'name', 'title', 'display_name')) || '（未命名 Key）';
+        keySel.appendChild(el('option', { value: id }, name + '（#' + id + '）'));
+      });
+      keySel.disabled = !list.length;
+      var hasPrev = false;
+      Array.prototype.forEach.call(keySel.options, function (o) { if (o.value === prevKey) hasPrev = true; });
+      if (hasPrev && prevKey !== '') keySel.value = prevKey;
+    }
+    var aclSel = $('rb-acl');
+    if (aclSel) {
+      var prevAcl = aclSel.value;
+      aclSel.replaceChildren();
+      aclSel.appendChild(el('option', { value: '' }, '全局（所有 ACL）'));
+      var acls = state.aclPolicies || [];
+      acls.forEach(function (item) {
+        var id = policyIdOf(item);
+        if (!id) return;
+        var name = policyNameOf(item) || '（未命名策略）';
+        aclSel.appendChild(el('option', { value: id }, '#' + id + ' · ' + name));
+      });
+      var hasAcl = false;
+      Array.prototype.forEach.call(aclSel.options, function (o) { if (o.value === prevAcl) hasAcl = true; });
+      aclSel.value = hasAcl ? prevAcl : '';
+    }
+  }
+
+  function renderRoleBindings() {
+    var container = $('rb-list');
+    if (!container) return;
+    var items = state.roleBindings || [];
+    if (!items.length) {
+      container.replaceChildren(emptyBox('还没有动态角色绑定。', '基础角色与 ACL 已由 API Key 提供；需要额外域内角色时可在上方添加绑定。'));
+      return;
+    }
+    var rows = items.map(function (b) {
+      var acl = s(pick(b, 'acl_policy_id', 'acl'));
+      var actions = el('div', { class: 'actions' });
+      var del = el('button', { class: 'btn btn-danger-ghost btn-sm', type: 'button' }, '删除');
+      del.addEventListener('click', function () { deleteRoleBinding(b); });
+      actions.appendChild(del);
+      return [
+        cell('主体', s(pick(b, 'subject'))),
+        cell('角色', s(pick(b, 'role'))),
+        cell('ACL 作用域', acl ? policyLabel(acl) : '全局（所有 ACL）'),
+        el('td', { 'data-label': '操作' }, actions)
+      ];
+    });
+    container.replaceChildren(buildTable(['主体', '角色', 'ACL 作用域', '操作'], rows));
+  }
+
+  async function loadRoleBindings() {
+    if (!$('rb-form')) return;
+    var epoch = authEpoch;
+    try {
+      await ensureAclOptions().catch(function () { return null; });
+      if (epoch !== authEpoch) return;
+      fillRoleBindingSelectors();
+      if (!state.roleBindings || !state.roleBindings.length) renderLoading($('rb-list'), '正在加载角色绑定…');
+      var data = await api('/api/admin/role-bindings');
+      if (epoch !== authEpoch) return;
+      state.roleBindings = isObj(data) && Array.isArray(data.items) ? data.items : [];
+      renderRoleBindings();
+    } catch (err) {
+      if (epoch !== authEpoch || (err && err.status === 401)) return;
+      renderLoadError($('rb-list'), (err && err.message) || '角色绑定加载失败', loadRoleBindings);
+    }
+  }
+
+  async function onRoleBindingSubmit(ev) {
+    ev.preventDefault();
+    showFormError('rb-error', '');
+    var keySel = $('rb-key');
+    var key = keySel ? keySel.value : '';
+    var role = $('rb-role') ? $('rb-role').value : '';
+    var acl = $('rb-acl') ? $('rb-acl').value : '';
+    if (!key) { failForm('rb-error', '请选择 API Key。', keySel); return; }
+    if (!role) { failForm('rb-error', '请选择角色。', $('rb-role')); return; }
+    var btn = $('rb-submit');
+    var epoch = authEpoch;
+    setButtonBusy(btn, true, '保存中…', '添加 / 更新角色绑定');
+    try {
+      await api('/api/admin/role-bindings', { method: 'POST', json: { api_key_id: key, role: role, acl_policy_id: acl } });
+      if (epoch !== authEpoch) return;
+      if ($('rb-note')) $('rb-note').textContent = '已保存并即时生效';
+      toast('角色绑定已保存。', 'success');
+      await loadRoleBindings();
+    } catch (err) {
+      if (epoch === authEpoch && err && err.status !== 401) showFormError('rb-error', '保存失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      if (epoch === authEpoch) setButtonBusy(btn, false, '', '添加 / 更新角色绑定');
+    }
+  }
+
+  async function deleteRoleBinding(b) {
+    var id = s(pick(b, 'id'));
+    if (!id) return;
+    var subject = s(pick(b, 'subject'));
+    var role = s(pick(b, 'role'));
+    if (!window.confirm('删除角色绑定 ' + subject + ' → ' + role + '？该主体相关会话将被吊销，权限即时收回。')) return;
+    try {
+      await api('/api/admin/role-bindings/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('角色绑定已删除。', 'success');
+      await loadRoleBindings();
+    } catch (err) {
+      if (err && err.status !== 401) showFormError('rb-error', '删除失败：' + ((err && err.message) || '未知错误'));
     }
   }
 
@@ -2827,9 +2991,12 @@
     if (values.wiki_hint_summary_chars !== undefined && (values.wiki_hint_summary_chars < 0 || values.wiki_hint_summary_chars > 1000)) {
       problems.push({ id: 'mvp-wiki-hint-chars', msg: 'Wiki-Hint 摘要字数需在 [0, 1000] 范围内。' });
     }
-    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['daily_token_limit', 'mvp-token-budget'], ['daily_llm_call_limit', 'mvp-llm-call-limit'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
+    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['daily_token_limit', 'mvp-token-budget'], ['daily_llm_call_limit', 'mvp-llm-call-limit'], ['llm_cache_ttl_seconds', 'mvp-llm-cache-ttl'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
       if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '时间窗口与每日预算不能为负数。' });
     });
+    if (values.llm_cache_ttl_seconds !== undefined && (values.llm_cache_ttl_seconds < 0 || values.llm_cache_ttl_seconds > 86400)) {
+      problems.push({ id: 'mvp-llm-cache-ttl', msg: 'LLM 响应缓存 TTL 需在 [0, 86400] 秒内。' });
+    }
     [['project_daily_distill_limits', 'mvp-project-limits'], ['domain_daily_distill_limits', 'mvp-domain-limits'], ['project_daily_token_limits', 'mvp-project-token-limits'], ['domain_daily_token_limits', 'mvp-domain-token-limits']].forEach(function (pair) {
       var m = values[pair[0]];
       if (m && typeof m === 'object') {
@@ -3655,7 +3822,7 @@
   }
 
   async function loadDesignConfigs() {
-    var results = await Promise.all([loadDesignGroup('gov'), loadDesignGroup('dist'), loadDesignGroup('tax'), loadDesignGroup('ops'), loadWikiPlansConfig()]);
+    var results = await Promise.all([loadDesignGroup('gov'), loadDesignGroup('dist'), loadDesignGroup('tax'), loadDesignGroup('feedback'), loadDesignGroup('experiment'), loadDesignGroup('update'), loadDesignGroup('ops'), loadWikiPlansConfig()]);
     return results.every(function (x) { return x !== false; });
   }
 
@@ -4769,6 +4936,8 @@
 
     $('keys-refresh').addEventListener('click', function () { loadKeys(); });
     $('key-form').addEventListener('submit', onKeyCreate);
+    if ($('rb-refresh')) $('rb-refresh').addEventListener('click', function () { loadRoleBindings(); });
+    if ($('rb-form')) $('rb-form').addEventListener('submit', onRoleBindingSubmit);
     $('key-copy-btn').addEventListener('click', onCopyKey);
     $('key-created-dismiss').addEventListener('click', hideOneTimeKey);
 

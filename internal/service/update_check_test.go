@@ -131,3 +131,98 @@ func TestUpdateCheckEndpointOverrideFromEnv(t *testing.T) {
 		t.Fatal("SEAN_UPDATE_CHECK_URL override was not used")
 	}
 }
+
+func TestUpdateCheckConfigDefaultsAndEnvFallback(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := testService(t)
+	t.Setenv("SEAN_UPDATE_CHECK_ENABLED", "false")
+	t.Setenv("SEAN_UPDATE_CHECK_INTERVAL", "15m")
+	t.Setenv("SEAN_UPDATE_CHECK_URL", "https://mirror.example/releases/latest")
+	t.Setenv("SEAN_UPDATE_CHECK_TOKEN", "env-token")
+	cfg, err := s.LoadUpdateCheckConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Enabled || cfg.IntervalMinutes != 15 || cfg.ReleaseAPIURL != "https://mirror.example/releases/latest" || cfg.Token != "env-token" || !cfg.TokenSet {
+		t.Fatalf("env fallback config = %+v", cfg)
+	}
+}
+
+func TestUpdateCheckConfigSaveValidationAndTokenPreservation(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := testService(t)
+	// Stored config overrides env for enabled/interval, while empty URL/token
+	// still fall back to the environment.
+	t.Setenv("SEAN_UPDATE_CHECK_ENABLED", "true")
+	t.Setenv("SEAN_UPDATE_CHECK_INTERVAL", "5m")
+	t.Setenv("SEAN_UPDATE_CHECK_URL", "https://env.example/releases/latest")
+	t.Setenv("SEAN_UPDATE_CHECK_TOKEN", "env-token")
+	saved, err := s.SaveUpdateCheckConfig(ctx, UpdateCheckConfig{Enabled: false, IntervalMinutes: 30, ReleaseAPIURL: "", Token: "stored-token"}, "admin")
+	if err != nil {
+		t.Fatalf("SaveUpdateCheckConfig: %v", err)
+	}
+	if saved.Enabled || saved.IntervalMinutes != 30 || !saved.TokenSet {
+		t.Fatalf("saved config = %+v", saved)
+	}
+	loaded, err := s.LoadUpdateCheckConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Enabled || loaded.IntervalMinutes != 30 {
+		t.Fatalf("stored config did not override env: %+v", loaded)
+	}
+	if loaded.ReleaseAPIURL != "https://env.example/releases/latest" || loaded.Token != "stored-token" {
+		t.Fatalf("fallback/preservation config = %+v", loaded)
+	}
+	// Saving with an empty token preserves the stored token (and does not
+	// persist the environment token when none was stored).
+	saved2, err := s.SaveUpdateCheckConfig(ctx, UpdateCheckConfig{Enabled: true, IntervalMinutes: 45, ReleaseAPIURL: "https://saved.example/latest", Token: ""}, "admin")
+	if err != nil {
+		t.Fatalf("second save: %v", err)
+	}
+	if saved2.Token != "stored-token" || !saved2.TokenSet || saved2.IntervalMinutes != 45 {
+		t.Fatalf("token preservation = %+v", saved2)
+	}
+	// Validation errors.
+	for _, bad := range []UpdateCheckConfig{
+		{Enabled: true, IntervalMinutes: 0},
+		{Enabled: true, IntervalMinutes: 10081},
+		{Enabled: true, IntervalMinutes: 60, ReleaseAPIURL: "ftp://example.test/latest"},
+		{Enabled: true, IntervalMinutes: 60, ReleaseAPIURL: "not-a-url"},
+	} {
+		if _, err := s.SaveUpdateCheckConfig(ctx, bad, "admin"); err == nil {
+			t.Fatalf("expected validation error for %+v", bad)
+		}
+	}
+	// Config change audit is written.
+	events, _ := st.ListAudit(ctx, 100, 0)
+	found := false
+	for _, e := range events {
+		if e.Action == "config_change" && e.ResourceType == "update_check_config" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("update_check_config config_change audit not found")
+	}
+}
+
+func TestRunUpdateCheckUsesPersistedConfig(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := testService(t)
+	srv := updateCheckServer(t, "v9.9.9", nil)
+	// Persist the mock URL in config; env URL points elsewhere to prove the
+	// stored config wins.
+	t.Setenv("SEAN_UPDATE_CHECK_URL", "http://127.0.0.1:1/unreachable")
+	if _, err := s.SaveUpdateCheckConfig(ctx, UpdateCheckConfig{Enabled: true, IntervalMinutes: 60, ReleaseAPIURL: srv.URL}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.RunUpdateCheck(ctx)
+	if err != nil {
+		t.Fatalf("RunUpdateCheck: %v", err)
+	}
+	if !res.UpdateAvailable || res.LatestVersion != "9.9.9" {
+		t.Fatalf("result = %+v", res)
+	}
+}

@@ -88,6 +88,9 @@ func (s *Service) CorrectKnowledge(ctx context.Context, knowledgeID, title, summ
 		chunks[0].Content = k.Summary
 		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
 		chunks[0].Embedding = vec
+		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+			return domain.Knowledge{}, err
+		}
 		if k.Status == "active" {
 			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
 				return domain.Knowledge{}, err

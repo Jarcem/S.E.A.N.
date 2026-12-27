@@ -85,6 +85,9 @@ func (s *Service) EditKnowledge(ctx context.Context, id string, in EditKnowledge
 		chunks[0].Content = k.Summary
 		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
 		chunks[0].Embedding = vec
+		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+			return domain.Knowledge{}, err
+		}
 		if k.Status == "active" {
 			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
 				return domain.Knowledge{}, err
@@ -119,6 +122,10 @@ func (s *Service) EditWikiContent(ctx context.Context, nodeID, title, summary, a
 	k.Summary = truncateRunes(summary, 8000)
 	k.Version++
 	k.UpdatedAt = domain.Now()
+	chunks, err := s.St.GetKnowledgeChunks(ctx, k.ID)
+	if err != nil {
+		return domain.Knowledge{}, "", err
+	}
 	ev, err := s.St.GetEvidenceForKnowledge(ctx, k.ID)
 	if err != nil {
 		return domain.Knowledge{}, "", err
@@ -143,7 +150,7 @@ func (s *Service) EditWikiContent(ctx context.Context, nodeID, title, summary, a
 		return domain.Knowledge{}, "", err
 	}
 	_ = s.St.UpsertWikiSummaryCard(ctx, k)
-	if chunks, cerr := s.St.GetKnowledgeChunks(ctx, k.ID); cerr == nil && len(chunks) > 0 {
+	if len(chunks) > 0 {
 		vec64 := s.Embedder.Embed(k.Summary)
 		vec := make([]float32, len(vec64))
 		for i := range vec64 {
@@ -152,6 +159,9 @@ func (s *Service) EditWikiContent(ctx context.Context, nodeID, title, summary, a
 		chunks[0].Content = k.Summary
 		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
 		chunks[0].Embedding = vec
+		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+			return domain.Knowledge{}, "", err
+		}
 		if k.Status == "active" {
 			_ = s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]})
 		}

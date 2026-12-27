@@ -315,8 +315,9 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 }
 
 // UpdateKnowledge applies a correction to one knowledge item: it bumps the
-// version, writes the new summary/title/status, and appends a knowledge_version
-// row so the LLM-Wiki chain keeps the full edit history.
+// version, writes the editable metadata (title, summary, project/domain,
+// validity, confidence, status) and appends a knowledge_version row so the
+// LLM-Wiki chain keeps the full edit history.
 func (s *Store) UpdateKnowledge(ctx context.Context, k domain.Knowledge, createdBy string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -328,8 +329,8 @@ func (s *Store) UpdateKnowledge(ctx context.Context, k domain.Knowledge, created
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, confidence=?, status=?, version=?, updated_at=? WHERE id=?"),
-		k.Title, k.Summary, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, project_id=?, knowledge_domain=?, valid_to=?, confidence=?, status=?, version=?, updated_at=? WHERE id=?"),
+		k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.ValidTo, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.ID); err != nil {
 		return fmt.Errorf("update knowledge: %w", err)
 	}
 	h := sha256.Sum256([]byte(k.Title + "\n" + k.Summary))
@@ -341,6 +342,25 @@ func (s *Store) UpdateKnowledge(ctx context.Context, k domain.Knowledge, created
 		return err
 	}
 	commit = true
+	return nil
+}
+
+// UpdateKnowledgeChunk persists the derived fields of one knowledge chunk by
+// chunk id and owning knowledge id. It returns ErrNotFound when no matching row
+// exists so callers never assume an edit reached the authoritative SQL store.
+func (s *Store) UpdateKnowledgeChunk(ctx context.Context, c domain.KnowledgeChunk) error {
+	res, err := s.exec(ctx, "UPDATE knowledge_chunk SET content=?, content_hash=?, embedding=?, acl_policy_id=?, page_no=?, source_doc_id=? WHERE id=? AND knowledge_id=?",
+		c.Content, c.ContentHash, encodeEmbedding(c.Embedding), c.ACLPolicyID, c.PageNo, c.SourceDocID, c.ID, c.KnowledgeID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
 	return nil
 }
 

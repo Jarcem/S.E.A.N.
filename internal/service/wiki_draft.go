@@ -106,6 +106,9 @@ func (s *Service) ApplyWikiDraft(ctx context.Context, draftID, actor string) (do
 		chunks[0].Content = k.Summary
 		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
 		chunks[0].Embedding = vec
+		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+			return d, err
+		}
 		if k.Status == "active" {
 			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
 				return d, err

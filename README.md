@@ -373,7 +373,7 @@ data/
 ├─ sean.db              SQLite metadata, knowledge, audit, scheduler
 ├─ lancedb/             vector + full-text index
 ├─ wiki/                bare Git LLM-Wiki
-├─ evidence/            source evidence and chunks
+├─ sources/            source documents and chunks
 └─ bootstrap_admin_key.txt
 ```
 
@@ -682,7 +682,7 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat provider for distillation; without it, deterministic extraction is used |
 | `LLM_SESSION_ID` | generated | Optional process-wide default for the `x-opencode-session` header; distillation calls override it with `sean-<session_id>` |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Interval of the Hebbian learning / decay / trace-pruning maintenance job |
-| `MVP_CONFIG_SEED` | random | Fixed seed for reproducible initial MVP parameters; persisted and adjustable in the console |
+| `MVP_CONFIG_SEED` | random | Kept for legacy config compatibility; since v1.0.0 first-run initialization uses fixed defaults and no longer depends on this seed |
 | `SEAN_BOOTSTRAP_KEY` | generated | Optional fixed first admin key; otherwise written to `bootstrap_admin_key.txt` |
 | `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | Maximum attempts per scheduled job |
 | `SEAN_SCHEDULER_BASE_BACKOFF` | `1s` | Initial retry backoff |

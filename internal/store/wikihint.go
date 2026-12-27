@@ -61,4 +61,3 @@ func HintsDecode(raw string) ([]domain.WikiHintItem, error) {
 	}
 	return out, nil
 }
-

@@ -21,14 +21,14 @@ type MVPConfig struct {
 	AutoPublishEnabled bool    `json:"auto_publish_enabled"`
 	// Wiki-Hint narrow exception (Owner 2026-12-23): default on, only non-citable
 	// Wiki summary hints are injected; search remains agent-initiated.
-	WikiHintEnabled      bool    `json:"wiki_hint_enabled"`
-	WikiHintLimit        int     `json:"wiki_hint_limit"`
-	WikiHintSummaryChars int     `json:"wiki_hint_summary_chars"`
+	WikiHintEnabled      bool `json:"wiki_hint_enabled"`
+	WikiHintLimit        int  `json:"wiki_hint_limit"`
+	WikiHintSummaryChars int  `json:"wiki_hint_summary_chars"`
 	// Knowledge-QC (Owner 2026-12-23): reusability gate + default validity for
 	// auto-distilled (hybrid) knowledge.
-	ReusableMinConfidence float64 `json:"reusable_min_confidence"`
-	HybridDefaultValidDays int    `json:"hybrid_default_valid_days"`
-	M1ConfigVersion    int     `json:"version"`
+	ReusableMinConfidence  float64 `json:"reusable_min_confidence"`
+	HybridDefaultValidDays int     `json:"hybrid_default_valid_days"`
+	M1ConfigVersion        int     `json:"version"`
 }
 
 func clamp(v, lo, hi float64) float64 { return max(lo, min(hi, v)) }
@@ -46,22 +46,22 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		sv, sb = sv*scale, sb*scale
 	}
 	return MVPConfig{
-		Seed:               seed,
-		SearchVector:       round3(sv),
-		SearchBM25:         round3(sb),
-		SearchActivation:   round3(1 - round3(sv) - round3(sb)),
-		ConfidencePublish:  round3(0.55 + r.Float64()*0.30),
-		ObservationHours:   1 + r.IntN(72),
-		MergeWindowSec:     30 + r.IntN(271),
-		DailyDistillLimit:  20 + r.IntN(181),
-		CircuitBreakerPct:  round3(0.15 + r.Float64()*0.30),
-		AutoPublishEnabled: true,
-		WikiHintEnabled:      true,
-		WikiHintLimit:        3,
-		WikiHintSummaryChars: 120,
-		ReusableMinConfidence: 0.7,
+		Seed:                   seed,
+		SearchVector:           round3(sv),
+		SearchBM25:             round3(sb),
+		SearchActivation:       round3(1 - round3(sv) - round3(sb)),
+		ConfidencePublish:      round3(0.55 + r.Float64()*0.30),
+		ObservationHours:       1 + r.IntN(72),
+		MergeWindowSec:         30 + r.IntN(271),
+		DailyDistillLimit:      20 + r.IntN(181),
+		CircuitBreakerPct:      round3(0.15 + r.Float64()*0.30),
+		AutoPublishEnabled:     true,
+		WikiHintEnabled:        true,
+		WikiHintLimit:          3,
+		WikiHintSummaryChars:   120,
+		ReusableMinConfidence:  0.7,
 		HybridDefaultValidDays: 30,
-		M1ConfigVersion:    1,
+		M1ConfigVersion:        1,
 	}
 }
 
@@ -71,22 +71,22 @@ func round3(v float64) float64 { return float64(int64(v*1000+0.5)) / 1000 }
 // release (snapshot of the reference deployment configuration).
 func DefaultMVPConfig() MVPConfig {
 	return MVPConfig{
-		Seed:               7525682805043780142,
-		SearchVector:       0.411,
-		SearchBM25:         0.393,
-		SearchActivation:   0.196,
-		ConfidencePublish:  0.6,
-		ObservationHours:   1,
-		MergeWindowSec:     600,
-		DailyDistillLimit:  160,
-		CircuitBreakerPct:  0.5,
-		AutoPublishEnabled: true,
-		WikiHintEnabled:      true,
-		WikiHintLimit:        3,
-		WikiHintSummaryChars: 120,
-		ReusableMinConfidence: 0.7,
+		Seed:                   7525682805043780142,
+		SearchVector:           0.411,
+		SearchBM25:             0.393,
+		SearchActivation:       0.196,
+		ConfidencePublish:      0.6,
+		ObservationHours:       1,
+		MergeWindowSec:         600,
+		DailyDistillLimit:      160,
+		CircuitBreakerPct:      0.5,
+		AutoPublishEnabled:     true,
+		WikiHintEnabled:        true,
+		WikiHintLimit:          3,
+		WikiHintSummaryChars:   120,
+		ReusableMinConfidence:  0.7,
 		HybridDefaultValidDays: 30,
-		M1ConfigVersion:    1,
+		M1ConfigVersion:        1,
 	}
 }
 

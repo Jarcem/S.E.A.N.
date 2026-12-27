@@ -373,7 +373,7 @@ data/
 ├─ sean.db              SQLite 元数据、知识、审计、调度
 ├─ lancedb/             向量 + 全文索引
 ├─ wiki/                bare Git LLM-Wiki
-├─ evidence/            原始资料证据与分块
+├─ sources/            原始资料与分块
 └─ bootstrap_admin_key.txt
 ```
 
@@ -682,7 +682,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI 兼容对话模型，用于提炼；未配置时使用确定性提取 |
 | `LLM_SESSION_ID` | 自动生成 | 可选的进程级 `x-opencode-session` 默认值；蒸馏调用会用 `sean-<session_id>` 覆盖 |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Hebbian 学习 / 衰减 / trace 清理维护任务的间隔 |
-| `MVP_CONFIG_SEED` | 随机 | 可复现初始 MVP 参数的固定种子；持久化，并可在管理台动态调整 |
+| `MVP_CONFIG_SEED` | 随机 | 兼容旧配置保留；v1.0.0 起首次初始化使用固定默认值，不再依赖该 seed |
 | `SEAN_BOOTSTRAP_KEY` | 自动生成 | 可选的固定初始管理员 Key；否则写入 `bootstrap_admin_key.txt` |
 | `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | 每个定时任务的最大尝试次数 |
 | `SEAN_SCHEDULER_BASE_BACKOFF` | `1s` | 首次重试退避 |

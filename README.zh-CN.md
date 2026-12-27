@@ -84,6 +84,12 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-27 · 第四轮加固：可选 Token / 分 scope 预算与 gap_policy=wait（Unreleased）
+
+- **R-08 预算** — `MVPConfig` 新增可选的每日 token 上限（`daily_token_limit`，默认 `0` 表示不限制）与可选的按项目 / 按知识域每日提炼次数上限（`project_daily_distill_limits`、`domain_daily_distill_limits`，默认空）。蒸馏额度检查同时约束全局次数、全局 token 与匹配的 scope 限额；成功的可复用 LLM 提炼会计入次数、token 及已配置的 scope 计数。未匹配的 scope 仅回退到全局上限。监控接口与 `GET /api/config/mvp` 会返回新限额及分 scope 用量。
+- **R-09 缺号等待** — `gap_policy=wait` 在 watermark 与当前最高 turn 之间存在缺失轮次时，通过 scheduler 软重试延迟处理：释放 claim（不消耗任务/scheduler 尝试次数、不推进 watermark），等待期间不持有会话租约，并持久化等待起点，使 `gap_wait_timeout_sec` 能跨重试/重启生效。缺号补齐后正常合并；超时后走既有 skip 路径并写入 `turn_seq_gap` 审计。`gap_policy=skip` 仍是默认值。
+- **管理界面** — MVP 配置新增 token 上限与项目/知识域限额 JSON 字段及前端校验；监控预算卡片展示 token 与分 scope 用量。
+
 ### 2026-12-27 · 第三轮加固：冲突治理、迁移与可观测性（Unreleased）
 
 - **冲突治理覆盖** — 蒸馏、观察期晋升与人工审批也运行冲突检测；冲突候选保持 `provisional`/`rejected`，不进入索引/Wiki；重复检测复用现有冲突与工单。
@@ -100,14 +106,6 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **授权与 scopes** — `GET /api/knowledge/{id}` 需要读权限；已知工具 scope 按规范资源类型匹配，code_repo scope 不能再读取或检索 knowledge。
 - **检索一致性 / WikiHint** — `post_id` 过滤、LanceDB/embedded 治理一致，以及从当前记录重建的 WikiHint 回放（不返回旧文本或他人 `hint_id`）。
 - **跨 ACL session 隔离** — `session_id` 首次被接受后绑定到提交者 ACL；其他 ACL 复用返回 `409`，蒸馏校验 task/key/turn 归属。
-
-### 2026-12-27 · 安全、治理与可靠性修复（Unreleased）
-
-- **ACL 隔离** — 非 admin API Key 在 REST/MCP 读预过滤中仅限自身 `acl_policy_id`；admin 保持全局。
-- **检索治理过滤** — LanceDB 命中、激活种子与 activation-only 结果重新校验 ACL、`active|provisional`、`valid_to`、project、knowledge-domain；空 ACL 失败关闭。
-- **人工编辑** — 持久化 `project_id`、`knowledge_domain`、`valid_to`；chunk 0 写回 SQL，对账不再回退编辑内容。
-- **蒸馏重试 / 租约** — `distillation_task.attempt` 记录重试；失败任务可重新领取、陈旧 `running` 可恢复、租约繁忙时任务回到 `pending`。
-- **证据门** — `propose_knowledge` 不再补造证据；无证据提案保持 `provisional`，调用方 confidence 被限制在发布阈值内。
 
 ## SEAN 适合你，如果你
 
@@ -442,7 +440,7 @@ POST /api/events/turn-concluded
 - **关键指标** — MCP 检索 / 提案调用与错误、HTTP 请求、知识数、待复核、观察期、导入任务、调度队列、API Key。
 - **知识与队列** — 知识按状态 / 知识域 / 项目分布；导入任务与调度任务状态。
 - **SNN 激活层** — 全局 α、最大跳数、阈值、边权归一化、图节点 / 边数与自强化保护。
-- **质量门与预算** — 熔断器状态与每日 LLM 提炼额度使用情况。
+- **质量门与预算** — 熔断器状态、每日 LLM 提炼次数 / token 使用情况及已配置的项目 / 知识域限额。
 - **治理概览** — LLM-Wiki 节点数、待复核、观察期到期、API Key 状态、今日剩余提炼次数。
 - **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；卡片内附口径说明。
 - **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
@@ -465,9 +463,9 @@ POST /api/events/turn-concluded
 
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；修改后需重启生效（Embedding 模型 / 维度变更还需重建索引）。
 - **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；修改后需重启生效。**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建索引。
-- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼上限与 SNN 参数；保存后即时生效并记版本与审计。
+- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数 / token 上限、可选的项目 / 知识域每日上限与 SNN 参数；保存后即时生效并记版本与审计。
 - **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
-- **蒸馏一致性（R-09）** — 缺号策略/等待超时、每 session 租约分钟数、蒸馏最大重试次数。
+- **蒸馏一致性（R-09）** — 缺号策略（默认 `skip`，`wait` 为软重试等待）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重。
 - **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
@@ -842,7 +840,7 @@ S.E.A.N/
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
 - 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。
-- v1.0.0 是软件版本，不等于阶段门通过：G0–G4 未通过、SNN-V 未验证、尚无真实试点数据。R-08 只有全局每日蒸馏配额与 token 记账（无按 scope 分层预算）；Wiki-M 覆盖摘要提炼与重写闭环，未覆盖设计中的全部 Patch 类型。
+- v1.0.0 是软件版本，不等于阶段门通过：G0–G4 未通过、SNN-V 未验证、尚无真实试点数据。R-08 在既有全局每日蒸馏次数配额之外，已支持可选的每日 token 上限与按项目 / 知识域每日提炼上限；预算只对成功的可复用 LLM 提炼响应计费，因此重试、失败、本地确定性回退及独立的 taxonomy-replan LLM 调用不计入预算。同 session 高冲突 / 高重复自动发布断路器尚未实现：需要先明确计入事件（未决冲突 / 拒绝 / 重复）、重启持久化方式以及与冲突门 / 复核队列的交互；本轮仅交付预算部分。Wiki-M 覆盖摘要提炼与重写闭环，未覆盖设计中的全部 Patch 类型。
 
 <br/>
 

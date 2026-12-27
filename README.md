@@ -84,6 +84,12 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-27 · Round-4 hardening: optional token/scope budgets and gap_policy=wait (Unreleased)
+
+- **R-08 budgets** — `MVPConfig` now accepts an optional daily token limit (`daily_token_limit`, default `0` = unlimited) and optional per-project / per-knowledge-domain daily distillation limits (`project_daily_distill_limits`, `domain_daily_distill_limits`, default empty). The distillation quota check enforces global count, global token and matching scope limits; successful reusable LLM completions charge count, tokens and any configured scope counters. Unmatched scopes fall back to the global limits only. Monitor and `GET /api/config/mvp` expose the new limits and per-scope usage.
+- **R-09 gap wait** — `gap_policy=wait` now defers a distillation task via a scheduler soft retry when turns between the watermark and the highest recorded turn are missing. The claim is released (task/scheduler attempts and the watermark are untouched) and the per-session lease is not held while waiting; the wait start is persisted so `gap_wait_timeout_sec` survives retries/restarts. If the gap fills, the turns merge normally; after the timeout the task proceeds with the existing skip path and `turn_seq_gap` audits. `gap_policy=skip` remains the default.
+- **Admin UI** — MVP configuration exposes the token limit and project/domain limit JSON fields with client-side validation; the monitor budget card shows token and per-scope usage.
+
 ### 2026-12-27 · Round-3 hardening: conflict governance, migration and observability (Unreleased)
 
 - **Conflict governance coverage** — distillation, observation promotion and manual approval now run conflict detection; conflicted candidates stay `provisional`/`rejected` and never enter the index or Wiki; repeated detection reuses existing conflicts/tickets.
@@ -100,14 +106,6 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Authorization and scopes** — `GET /api/knowledge/{id}` requires read permission; known tool scopes respect their canonical resource type, so code-repo scopes cannot read or search knowledge.
 - **Search parity / WikiHint** — `post_id` filtering, LanceDB/embedded governance parity, and current-record WikiHint replay without stale text or another caller's `hint_id`.
 - **Cross-ACL session isolation** — a `session_id` is bound to the ACL of its first accepted turn; cross-ACL reuse returns `409`, and distillation validates task/key/turn ownership.
-
-### 2026-12-27 · Security, governance and reliability fixes (Unreleased)
-
-- **ACL isolation** — non-admin API keys are confined to their own `acl_policy_id` across REST/MCP read prefilters; admin remains global.
-- **Search governance filters** — LanceDB hits, activation seeds and activation-only results are checked for ACL, `active|provisional` status, `valid_to`, project and knowledge-domain scope; empty ACL fails closed.
-- **Manual edits** — `project_id`, `knowledge_domain` and `valid_to` are persisted; chunk 0 is written back to SQL so reconciliation no longer reverts edited text.
-- **Distillation retry / lease** — `distillation_task.attempt` tracks retries, failed tasks can be reclaimed, stale `running` tasks recover, and a busy lease returns the task to `pending`.
-- **Evidence gate** — `propose_knowledge` no longer fabricates evidence; evidence-free proposals stay `provisional`, and self-reported confidence is capped at the publish threshold.
 
 ## SEAN is for you if
 
@@ -442,7 +440,7 @@ The monitor is a 12-column dashboard refreshed every 15 seconds:
 - **Key metrics** — MCP search / propose calls and errors, HTTP requests, knowledge count, open reviews, observation window, imports, scheduler queue, API keys.
 - **Knowledge and queues** — knowledge by status / domain / project; import and scheduler job status.
 - **SNN activation** — global α, max hops, threshold, edge scale, graph nodes / edges and self-reinforcement guard.
-- **Quality gate and budget** — circuit-breaker rate and daily LLM distillation usage.
+- **Quality gate and budget** — circuit-breaker rate, daily LLM distillation count/token usage and configured per-project/per-domain limits.
 - **Governance** — LLM-Wiki node count, open reviews, observation due, API key status, remaining distillations.
 - **Adoption and noise** — last-30-day search feedback coverage, adoption rate, activation-only noise rate, rejection rate and task outcomes, with the definitions shown in the card.
 - **Reconciliation, activation traces, recent audit** — last index reconcile, recent trace metadata (path, duration, weight version), audit timeline.
@@ -465,9 +463,9 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 
 - **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; changes take effect after restart (embedding model/dimension changes also need a re-index).
 - **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; changes take effect after restart. Switching the database backend does **not** migrate existing data; changing the search backend or LanceDB path requires a re-index.
-- **MVP / activation** — weights, thresholds, windows, daily distillation limit and SNN settings; saved changes take effect immediately, are versioned and audited.
+- **MVP / activation** — weights, thresholds, windows, daily distillation count/token limits, optional per-project/per-domain daily limits and SNN settings; saved changes take effect immediately, are versioned and audited.
 - **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window.
-- **Distillation consistency (R-09)** — gap policy/wait timeout, per-session lease minutes, maximum distillation retries.
+- **Distillation consistency (R-09)** — gap policy (`skip` default or `wait` with soft-retry deferral), wait timeout, per-session lease minutes, maximum distillation retries.
 - **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight.
 - **Observability and operations (R-12)** — backup interval/keep, operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook; run backup and import/export activation weights. See [Data retention](#data-retention) for the full matrix.
 - **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area.
@@ -842,7 +840,7 @@ S.E.A.N/
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
 - Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.
-- v1.0.0 is a software release, not a stage-gate result: G0–G4 are not passed, SNN-V is not validated, and there is no real pilot data yet. R-08 covers only the global daily distillation quota and token accounting (no per-scope budgets); Wiki-M covers the summary-refinement and rewrite loop, not every Patch type in the design.
+- v1.0.0 is a software release, not a stage-gate result: G0–G4 are not passed, SNN-V is not validated, and there is no real pilot data yet. R-08 covers optional daily token and per-project/per-domain distillation limits in addition to the shipped global count quota; budgets are charged only on successful reusable LLM distillation responses, so retries, failures, deterministic fallback and the separate taxonomy-replan LLM call are not budgeted. The same-session high-conflict/high-repeat auto-publish breaker is intentionally not implemented yet: it needs an agreed event definition (open conflict/reject/duplicate), restart persistence and a documented interaction with the conflict gate/review queue. Wiki-M covers the summary-refinement and rewrite loop, not every Patch type in the design.
 
 <br/>
 

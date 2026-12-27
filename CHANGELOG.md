@@ -1,5 +1,19 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-27 · Round-4 hardening: optional token/scope budgets and gap_policy=wait / 第四轮加固：可选 token / 分 scope 预算与 gap_policy=wait
+
+### English
+
+- **R-08 budgets**: `MVPConfig` adds an optional daily token limit (`daily_token_limit`, default `0` = unlimited) and optional per-project / per-knowledge-domain daily distillation limits (`project_daily_distill_limits`, `domain_daily_distill_limits`, default empty). The quota check enforces global count, global token and matching scope limits; successful reusable LLM completions charge count, tokens and configured scope counters, while unmatched scopes fall back to the global limits. Monitor and `GET /api/config/mvp` expose limits and per-scope usage, and the admin MVP form validates the new fields.
+- **R-09 gap wait**: `gap_policy=wait` now defers processing when any turn between the watermark and the highest recorded turn is missing. The task is released back to `pending` via a scheduler soft retry without consuming task/scheduler attempts or advancing the watermark, and the per-session lease is not held while waiting. The wait start is persisted so `gap_wait_timeout_sec` spans retries/restarts; a filled gap merges normally, while a timeout continues on the existing skip path with `turn_seq_gap` audits. `gap_policy=skip` remains the default.
+- **Not implemented yet**: the same-session high-conflict/high-repeat auto-publish breaker is documented as a remaining limitation (event definition, restart persistence and conflict-gate interaction need agreement); retries, failures and the separate taxonomy-replan LLM call remain outside budget accounting.
+
+### 中文
+
+- **R-08 预算**：`MVPConfig` 新增可选的每日 token 上限（`daily_token_limit`，默认 `0` 表示不限制）与可选的按项目 / 按知识域每日提炼次数上限（`project_daily_distill_limits`、`domain_daily_distill_limits`，默认空）。额度检查同时约束全局次数、全局 token 与匹配的 scope 限额；成功的可复用 LLM 提炼会计入次数、token 及已配置的 scope 计数，未匹配的 scope 回退到全局上限。监控与 `GET /api/config/mvp` 返回限额和分 scope 用量，管理端 MVP 表单校验新字段。
+- **R-09 缺号等待**：`gap_policy=wait` 在 watermark 与当前最高记录轮次之间缺少任意 turn 时延迟处理。任务通过 scheduler 软重试回到 `pending`，不消耗任务 / scheduler 尝试次数、不推进 watermark，等待期间不持有会话租约。等待起点会持久化，使 `gap_wait_timeout_sec` 能跨重试 / 重启；缺号补齐后正常合并，超时后继续走既有 skip 路径并写入 `turn_seq_gap` 审计。`gap_policy=skip` 仍为默认值。
+- **尚未实现**：同 session 高冲突 / 高重复自动发布断路器在文档中列为剩余限制（事件定义、重启持久化与冲突门交互需先达成一致）；重试、失败以及独立的 taxonomy-replan LLM 调用仍不计入预算。
+
 ## Unreleased — 2026-12-27 · Round-3 hardening: conflict governance, migration and observability / 第三轮加固：冲突治理、迁移与可观测性
 
 ### English

@@ -43,6 +43,9 @@
     { key: 'observation_window_hours', id: 'mvp-observation', int: true },
     { key: 'merge_window_seconds', id: 'mvp-merge-window', int: true },
     { key: 'daily_distill_limit', id: 'mvp-budget', int: true },
+    { key: 'daily_token_limit', id: 'mvp-token-budget', int: true },
+    { key: 'project_daily_distill_limits', id: 'mvp-project-limits', type: 'json' },
+    { key: 'domain_daily_distill_limits', id: 'mvp-domain-limits', type: 'json' },
     { key: 'circuit_breaker_failure_rate', id: 'mvp-circuit' },
     { key: 'reusable_min_confidence', id: 'mvp-reusable-min' },
     { key: 'hybrid_default_valid_days', id: 'mvp-hybrid-valid-days', int: true },
@@ -2694,6 +2697,7 @@
       if (!input) return;
       var v = isObj(cfg) ? cfg[f.key] : undefined;
       if (f.type === 'checkbox') { input.checked = !!v; return; }
+      if (f.type === 'json') { input.value = (v === undefined || v === null) ? '{}' : prettyJson(v); return; }
       input.value = (v === undefined || v === null) ? '' : String(v);
     });
     var pre = $('mvp-raw');
@@ -2746,6 +2750,37 @@
       var input = $(f.id);
       if (!input) continue;
       if (f.type === 'checkbox') { values[f.key] = !!input.checked; continue; }
+      if (f.type === 'json') {
+        var rawJson = input.value.trim();
+        if (rawJson === '') rawJson = '{}';
+        var parsed;
+        try {
+          parsed = JSON.parse(rawJson);
+        } catch (e) {
+          failForm('mvp-error', '参数 ' + f.key + ' 不是有效的 JSON。', input);
+          return;
+        }
+        if (!isObj(parsed) || Array.isArray(parsed)) {
+          failForm('mvp-error', '参数 ' + f.key + ' 必须是 JSON 对象（例如 {"proj": 10}）。', input);
+          return;
+        }
+        var cleaned = {};
+        var badScope = '';
+        Object.keys(parsed).forEach(function (k) {
+          var n = Number(parsed[k]);
+          if (!k || k !== k.trim() || !isFinite(n) || !Number.isInteger(n) || n < 0) {
+            if (!badScope) badScope = k || '(空)';
+            return;
+          }
+          cleaned[k] = n;
+        });
+        if (badScope) {
+          failForm('mvp-error', '参数 ' + f.key + ' 中的 ' + badScope + ' 需为非负整数，且 key 不能为空或带首尾空格。', input);
+          return;
+        }
+        values[f.key] = cleaned;
+        continue;
+      }
       var raw = input.value.trim();
       if (raw === '') continue;
       var num = Number(raw);
@@ -2776,7 +2811,7 @@
     if (values.wiki_hint_summary_chars !== undefined && (values.wiki_hint_summary_chars < 0 || values.wiki_hint_summary_chars > 1000)) {
       problems.push({ id: 'mvp-wiki-hint-chars', msg: 'Wiki-Hint 摘要字数需在 [0, 1000] 范围内。' });
     }
-    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
+    [['observation_window_hours', 'mvp-observation'], ['merge_window_seconds', 'mvp-merge-window'], ['daily_distill_limit', 'mvp-budget'], ['daily_token_limit', 'mvp-token-budget'], ['hybrid_default_valid_days', 'mvp-hybrid-valid-days']].forEach(function (pair) {
       if (values[pair[0]] !== undefined && values[pair[0]] < 0) problems.push({ id: pair[1], msg: '时间窗口与每日预算不能为负数。' });
     });
     if (values.seed !== undefined && values.seed < 0) problems.push({ id: 'mvp-seed', msg: 'Seed 必须为非负整数。' });
@@ -4049,6 +4084,18 @@
       header, stats, track, el('p', { class: 'gate-note' }, note));
   }
 
+  function monitorScopeBudgetLines(scopeMap, kind) {
+    if (!isObj(scopeMap)) return [];
+    var lines = [];
+    Object.keys(scopeMap).sort().forEach(function (name) {
+      var row = isObj(scopeMap[name]) ? scopeMap[name] : {};
+      var used = monitorCount(row.used, 0);
+      var limit = monitorCount(row.limit, 0);
+      lines.push(kind + ' ' + name + '：已用 ' + monitorCountText(used) + ' / ' + (limit > 0 ? monitorCountText(limit) + ' 次' : '不限'));
+    });
+    return lines;
+  }
+
   function renderMonitorBudget(m) {
     var budget = isObj(m.distill_budget) ? m.distill_budget : (isObj(m.budget) ? m.budget : {});
     var used = monitorCount(budget.used, 0);
@@ -4065,24 +4112,53 @@
     var budgetHeadRight = el('span', { class: 'toolbar' },
       date ? el('span', { class: 'chip' }, date) : null,
       budgetLink);
-    var card = el('section', { class: 'card', id: 'monitor-budget', 'aria-label': '每日提炼次数' },
-      el('div', { class: 'card-head' }, el('h2', null, '每日提炼次数'), budgetHeadRight));
+    var card = el('section', { class: 'card', id: 'monitor-budget', 'aria-label': '每日提炼预算' },
+      el('div', { class: 'card-head' }, el('h2', null, '每日提炼预算'), budgetHeadRight));
     if (limit <= 0) {
       card.appendChild(el('p', { class: 'empty' }, '尚未设置每日提炼次数上限（0 表示不限制）。'));
-      return card;
+    } else {
+      card.appendChild(el('div', { class: 'budget-head' },
+        el('div', { class: 'budget-used' }, monitorCountText(used), el('small', null, '/ ' + monitorCountText(limit) + ' 次')),
+        el('div', { class: 'budget-sub' }, '已用 ' + pctText)));
+      var track = el('div', { class: 'bar-track budget-track', role: 'img', 'aria-label': '每日提炼次数已用 ' + pctText + '，剩余 ' + monitorCountText(remaining) + ' 次' });
+      var fill = el('div', { class: 'bar-fill tone-' + tone });
+      fill.style.width = pct.toFixed(1) + '%';
+      track.appendChild(fill);
+      card.appendChild(track);
+      card.appendChild(el('div', { class: 'budget-meta' },
+        el('span', null, '已用 ' + monitorCountText(used) + ' 次'),
+        el('span', null, '剩余 ' + monitorCountText(remaining) + ' 次')));
     }
-    card.appendChild(el('div', { class: 'budget-head' },
-      el('div', { class: 'budget-used' }, monitorCountText(used), el('small', null, '/ ' + monitorCountText(limit) + ' 次')),
-      el('div', { class: 'budget-sub' }, '已用 ' + pctText)));
-    var track = el('div', { class: 'bar-track budget-track', role: 'img', 'aria-label': '每日提炼次数已用 ' + pctText + '，剩余 ' + monitorCountText(remaining) + ' 次' });
-    var fill = el('div', { class: 'bar-fill tone-' + tone });
-    fill.style.width = pct.toFixed(1) + '%';
-    track.appendChild(fill);
-    card.appendChild(track);
-    card.appendChild(el('div', { class: 'budget-meta' },
-      el('span', null, '已用 ' + monitorCountText(used) + ' 次'),
-      el('span', null, '剩余 ' + monitorCountText(remaining) + ' 次')));
-    card.appendChild(el('p', { class: 'field-hint' }, '仅统计实际调用 LLM 的提炼次数；达到上限后回退为本地确定性提炼，按 UTC 日统计。可在「配置」页动态调整上限，保存后即时生效。'));
+    var tokenLimit = monitorCount(budget.token_limit, 0);
+    var tokenUsed = monitorCount(budget.tokens_used, 0);
+    var tokenRemainingRaw = Number(budget.token_remaining);
+    var tokenRemaining = budget.token_remaining !== undefined && budget.token_remaining !== null && budget.token_remaining !== '' && isFinite(tokenRemainingRaw)
+      ? monitorCount(tokenRemainingRaw, 0) : Math.max(0, tokenLimit - tokenUsed);
+    if (tokenLimit > 0) {
+      var tokenPct = Math.min(100, Math.max(0, (tokenUsed / tokenLimit) * 100));
+      var tokenPctText = (Math.round(tokenPct * 10) / 10) + '%';
+      var tokenTone = tokenPct >= 90 ? 'danger' : (tokenPct >= 70 ? 'warn' : 'info');
+      card.appendChild(el('div', { class: 'budget-head' },
+        el('div', { class: 'budget-used' }, monitorCountText(tokenUsed), el('small', null, '/ ' + monitorCountText(tokenLimit) + ' tokens')),
+        el('div', { class: 'budget-sub' }, 'Token 已用 ' + tokenPctText)));
+      var tokenTrack = el('div', { class: 'bar-track budget-track', role: 'img', 'aria-label': '每日 token 已用 ' + tokenPctText + '，剩余 ' + monitorCountText(tokenRemaining) + ' tokens' });
+      var tokenFill = el('div', { class: 'bar-fill tone-' + tokenTone });
+      tokenFill.style.width = tokenPct.toFixed(1) + '%';
+      tokenTrack.appendChild(tokenFill);
+      card.appendChild(tokenTrack);
+      card.appendChild(el('div', { class: 'budget-meta' },
+        el('span', null, 'Token 已用 ' + monitorCountText(tokenUsed)),
+        el('span', null, 'Token 剩余 ' + monitorCountText(tokenRemaining))));
+    } else {
+      card.appendChild(el('p', { class: 'field-hint' }, '每日 token 上限：未设置（0 表示不限制）；已用 ' + monitorCountText(tokenUsed) + ' tokens。'));
+    }
+    var scopeLines = monitorScopeBudgetLines(budget.project_limits, '项目').concat(monitorScopeBudgetLines(budget.domain_limits, '知识域'));
+    if (scopeLines.length) {
+      var scopeWrap = el('div', { class: 'budget-meta' });
+      scopeLines.forEach(function (line) { scopeWrap.appendChild(el('span', null, line)); });
+      card.appendChild(scopeWrap);
+    }
+    card.appendChild(el('p', { class: 'field-hint' }, '仅统计实际调用 LLM 的提炼次数与 token；达到任一上限后回退为本地确定性提炼，按 UTC 日统计。项目/知识域限额只约束已配置的 scope，其余仅受全局上限约束。可在「配置」页动态调整，保存后即时生效。'));
     return card;
   }
 

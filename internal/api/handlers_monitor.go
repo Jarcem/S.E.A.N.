@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -147,22 +146,8 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	attempts, failures, open := s.Svc.GateState()
 	out["gate"] = map[string]any{"attempts": attempts, "failures": failures, "open": open, "threshold": s.Svc.MVP.CircuitBreakerPct}
 
-	// Daily LLM distillation count quota (UTC day).
-	date := now.Format("2006-01-02")
-	used := 0
-	if raw, ok, err := s.St.GetSetting(ctx, "distill_daily_count_"+date); err == nil && ok {
-		_, _ = fmt.Sscanf(raw, "%d", &used)
-	}
-	tokens := 0
-	if raw, ok, err := s.St.GetSetting(ctx, "distill_daily_tokens_"+date); err == nil && ok {
-		_, _ = fmt.Sscanf(raw, "%d", &tokens)
-	}
-	limit := s.Svc.MVP.DailyDistillLimit
-	remaining := limit - used
-	if remaining < 0 {
-		remaining = 0
-	}
-	out["distill_budget"] = map[string]any{"date": date, "used": used, "limit": limit, "remaining": remaining, "unit": "distillations", "tokens_used": tokens}
+	// Daily LLM distillation count/token/scope budgets (UTC day).
+	out["distill_budget"] = s.Svc.DistillBudgetStatus(ctx)
 
 	// API key statuses.
 	keys, _ := s.St.CountAPIKeysByStatus(ctx)

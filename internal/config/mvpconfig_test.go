@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -30,7 +31,7 @@ func TestParseLegacyTokenBudgetMigratesToDistillLimit(t *testing.T) {
 func TestGenerateMVPConfigDeterministicAndValid(t *testing.T) {
 	a := GenerateMVPConfig(20261221)
 	b := GenerateMVPConfig(20261221)
-	if a != b {
+	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("same seed produced different config: %+v vs %+v", a, b)
 	}
 	if err := a.Validate(); err != nil {
@@ -49,8 +50,56 @@ func TestGenerateMVPConfigDeterministicAndValid(t *testing.T) {
 	if !a.AutoPublishEnabled {
 		t.Fatal("auto-publish should default enabled")
 	}
-	if c := GenerateMVPConfig(20261222); c == a {
+	if c := GenerateMVPConfig(20261222); reflect.DeepEqual(c, a) {
 		t.Fatal("different seed unexpectedly produced identical config")
+	}
+}
+
+func TestMVPConfigTokenAndScopeBudgets(t *testing.T) {
+	c := DefaultMVPConfig()
+	if c.DailyTokenLimit != 0 || len(c.ProjectDailyDistillLimits) != 0 || len(c.DomainDailyDistillLimits) != 0 {
+		t.Fatalf("budget defaults must be unlimited/empty: %+v", c)
+	}
+	raw := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"daily_token_limit":50000,"project_daily_distill_limits":{"proj-a":5,"proj-b":0},"domain_daily_distill_limits":{"delivery":3},"circuit_breaker_failure_rate":0.2,"version":1}`
+	parsed, err := ParseMVPConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.DailyTokenLimit != 50000 || parsed.ProjectDailyDistillLimits["proj-a"] != 5 || parsed.ProjectDailyDistillLimits["proj-b"] != 0 || parsed.DomainDailyDistillLimits["delivery"] != 3 {
+		t.Fatalf("parsed budgets = %+v", parsed)
+	}
+	out := parsed.JSON()
+	for _, want := range []string{`"daily_token_limit":50000`, `"project_daily_distill_limits":{"proj-a":5,"proj-b":0}`, `"domain_daily_distill_limits":{"delivery":3}`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("serialized MVP config missing %s: %s", want, out)
+		}
+	}
+	// Legacy configs without budget maps deserialize to empty maps, not nil.
+	legacy, err := ParseMVPConfig(`{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"version":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.ProjectDailyDistillLimits == nil || legacy.DomainDailyDistillLimits == nil || legacy.DailyTokenLimit != 0 {
+		t.Fatalf("legacy budget defaults = %+v", legacy)
+	}
+}
+
+func TestMVPConfigRejectsInvalidBudgets(t *testing.T) {
+	cases := []string{
+		`{"daily_token_limit":-1}`,
+		`{"project_daily_distill_limits":{"proj":-2}}`,
+		`{"domain_daily_distill_limits":{"delivery":-1}}`,
+		`{"project_daily_distill_limits":{"":5}}`,
+		`{"project_daily_distill_limits":{" proj ":5}}`,
+	}
+	for _, raw := range cases {
+		c := DefaultMVPConfig()
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("expected invalid budget to fail validation: %s", raw)
+		}
 	}
 }
 

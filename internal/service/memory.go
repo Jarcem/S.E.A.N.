@@ -193,38 +193,59 @@ type distillResult struct {
 	Reason             string  `json:"reason,omitempty"`
 }
 
-// canUseDailyDistillQuota reports whether the daily LLM distillation count
-// quota still has headroom. It does not consume the quota: consumption happens
-// only after a successful LLM completion (R-08).
-func (s *Service) canUseDailyDistillQuota(ctx context.Context) bool {
-	limit := s.MVP.DailyDistillLimit
-	if limit <= 0 {
-		return true
+const gapWaitSettingPrefix = "distill_gap_wait_"
+
+// gapWaitStart returns when the current gap wait began for the session,
+// persisting the first observation so the timeout survives soft retries and
+// scheduler restarts. A missing or malformed marker starts the wait now.
+func (s *Service) gapWaitStart(ctx context.Context, sessionID string, now time.Time) (time.Time, error) {
+	key := gapWaitSettingPrefix + sessionID
+	raw, ok, err := s.St.GetSetting(ctx, key)
+	if err != nil {
+		return time.Time{}, err
 	}
-	key := "distill_daily_count_" + time.Now().UTC().Format("2006-01-02")
-	used := 0
-	if raw, ok, err := s.St.GetSetting(ctx, key); err == nil && ok {
-		_, _ = fmt.Sscanf(raw, "%d", &used)
+	if ok && strings.TrimSpace(raw) != "" {
+		if t, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); perr == nil {
+			return t.UTC(), nil
+		}
 	}
-	return used < limit
+	if err := s.St.SetSetting(ctx, key, now.UTC().Format(time.RFC3339Nano)); err != nil {
+		return time.Time{}, err
+	}
+	return now.UTC(), nil
 }
 
-// consumeDailyDistillQuota records one successful LLM distillation call and its
-// token usage against the daily quota (count and token totals).
-func (s *Service) consumeDailyDistillQuota(ctx context.Context, usage llm.Usage) {
-	day := time.Now().UTC().Format("2006-01-02")
-	countKey := "distill_daily_count_" + day
-	used := 0
-	if raw, ok, err := s.St.GetSetting(ctx, countKey); err == nil && ok {
-		_, _ = fmt.Sscanf(raw, "%d", &used)
+// clearGapWaitStart removes any gap-wait marker for the session. It is called
+// when the gap is filled, when the wait times out, or when the task becomes
+// late, so a future gap starts a fresh timeout window.
+func (s *Service) clearGapWaitStart(ctx context.Context, sessionID string) {
+	key := gapWaitSettingPrefix + sessionID
+	if raw, ok, err := s.St.GetSetting(ctx, key); err == nil && ok && raw != "" {
+		_ = s.St.SetSetting(ctx, key, "")
 	}
-	_ = s.St.SetSetting(ctx, countKey, fmt.Sprint(used+1))
-	tokKey := "distill_daily_tokens_" + day
-	tokens := 0
-	if raw, ok, err := s.St.GetSetting(ctx, tokKey); err == nil && ok {
-		_, _ = fmt.Sscanf(raw, "%d", &tokens)
+}
+
+// missingTurnSeqs returns the turn_seq values in [fromSeq, toSeq] that have no
+// recorded turn conclusion for the session.
+func (s *Service) missingTurnSeqs(ctx context.Context, sessionID string, fromSeq, toSeq int) ([]int, error) {
+	if fromSeq > toSeq {
+		return nil, nil
 	}
-	_ = s.St.SetSetting(ctx, tokKey, fmt.Sprint(tokens+usage.TotalTokens))
+	turns, err := s.St.ListTurnConclusionsBySessionRange(ctx, sessionID, fromSeq, toSeq)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[int]bool, len(turns))
+	for _, t := range turns {
+		seen[t.TurnSeq] = true
+	}
+	var missing []int
+	for seq := fromSeq; seq <= toSeq; seq++ {
+		if !seen[seq] {
+			missing = append(missing, seq)
+		}
+	}
+	return missing, nil
 }
 
 // distillWithLLM asks the configured LLM to turn one turn's conclusion into a
@@ -427,10 +448,54 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	if stateOK && task.TurnSeq <= watermark {
 		_ = s.audit(ctx, "system", "late_turn_ignored", "turn_conclusion", task.SessionID, "", "allow", fmt.Sprintf("turn_seq=%d <= watermark=%d", task.TurnSeq, watermark))
+		if gapPolicy == "wait" {
+			s.clearGapWaitStart(ctx, task.SessionID)
+		}
 		task.Status = "done"
 		task.UpdatedAt = domain.Now()
 		_ = s.St.UpdateDistillationTask(ctx, task)
 		return nil
+	}
+	// R-09: gap_policy=wait defers processing while any turn in
+	// [watermark+1, maxSeq] is still missing. The deferral is a soft retry: the
+	// claim is released so neither the task attempt nor the scheduler job attempt
+	// is consumed, the watermark is not advanced, and the per-session lease is
+	// acquired only after the gap is filled or the wait times out. The wait
+	// start is persisted so the timeout survives retries/restarts.
+	if gapPolicy == "wait" {
+		waitThrough := task.TurnSeq
+		if maxSeq, merr := s.St.MaxTurnConclusionSeq(ctx, task.SessionID); merr != nil {
+			return fail(merr)
+		} else if maxSeq > waitThrough {
+			waitThrough = maxSeq
+		}
+		missing, merr := s.missingTurnSeqs(ctx, task.SessionID, watermark+1, waitThrough)
+		if merr != nil {
+			return fail(merr)
+		}
+		if len(missing) == 0 {
+			s.clearGapWaitStart(ctx, task.SessionID)
+		} else {
+			timeout := time.Duration(dcc.GapWaitTimeoutSec) * time.Second
+			started, serr := s.gapWaitStart(ctx, task.SessionID, time.Now().UTC())
+			if serr != nil {
+				return fail(fmt.Errorf("record gap wait start for session %s: %w", task.SessionID, serr))
+			}
+			if elapsed := time.Since(started); elapsed < timeout {
+				released, rerr := s.St.ReleaseDistillationClaim(ctx, task.ID, task.Attempt)
+				if rerr != nil {
+					return scheduler.SoftRetry(0, fmt.Errorf("turn sequence gap for session %s missing turn_seq=%v (release claim: %w)", task.SessionID, missing, rerr))
+				}
+				if !released {
+					return scheduler.SoftRetry(0, fmt.Errorf("turn sequence gap for session %s missing turn_seq=%v (claim changed before release)", task.SessionID, missing))
+				}
+				return scheduler.SoftRetry(0, fmt.Errorf("turn sequence gap for session %s missing turn_seq=%v; waiting up to %s for gap_policy=wait", task.SessionID, missing, timeout))
+			}
+			// Wait timed out: clear the marker and continue with the normal skip
+			// path, which audits the missing boundaries as turn_seq_gap below.
+			s.clearGapWaitStart(ctx, task.SessionID)
+			_ = s.audit(ctx, "system", "turn_seq_gap_wait_timeout", "turn_conclusion", task.SessionID, "", "allow", fmt.Sprintf("missing turn_seq=%v after waiting %s (gap_policy=wait)", missing, timeout))
+		}
 	}
 	// R-09: per-session lease serializes distillation for the same session.
 	if !s.sessLease.acquire(task.SessionID, time.Duration(dcc.SessionLeaseMinutes)*time.Minute) {
@@ -543,23 +608,9 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	summary := truncateRunes(content, 4000)
 	confidence := max(s.MVP.ConfidencePublish, 0.7)
-	// Knowledge-QC reusability gate (Owner 2026-12-23). Only a reusable turn may
-	// auto-publish. Non-reusable turns are discarded; unverifiable turns (no LLM,
-	// or low reusability confidence) stay provisional for human review.
-	reusable := false
-	if s.LLM != nil && s.canUseDailyDistillQuota(ctx) {
-		if r, usage, err := s.distillWithLLM(ctx, digest, content); err == nil {
-			if r.Reusable && r.Title != "" && r.Summary != "" {
-				title = truncateRunes(r.Title, 200)
-				summary = truncateRunes(r.Summary, 4000)
-				confidence = r.Confidence
-				reusable = r.ReusableConfidence >= s.MVP.ReusableMinConfidence
-				s.consumeDailyDistillQuota(ctx, usage)
-			} else {
-				return s.discardDistill(ctx, task, turns, firstSeq, lastSeq, r.Reason)
-			}
-		}
-	}
+	// Budget scope comes from the turn conclusion's project/domain (the
+	// distillation input scope); taxonomy replan below may move the final
+	// knowledge row, but the LLM call is charged to the submitted scope.
 	projectID := tc.ProjectID
 	if projectID == "" {
 		projectID = "general"
@@ -567,6 +618,23 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	knDomain := tc.KnowledgeDomain
 	if knDomain == "" {
 		knDomain = "general"
+	}
+	// Knowledge-QC reusability gate (Owner 2026-12-23). Only a reusable turn may
+	// auto-publish. Non-reusable turns are discarded; unverifiable turns (no LLM,
+	// or low reusability confidence) stay provisional for human review.
+	reusable := false
+	if s.LLM != nil && s.canUseDailyDistillQuota(ctx, projectID, knDomain) {
+		if r, usage, err := s.distillWithLLM(ctx, digest, content); err == nil {
+			if r.Reusable && r.Title != "" && r.Summary != "" {
+				title = truncateRunes(r.Title, 200)
+				summary = truncateRunes(r.Summary, 4000)
+				confidence = r.Confidence
+				reusable = r.ReusableConfidence >= s.MVP.ReusableMinConfidence
+				s.consumeDailyDistillQuota(ctx, usage, projectID, knDomain)
+			} else {
+				return s.discardDistill(ctx, task, turns, firstSeq, lastSeq, r.Reason)
+			}
+		}
 	}
 	// Taxonomy Replan: when LLM-assisted distillation is available and enabled, the
 	// LLM re-plans the project/knowledge_domain from the distilled title/summary.

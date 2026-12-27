@@ -75,26 +75,16 @@ func (s *Service) CorrectKnowledge(ctx context.Context, knowledgeID, title, summ
 	} else {
 		k.Status = "provisional"
 	}
-	if err := s.St.UpdateKnowledge(ctx, k, actor); err != nil {
+	// Re-embed and commit knowledge + version + chunk 0 atomically. Chunk 0 is
+	// prepared (including the embedding) before the transaction, so an empty
+	// vector aborts the edit without persisting anything.
+	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
+	if err != nil {
 		return domain.Knowledge{}, err
 	}
-	// Re-embed the first chunk so retrieval reflects the corrected text.
-	if len(chunks) > 0 {
-		vec64 := s.Embedder.Embed(k.Summary)
-		vec := make([]float32, len(vec64))
-		for i := range vec64 {
-			vec[i] = float32(vec64[i])
-		}
-		chunks[0].Content = k.Summary
-		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
-		chunks[0].Embedding = vec
-		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+	if chunk != nil && k.Status == "active" {
+		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{*chunk}); err != nil {
 			return domain.Knowledge{}, err
-		}
-		if k.Status == "active" {
-			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
-				return domain.Knowledge{}, err
-			}
 		}
 	}
 	if k.Status == "active" {

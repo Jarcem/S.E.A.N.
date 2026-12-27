@@ -94,25 +94,16 @@ func (s *Service) ApplyWikiDraft(ctx context.Context, draftID, actor string) (do
 	k.Summary = truncateRunes(summary, 8000)
 	k.Version++
 	k.UpdatedAt = domain.Now()
-	if err := s.St.UpdateKnowledge(ctx, k, actor); err != nil {
+	// Embed and commit knowledge + version + chunk 0 atomically before indexing
+	// or writing the wiki; an empty vector or chunk failure leaves all rows and
+	// the draft untouched.
+	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
+	if err != nil {
 		return d, err
 	}
-	if len(chunks) > 0 {
-		vec64 := s.Embedder.Embed(k.Summary)
-		vec := make([]float32, len(vec64))
-		for i := range vec64 {
-			vec[i] = float32(vec64[i])
-		}
-		chunks[0].Content = k.Summary
-		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
-		chunks[0].Embedding = vec
-		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+	if chunk != nil && k.Status == "active" {
+		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{*chunk}); err != nil {
 			return d, err
-		}
-		if k.Status == "active" {
-			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
-				return d, err
-			}
 		}
 	}
 	if k.Status == "active" {

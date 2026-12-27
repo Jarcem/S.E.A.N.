@@ -319,6 +319,17 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 // validity, confidence, status) and appends a knowledge_version row so the
 // LLM-Wiki chain keeps the full edit history.
 func (s *Store) UpdateKnowledge(ctx context.Context, k domain.Knowledge, createdBy string) error {
+	return s.UpdateKnowledgeWithChunk(ctx, k, nil, createdBy)
+}
+
+// UpdateKnowledgeWithChunk applies a manual edit atomically: it updates the
+// knowledge row, appends the next knowledge_version row and, when chunk is
+// non-nil, rewrites the edited first chunk (content, hash, embedding, ACL,
+// page and source document) in one DB transaction. Any failure (including a
+// chunk update that matches no row) rolls the whole edit back, so callers never
+// observe a metadata-only or chunk-only edit. Pass a nil chunk for the
+// metadata-only edit allowed when the knowledge item has no chunks.
+func (s *Store) UpdateKnowledgeWithChunk(ctx context.Context, k domain.Knowledge, chunk *domain.KnowledgeChunk, createdBy string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -329,14 +340,39 @@ func (s *Store) UpdateKnowledge(ctx context.Context, k domain.Knowledge, created
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, project_id=?, knowledge_domain=?, valid_to=?, confidence=?, status=?, version=?, updated_at=? WHERE id=?"),
-		k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.ValidTo, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.ID); err != nil {
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, project_id=?, knowledge_domain=?, valid_to=?, confidence=?, status=?, version=?, updated_at=? WHERE id=?"),
+		k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.ValidTo, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.ID)
+	if err != nil {
 		return fmt.Errorf("update knowledge: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
 	}
 	h := sha256.Sum256([]byte(k.Title + "\n" + k.Summary))
 	if _, err := tx.ExecContext(ctx, s.q("INSERT INTO knowledge_version(id,knowledge_id,version,title,summary,content_hash,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)"),
 		domain.NewID("kv"), k.ID, k.Version, k.Title, k.Summary, hex.EncodeToString(h[:]), k.Status, createdBy, k.UpdatedAt); err != nil {
 		return fmt.Errorf("append knowledge version: %w", err)
+	}
+	if chunk != nil {
+		// Never let a chunk from another knowledge item be rewritten through this
+		// knowledge item's edit transaction.
+		if chunk.KnowledgeID != k.ID {
+			return ErrNotFound
+		}
+		chunkRes, err := tx.ExecContext(ctx, s.q("UPDATE knowledge_chunk SET content=?, content_hash=?, embedding=?, acl_policy_id=?, page_no=?, source_doc_id=? WHERE id=? AND knowledge_id=?"),
+			chunk.Content, chunk.ContentHash, encodeEmbedding(chunk.Embedding), chunk.ACLPolicyID, chunk.PageNo, chunk.SourceDocID, chunk.ID, k.ID)
+		if err != nil {
+			return fmt.Errorf("update knowledge chunk: %w", err)
+		}
+		n, err := chunkRes.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err

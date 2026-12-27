@@ -22,6 +22,56 @@ type EditKnowledgeInput struct {
 	ClearValidTo    bool
 }
 
+// embedEditedSummary embeds a manually edited summary and rejects empty
+// vectors, so an edit can never persist or index a zero-length embedding.
+func (s *Service) embedEditedSummary(summary string) ([]float32, error) {
+	if s.Embedder == nil {
+		return nil, errors.New("embedder unavailable")
+	}
+	vec64 := s.Embedder.Embed(summary)
+	if len(vec64) == 0 {
+		return nil, errors.New("embedding returned an empty vector")
+	}
+	vec := make([]float32, len(vec64))
+	for i := range vec64 {
+		vec[i] = float32(vec64[i])
+	}
+	return vec, nil
+}
+
+// prepareEditChunk derives the edited first chunk from the updated knowledge.
+// It returns (nil, nil) when the knowledge item has no chunks: those items are
+// still allowed to take a metadata-only edit. Embedding happens here, before
+// any database write, so an empty vector aborts the edit cleanly.
+func (s *Service) prepareEditChunk(k domain.Knowledge, chunks []domain.KnowledgeChunk) (*domain.KnowledgeChunk, error) {
+	if len(chunks) == 0 {
+		return nil, nil
+	}
+	vec, err := s.embedEditedSummary(k.Summary)
+	if err != nil {
+		return nil, err
+	}
+	c := chunks[0]
+	c.Content = k.Summary
+	c.ContentHash = sha256Hex([]byte(k.Summary))
+	c.Embedding = vec
+	return &c, nil
+}
+
+// persistKnowledgeEdit prepares chunk 0 and then atomically commits the
+// knowledge row, its knowledge_version row and (when a chunk exists) chunk 0.
+// On any error the database keeps its previous knowledge, version and chunk.
+func (s *Service) persistKnowledgeEdit(ctx context.Context, k domain.Knowledge, chunks []domain.KnowledgeChunk, actor string) (*domain.KnowledgeChunk, error) {
+	chunk, err := s.prepareEditChunk(k, chunks)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.St.UpdateKnowledgeWithChunk(ctx, k, chunk, actor); err != nil {
+		return nil, err
+	}
+	return chunk, nil
+}
+
 // EditKnowledge applies a manual edit to one knowledge item: bump version, re-run
 // the quality gate, re-embed chunk 0, re-index and re-publish the wiki when it
 // remains active. It preserves the version chain and audit history.
@@ -73,25 +123,15 @@ func (s *Service) EditKnowledge(ctx context.Context, id string, in EditKnowledge
 	} else {
 		k.Status = "provisional"
 	}
-	if err := s.St.UpdateKnowledge(ctx, k, actor); err != nil {
+	// Embed and prepare chunk 0 before the DB transaction so an empty vector
+	// aborts the edit without changing knowledge, version or chunk rows.
+	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
+	if err != nil {
 		return domain.Knowledge{}, err
 	}
-	if len(chunks) > 0 {
-		vec64 := s.Embedder.Embed(k.Summary)
-		vec := make([]float32, len(vec64))
-		for i := range vec64 {
-			vec[i] = float32(vec64[i])
-		}
-		chunks[0].Content = k.Summary
-		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
-		chunks[0].Embedding = vec
-		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
+	if chunk != nil && k.Status == "active" {
+		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{*chunk}); err != nil {
 			return domain.Knowledge{}, err
-		}
-		if k.Status == "active" {
-			if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]}); err != nil {
-				return domain.Knowledge{}, err
-			}
 		}
 	}
 	if k.Status == "active" {
@@ -136,6 +176,13 @@ func (s *Service) EditWikiContent(ctx context.Context, nodeID, title, summary, a
 	} else {
 		k.Status = "provisional"
 	}
+	// Embed and commit the DB edit before touching git/wiki state: a failed or
+	// empty embedding or a rolled-back chunk update must not leave a wiki commit.
+	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
+	if err != nil {
+		return domain.Knowledge{}, "", err
+	}
+	_ = s.St.UpsertWikiSummaryCard(ctx, k)
 	commit := ""
 	if s.Wiki != nil {
 		md := "# " + k.Title + "\n\n" + k.Summary + "\n"
@@ -146,25 +193,8 @@ func (s *Service) EditWikiContent(ctx context.Context, nodeID, title, summary, a
 		}
 		commit = h
 	}
-	if err := s.St.UpdateKnowledge(ctx, k, actor); err != nil {
-		return domain.Knowledge{}, "", err
-	}
-	_ = s.St.UpsertWikiSummaryCard(ctx, k)
-	if len(chunks) > 0 {
-		vec64 := s.Embedder.Embed(k.Summary)
-		vec := make([]float32, len(vec64))
-		for i := range vec64 {
-			vec[i] = float32(vec64[i])
-		}
-		chunks[0].Content = k.Summary
-		chunks[0].ContentHash = sha256Hex([]byte(k.Summary))
-		chunks[0].Embedding = vec
-		if err := s.St.UpdateKnowledgeChunk(ctx, chunks[0]); err != nil {
-			return domain.Knowledge{}, "", err
-		}
-		if k.Status == "active" {
-			_ = s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{chunks[0]})
-		}
+	if chunk != nil && k.Status == "active" {
+		_ = s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{*chunk})
 	}
 	if k.Status != "active" {
 		_ = s.createReviewTicket(ctx, k, decision, actor)

@@ -95,6 +95,13 @@ type ScopeRequest struct {
 //   - entry is a known tool name whose canonical action equals req.Action,
 //     provided no different tool was requested.
 //
+// Known tool entries are additionally bound to the tool's canonical resource
+// type (see LookupTool): a code-repo tool entry such as "search_code" or
+// "get_code_context" never satisfies a knowledge request, even when Tool is
+// empty and only Action and Resource are supplied, and vice versa. When the
+// request names a resource ("knowledge", "code_repo", ...) it must match the
+// entry's resource; an empty or "*" resource places no resource constraint.
+//
 // When only an action is checked (Tool and Resource empty), "knowledge:read"
 // matches action "read".
 func (s ScopeSet) Allows(req ScopeRequest) bool {
@@ -123,7 +130,13 @@ func (s ScopeSet) Allows(req ScopeRequest) bool {
 			return true
 		}
 		if tool != "" && entry == tool {
-			return true
+			// A known tool entry is bound to its canonical resource type, so it
+			// must not satisfy a request that explicitly names a different
+			// resource (e.g. "get_code_context" for knowledge). Unknown tools
+			// have no resource mapping and match by exact tool name.
+			if spec, ok := LookupTool(tool); !ok || resourceCompatible(spec.Resource, resource) {
+				return true
+			}
 		}
 		if left, right, ok := strings.Cut(entry, ":"); ok {
 			if left == "" || right == "" {
@@ -136,7 +149,11 @@ func (s ScopeSet) Allows(req ScopeRequest) bool {
 				return true
 			}
 			if tool != "" && left == tool {
-				return true
+				// "<tool>:<action>" entries are likewise bound to the tool's
+				// canonical resource type when one is known.
+				if spec, ok := LookupTool(tool); !ok || resourceCompatible(spec.Resource, resource) {
+					return true
+				}
 			}
 			if resource == "" && tool == "" {
 				return true
@@ -148,13 +165,20 @@ func (s ScopeSet) Allows(req ScopeRequest) bool {
 		}
 		if action != "" {
 			if spec, ok := LookupTool(entry); ok && spec.Action == action {
-				if tool == "" || tool == entry {
+				if (tool == "" || tool == entry) && resourceCompatible(spec.Resource, resource) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// resourceCompatible reports whether a known tool's canonical resource type is
+// compatible with a requested resource. An empty or wildcard requested
+// resource places no resource-type constraint.
+func resourceCompatible(toolResource, requested string) bool {
+	return requested == "" || requested == ResourceWildcard || toolResource == requested
 }
 
 // AllowsAction reports whether the whitelist permits a canonical action when

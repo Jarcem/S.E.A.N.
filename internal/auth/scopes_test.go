@@ -137,6 +137,164 @@ func TestScopeSetAllows(t *testing.T) {
 	}
 }
 
+func TestScopeSetAllowsResourceType(t *testing.T) {
+	cases := []struct {
+		name   string
+		scopes ScopeSet
+		req    ScopeRequest
+		want   bool
+	}{
+		// Code-repo tool entries must not satisfy knowledge operations, even
+		// when the caller only supplies Action and Resource (Tool empty).
+		{"search_code entry denies knowledge search", ScopeSet{"search_code"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"search_code entry denies knowledge read", ScopeSet{"search_code"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, false},
+		{"get_code_context entry denies knowledge read", ScopeSet{"get_code_context"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, false},
+		{"get_code_context entry denies knowledge search", ScopeSet{"get_code_context"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"code-repo tool entries deny knowledge", ScopeSet{"search_code", "get_code_context"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, false},
+		{"search_code entry allows code_repo search", ScopeSet{"search_code"}, ScopeRequest{Action: ActionSearch, Resource: ResourceCodeRepo}, true},
+		{"get_code_context entry allows code_repo read", ScopeSet{"get_code_context"}, ScopeRequest{Action: ActionRead, Resource: ResourceCodeRepo}, true},
+
+		// Knowledge tool entries still satisfy knowledge without an explicit
+		// Tool, and do not leak into code_repo.
+		{"search_knowledge entry allows knowledge search", ScopeSet{"search_knowledge"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, true},
+		{"search_knowledge entry denies knowledge read", ScopeSet{"search_knowledge"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, false},
+		{"search_knowledge entry denies code_repo search", ScopeSet{"search_knowledge"}, ScopeRequest{Action: ActionSearch, Resource: ResourceCodeRepo}, false},
+		{"get_knowledge entry allows knowledge read", ScopeSet{"get_knowledge"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, true},
+		{"get_knowledge entry denies knowledge search", ScopeSet{"get_knowledge"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"get_knowledge entry denies code_repo read", ScopeSet{"get_knowledge"}, ScopeRequest{Action: ActionRead, Resource: ResourceCodeRepo}, false},
+		{"get_evidence entry allows knowledge read", ScopeSet{"get_evidence"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, true},
+
+		// Exact tool entries are bound to the tool's canonical resource when
+		// the request explicitly names a contradictory resource.
+		{"exact search_code tool denies knowledge search", ScopeSet{"search_code"}, ScopeRequest{Tool: "search_code", Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"exact get_code_context tool denies knowledge read", ScopeSet{"get_code_context"}, ScopeRequest{Tool: "get_code_context", Action: ActionRead, Resource: ResourceKnowledge}, false},
+		{"exact get_knowledge tool denies code_repo read", ScopeSet{"get_knowledge"}, ScopeRequest{Tool: "get_knowledge", Action: ActionRead, Resource: ResourceCodeRepo}, false},
+		{"exact get_knowledge tool allows knowledge read", ScopeSet{"get_knowledge"}, ScopeRequest{Tool: "get_knowledge", Action: ActionRead, Resource: ResourceKnowledge}, true},
+		{"exact search_code tool allows code_repo search", ScopeSet{"search_code"}, ScopeRequest{Tool: "search_code", Action: ActionSearch, Resource: ResourceCodeRepo}, true},
+
+		// Colon entries: both "resource:action" and "tool:action" forms respect
+		// the requested resource type.
+		{"search_code action pair denies knowledge search", ScopeSet{"search_code:search"}, ScopeRequest{Tool: "search_code", Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"get_code_context action pair denies knowledge read", ScopeSet{"get_code_context:read"}, ScopeRequest{Tool: "get_code_context", Action: ActionRead, Resource: ResourceKnowledge}, false},
+		{"get_knowledge action pair allows knowledge read", ScopeSet{"get_knowledge:read"}, ScopeRequest{Tool: "get_knowledge", Action: ActionRead, Resource: ResourceKnowledge}, true},
+		{"code_repo resource action denies knowledge search", ScopeSet{"code_repo:*"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"code_repo resource action allows code_repo read", ScopeSet{"code_repo:read"}, ScopeRequest{Action: ActionRead, Resource: ResourceCodeRepo}, true},
+		{"knowledge resource action denies code_repo read", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "get_code_context", Action: ActionRead, Resource: ResourceCodeRepo}, false},
+
+		// Documented action-only and resource:action forms continue to work.
+		{"bare read allows knowledge read", ScopeSet{"read"}, ScopeRequest{Action: ActionRead, Resource: ResourceKnowledge}, true},
+		{"bare search allows knowledge search", ScopeSet{"search"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, true},
+		{"bare read denies knowledge search", ScopeSet{"read"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"knowledge:read allows knowledge read via get_knowledge", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "get_knowledge", Action: ActionRead, Resource: ResourceKnowledge}, true},
+		{"knowledge:* allows knowledge search", ScopeSet{"knowledge:*"}, ScopeRequest{Tool: "search_knowledge", Action: ActionSearch, Resource: ResourceKnowledge}, true},
+
+		// Empty or wildcard resources impose no resource-type constraint.
+		{"search_code entry allows unspecified resource", ScopeSet{"search_code"}, ScopeRequest{Action: ActionSearch}, true},
+		{"get_code_context entry allows wildcard resource", ScopeSet{"get_code_context"}, ScopeRequest{Action: ActionRead, Resource: ResourceWildcard}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.scopes.Allows(tc.req); got != tc.want {
+				t.Errorf("Allows(%+v) = %v, want %v", tc.req, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestScopeResourceBoundariesThroughAllowed exercises the scope + Casbin
+// intersection used by the HTTP/MCP gates: code-repo tool scopes must not
+// project knowledge ACLs or authorize knowledge operations, while knowledge
+// tool, action-only and resource:action scopes keep working.
+func TestScopeResourceBoundariesThroughAllowed(t *testing.T) {
+	e, err := NewEnforcer(WithDefaultRoles("acl_a", "acl_b"))
+	if err != nil {
+		t.Fatalf("NewEnforcer: %v", err)
+	}
+	principal := func(scopes ...string) Principal {
+		return Principal{
+			Kind: ActorTypeAPIKey, ID: "key_scope_boundary", Name: "scope-boundary",
+			Role: RoleRDAgent, ACLPolicyID: "acl_a", Status: KeyStatusActive,
+			Scopes: NewScopeSet(scopes),
+		}
+	}
+
+	allowedCases := []struct {
+		name   string
+		scopes []string
+		obj    string
+		act    string
+		tool   string
+		want   bool
+	}{
+		{"search_code denies knowledge search", []string{"search_code"}, "knowledge/project-alpha", ActionSearch, "", false},
+		{"search_code denies knowledge read", []string{"search_code"}, "knowledge/project-alpha", ActionRead, "", false},
+		{"get_code_context denies knowledge read", []string{"get_code_context"}, "knowledge/project-alpha", ActionRead, "", false},
+		{"get_code_context denies knowledge read via tool", []string{"get_code_context"}, "knowledge/project-alpha", ActionRead, "get_code_context", false},
+		{"search_code still allows code_repo search", []string{"search_code"}, "code_repo/12", ActionSearch, "search_code", true},
+		{"get_code_context still allows code_repo read", []string{"get_code_context"}, "code_repo/12", ActionRead, "get_code_context", true},
+		{"search_knowledge allows knowledge search", []string{"search_knowledge"}, "knowledge/project-alpha", ActionSearch, "search_knowledge", true},
+		{"search_knowledge denies knowledge read", []string{"search_knowledge"}, "knowledge/project-alpha", ActionRead, "get_knowledge", false},
+		{"get_knowledge allows knowledge read", []string{"get_knowledge"}, "knowledge/project-alpha", ActionRead, "get_knowledge", true},
+		{"get_knowledge allows read gate without tool", []string{"get_knowledge"}, "knowledge/project-alpha", ActionRead, "", true},
+		{"get_knowledge denies knowledge search", []string{"get_knowledge"}, "knowledge/project-alpha", ActionSearch, "", false},
+		{"action-only read allows knowledge read", []string{"read"}, "knowledge/project-alpha", ActionRead, "get_knowledge", true},
+		{"resource:action read allows knowledge read", []string{"knowledge:read"}, "knowledge/project-alpha", ActionRead, "get_knowledge", true},
+		{"resource:action search allows knowledge search", []string{"knowledge:search"}, "knowledge/project-alpha", ActionSearch, "", true},
+		{"resource wildcard allows knowledge search", []string{"knowledge:*"}, "knowledge/project-alpha", ActionSearch, "search_knowledge", true},
+		{"resource wildcard denies code_repo search", []string{"knowledge:*"}, "code_repo/12", ActionSearch, "search_code", false},
+	}
+	for _, tc := range allowedCases {
+		t.Run("Allowed/"+tc.name, func(t *testing.T) {
+			got, err := e.Allowed(principal(tc.scopes...), "acl_a", tc.obj, tc.act, tc.tool)
+			if err != nil {
+				t.Fatalf("Allowed: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("Allowed(scopes=%v obj=%s act=%s tool=%q) = %v, want %v", tc.scopes, tc.obj, tc.act, tc.tool, got, tc.want)
+			}
+		})
+	}
+
+	// AllowedDomains is the server-side ACL projection behind http gates and
+	// search filters; it checks tool="" with obj knowledge/*, so a code-repo
+	// tool scope must not project any knowledge ACL.
+	domainCases := []struct {
+		name   string
+		scopes []string
+		want   []string
+	}{
+		{"search_code-only", []string{"search_code"}, nil},
+		{"get_code_context-only", []string{"get_code_context"}, nil},
+		{"code-repo tools combined", []string{"search_code", "get_code_context"}, nil},
+		{"code_repo resource action", []string{"code_repo:read"}, nil},
+		{"search_knowledge-only", []string{"search_knowledge"}, []string{"acl_a"}},
+		{"get_knowledge-only", []string{"get_knowledge"}, []string{"acl_a"}},
+		{"get_evidence-only", []string{"get_evidence"}, []string{"acl_a"}},
+		{"action-only search", []string{"search"}, []string{"acl_a"}},
+		{"action-only read", []string{"read"}, []string{"acl_a"}},
+		{"knowledge:read", []string{"knowledge:read"}, []string{"acl_a"}},
+		{"knowledge:search", []string{"knowledge:search"}, []string{"acl_a"}},
+		{"knowledge:*", []string{"knowledge:*"}, []string{"acl_a"}},
+		{"search_code plus search_knowledge", []string{"search_code", "search_knowledge"}, []string{"acl_a"}},
+	}
+	for _, tc := range domainCases {
+		t.Run("AllowedDomains/"+tc.name, func(t *testing.T) {
+			got, err := e.AllowedDomains(principal(tc.scopes...), "knowledge/*", []string{ActionSearch, ActionRead}, []string{"acl_a", "acl_b"})
+			if err != nil {
+				t.Fatalf("AllowedDomains: %v", err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("AllowedDomains(scopes=%v) = %v, want %v", tc.scopes, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("AllowedDomains(scopes=%v) = %v, want %v", tc.scopes, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestScopeSetAllowsAction(t *testing.T) {
 	cases := []struct {
 		name   string

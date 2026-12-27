@@ -238,6 +238,10 @@ func (s *Server) handleListKnowledge(w http.ResponseWriter, r *http.Request, p a
 	writeJSON(w, 200, map[string]any{"items": out})
 }
 func (s *Server) handleGetKnowledge(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !s.can(p, "knowledge/*", "read", "get_knowledge") {
+		writeError(w, forbidden("read permission required"))
+		return
+	}
 	k, err := s.St.GetKnowledge(r.Context(), r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, notFound("knowledge not found"))

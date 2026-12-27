@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -318,8 +319,16 @@ func TestDistillDoesNotReclaimFreshRunningTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.ProcessDistillationTask(ctx, task.ID); err != nil {
-		t.Fatalf("fresh running task should be left to its owner: %v", err)
+	err := s.ProcessDistillationTask(ctx, task.ID)
+	if err == nil {
+		t.Fatal("fresh running task should request a deferred retry")
+	}
+	if !scheduler.IsDeferred(err) {
+		t.Fatalf("fresh running task error = %v, want a scheduler soft retry", err)
+	}
+	var deferred *scheduler.DeferredError
+	if !errors.As(err, &deferred) || deferred.After <= 0 {
+		t.Fatalf("fresh running task deferred delay = %+v, want positive lease delay", deferred)
 	}
 	got, err := st.GetDistillationTask(ctx, task.ID)
 	if err != nil {

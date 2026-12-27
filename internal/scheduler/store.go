@@ -268,17 +268,31 @@ func (s *Store) Claim(ctx context.Context, id string, now time.Time) (Job, bool,
 	return j, true, err
 }
 
-// Reschedule returns a running job to pending with a new next_run_at and
-// lastErr. ok is false when the job is not running.
-
 // CountByStatus returns the number of jobs in one status (used for queue metrics).
 func (s *Store) CountByStatus(ctx context.Context, status Status) (int64, error) {
 	var n int64
 	err := s.queryRow(ctx, "SELECT COUNT(*) FROM scheduler_job WHERE status = ?", string(status)).Scan(&n)
 	return n, err
 }
+
+// Reschedule returns a running job to pending with a new next_run_at and
+// lastErr. ok is false when the job is not running.
 func (s *Store) Reschedule(ctx context.Context, id string, nextRunAt time.Time, lastErr string) (bool, error) {
 	res, err := s.exec(ctx, "UPDATE scheduler_job SET status='pending', last_error=?, next_run_at=?, updated_at=? WHERE id=? AND status='running'",
+		lastErr, formatTime(nextRunAt), formatTime(time.Now().UTC()), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// RescheduleSoft returns a running job to pending with a new next_run_at, and
+// refunds the attempt charged when the job was claimed. It backs deferred
+// retries that wait for an external condition and must not consume the job's
+// retry budget.
+func (s *Store) RescheduleSoft(ctx context.Context, id string, nextRunAt time.Time, lastErr string) (bool, error) {
+	res, err := s.exec(ctx, "UPDATE scheduler_job SET status='pending', last_error=?, next_run_at=?, updated_at=?, attempt=CASE WHEN attempt > 0 THEN attempt - 1 ELSE 0 END WHERE id=? AND status='running'",
 		lastErr, formatTime(nextRunAt), formatTime(time.Now().UTC()), id)
 	if err != nil {
 		return false, err

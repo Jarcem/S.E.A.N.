@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/search"
 	"github.com/Jarcem/S.E.A.N/internal/store"
 )
@@ -318,9 +319,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return err
 	}
 	if !claimed {
-		// Another worker owns this task, it completed concurrently, or its
-		// attempt budget (1+distill_max_retries) is exhausted.
-		return nil
+		return s.handleUnclaimedDistillationTask(ctx, taskID, dcc)
 	}
 	// Refresh the task so Attempt carries the increment performed by the atomic
 	// claim; fall back to the pre-claim value plus one if the refresh fails.
@@ -329,17 +328,34 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	} else {
 		task.Attempt++
 	}
+	maxAttempts := 1 + dcc.DistillMaxRetries
+	// partialKnowledgeID is set once SaveKnowledgeBundle succeeds so a final
+	// attempt that fails during post-save finalization can hand the partial row
+	// to explicit human review instead of leaving an unticketed provisional item.
+	partialKnowledgeID := ""
+	// Distillation enforces its own attempt budget (1 + distill_max_retries).
+	// Advertise it on every retryable error so the scheduler honors it even when
+	// its global MaxAttempts is lower.
+	budget := func(cause error) error {
+		return scheduler.LimitAttempts(cause, maxAttempts)
+	}
+	fail := func(cause error) error {
+		if task.Attempt >= maxAttempts && partialKnowledgeID != "" {
+			s.holdPartialDistillationForReview(ctx, task, partialKnowledgeID, cause)
+		}
+		return budget(s.failDistill(ctx, task, cause))
+	}
 	task.Status = "running"
 	task.ErrorMessage = ""
 	task.UpdatedAt = domain.Now()
 	tc, err := s.St.GetTurnConclusionBySessionSeq(ctx, task.SessionID, task.TurnSeq)
 	if err != nil {
-		return s.failDistill(ctx, task, err)
+		return fail(err)
 	}
 	gapPolicy := dcc.GapPolicy
 	state, stateOK, err := s.St.GetSessionState(ctx, task.SessionID)
 	if err != nil {
-		return s.failDistill(ctx, task, err)
+		return fail(err)
 	}
 	watermark := 0
 	if stateOK {
@@ -357,20 +373,21 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		_ = s.audit(ctx, "system", "session_lock_wait", "session_state", task.SessionID, "", "allow", "another distillation task holds the session lease")
 		// A busy session lease is a transient condition, not a distillation
 		// failure. Release the claim back to pending and roll back this
-		// attempt, then return a retryable error so the scheduler retries.
+		// attempt, then ask the scheduler for a soft retry so waiting for the
+		// lease never consumes the job's attempt budget or fails the job.
 		released, rerr := s.St.ReleaseDistillationClaim(ctx, task.ID, task.Attempt)
 		if rerr != nil {
-			return fmt.Errorf("session lease busy for %s (release claim: %w)", task.SessionID, rerr)
+			return scheduler.SoftRetry(0, fmt.Errorf("session lease busy for %s (release claim: %w)", task.SessionID, rerr))
 		}
 		if !released {
-			return fmt.Errorf("session lease busy for %s (claim changed before release)", task.SessionID)
+			return scheduler.SoftRetry(0, fmt.Errorf("session lease busy for %s (claim changed before release)", task.SessionID))
 		}
-		return fmt.Errorf("session lease busy for %s; task requeued", task.SessionID)
+		return scheduler.SoftRetry(0, fmt.Errorf("session lease busy for %s; task requeued", task.SessionID))
 	}
 	defer s.sessLease.release(task.SessionID)
 	key, err := s.St.GetAPIKey(ctx, task.APIKeyID)
 	if err != nil {
-		return s.failDistill(ctx, task, err)
+		return fail(err)
 	}
 	window := time.Duration(s.MVP.MergeWindowSec) * time.Second
 	turns := []domain.TurnConclusion{tc}
@@ -380,11 +397,11 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			from = state.LastDistilledTurn + 1
 		}
 		if maxSeq, err := s.St.MaxTurnConclusionSeq(ctx, task.SessionID); err != nil {
-			return s.failDistill(ctx, task, err)
+			return fail(err)
 		} else if maxSeq >= from {
 			cands, err := s.St.ListTurnConclusionsBySessionRange(ctx, task.SessionID, from, maxSeq)
 			if err != nil {
-				return s.failDistill(ctx, task, err)
+				return fail(err)
 			}
 			var merged []domain.TurnConclusion
 			for _, t := range cands {
@@ -413,7 +430,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	content := strings.Join(contents, "\n\n")
 	digest := strings.Join(digests, " / ")
 	if content == "" {
-		return s.failDistill(ctx, task, errors.New("turn conclusion has no content to distill"))
+		return fail(errors.New("turn conclusion has no content to distill"))
 	}
 	lastSeq := turns[len(turns)-1].TurnSeq
 	firstSeq := turns[0].TurnSeq
@@ -428,16 +445,26 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		}
 	}
 	now := domain.Now()
-	// Deterministic id so a task retry reuses the same knowledge and never inserts
-	// a duplicate row after a crash between save and watermark commit.
+	// Deterministic id so a task retry recovers the same knowledge row and never
+	// inserts a second one after a crash or a post-save finalization failure.
 	kID := "k" + sha256Hex([]byte(fmt.Sprintf("%s|%d|%d|%s", task.SessionID, firstSeq, lastSeq, digest)))[:20]
 	if existing, err := s.St.GetKnowledge(ctx, kID); err == nil {
-		_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
-		task.Status = "done"
-		task.UpdatedAt = domain.Now()
-		_ = s.St.UpdateDistillationTask(ctx, task)
-		_ = s.audit(ctx, "system", "distill_retry_dedup", "distillation_task", task.ID, "", "allow", fmt.Sprintf("knowledge=%s turns=%d..%d", existing.ID, firstSeq, lastSeq))
-		return nil
+		// A previous attempt saved the deterministic knowledge row but did not
+		// finish finalization (for example its index/wiki step failed, or the
+		// process exited before turns/watermark/ticket were committed). Marking
+		// the task done here would leave that partial state behind. Remove the
+		// partial row and all of its derived rows (search index, chunks,
+		// evidence, versions, activation links and decision tickets), then run
+		// the normal pipeline again. The deterministic ID keeps the row unique.
+		if s.Search != nil {
+			if derr := s.Search.DeleteKnowledge(ctx, []string{existing.ID}); derr != nil {
+				return fail(fmt.Errorf("reset partial knowledge %s search rows: %w", existing.ID, derr))
+			}
+		}
+		if derr := s.St.DeleteKnowledgeByID(ctx, existing.ID); derr != nil {
+			return fail(fmt.Errorf("reset partial knowledge %s: %w", existing.ID, derr))
+		}
+		_ = s.audit(ctx, "system", "distill_retry_reset", "knowledge", existing.ID, existing.ACLPolicyID, "allow", fmt.Sprintf("task=%s attempt=%d turns=%d..%d", task.ID, task.Attempt, firstSeq, lastSeq))
 	}
 	title := truncateRunes(strings.ReplaceAll(strings.TrimSpace(digest), "\n", " "), 200)
 	if title == "" {
@@ -513,7 +540,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	ev := domain.Evidence{ID: domain.NewID("ev"), KnowledgeID: kID, EvidenceType: "chat", RefPath: ref, Quote: truncateRunes(digest, 500)}
 	vec64 := s.Embedder.Embed(k.Summary)
 	if len(vec64) == 0 {
-		return s.failDistill(ctx, task, errors.New("embedding returned an empty vector"))
+		return fail(errors.New("embedding returned an empty vector"))
 	}
 	// R-03: semantic dedup on the distillation path (same scope, cosine threshold).
 	if dup, err := s.findNearDuplicate(ctx, projectID, knDomain, key.ACLPolicyID, k.Summary, vec64); err == nil && dup != nil {
@@ -553,28 +580,29 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		}
 	}
 	if err := s.St.SaveKnowledgeBundle(ctx, k, []domain.KnowledgeChunk{ch}, []domain.Evidence{ev}, "key:"+task.APIKeyID); err != nil {
-		return s.failDistill(ctx, task, err)
+		return fail(err)
 	}
-	if classifyRec != nil {
-		_ = s.St.InsertKnowledgeClassification(ctx, *classifyRec)
-	}
+	partialKnowledgeID = k.ID
 	if k.Status == "active" {
 		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
 			s.rollbackPublish(ctx, k.ID)
-			return s.failDistill(ctx, task, err)
+			return fail(err)
 		}
 	} else if k.Status == "observed" {
 		// Held in the observation window; promoted later by PromoteObservations.
 	} else if err := s.createReviewTicket(ctx, k, decision, "key:"+task.APIKeyID); err != nil {
-		return s.failDistill(ctx, task, err)
+		return fail(err)
 	}
 	if k.Status == "active" {
 		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
 		if err := s.publishWiki(ctx, k); err != nil {
 			s.rollbackPublish(ctx, k.ID)
-			return s.failDistill(ctx, task, err)
+			return fail(err)
 		}
 		s.gate.record(true, s.MVP.CircuitBreakerPct)
+	}
+	if classifyRec != nil {
+		_ = s.St.InsertKnowledgeClassification(ctx, *classifyRec)
 	}
 	for _, t := range turns {
 		_ = s.St.SetTurnConclusionStatus(ctx, t.ID, "distilled")
@@ -584,13 +612,66 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	task.Status = "done"
 	task.UpdatedAt = domain.Now()
 	if err := s.St.UpdateDistillationTask(ctx, task); err != nil {
-		return err
+		return budget(err)
 	}
 	if err := s.St.SetSessionState(ctx, task.SessionID, lastSeq); err != nil {
-		return err
+		return budget(err)
 	}
 	_ = s.audit(ctx, "system", "knowledge_distilled", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s status=%s turns=%d..%d", task.ID, k.Status, turns[0].TurnSeq, lastSeq))
 	return nil
+}
+
+// handleUnclaimedDistillationTask resolves ClaimDistillationTask returning
+// false. A fresh running task is owned by another worker (or was left running
+// by a crashed process); ask the scheduler for a soft retry once its lease may
+// have gone stale, without consuming the scheduler job attempt or the task
+// attempt. A stale running task whose attempt budget is exhausted is made
+// terminal so it cannot remain running forever.
+func (s *Service) handleUnclaimedDistillationTask(ctx context.Context, taskID string, dcc DistillConsistencyConfig) error {
+	latest, err := s.St.GetDistillationTask(ctx, taskID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	maxAttempts := 1 + dcc.DistillMaxRetries
+	switch latest.Status {
+	case "done":
+		return nil
+	case "pending", "failed":
+		if latest.Attempt < maxAttempts {
+			// The task was momentarily not claimable (for example a concurrent
+			// claim transition). Retry softly without burning an attempt.
+			return scheduler.SoftRetry(0, fmt.Errorf("distillation task %s is not claimable yet (status=%s attempt=%d); retrying", taskID, latest.Status, latest.Attempt))
+		}
+		// Failed/pending at the attempt cap is already terminal.
+		return nil
+	case "running":
+		// Check the lease below.
+	default:
+		return nil
+	}
+	lease := time.Duration(dcc.SessionLeaseMinutes) * time.Minute
+	if updated, perr := time.Parse(time.RFC3339Nano, latest.UpdatedAt); perr == nil {
+		staleAt := updated.Add(lease)
+		if now := time.Now().UTC(); now.Before(staleAt) {
+			delay := staleAt.Sub(now) + time.Millisecond
+			if delay < time.Millisecond {
+				delay = time.Millisecond
+			}
+			return scheduler.SoftRetry(delay, fmt.Errorf("distillation task %s is still leased by another worker until %s", taskID, staleAt.Format(time.RFC3339Nano)))
+		}
+	}
+	if latest.Attempt >= maxAttempts {
+		cause := fmt.Errorf("distillation task %s lease expired at attempt %d/%d; retry budget exhausted", taskID, latest.Attempt, maxAttempts)
+		_ = s.audit(ctx, "system", "distill_stale_exhausted", "distillation_task", taskID, "", "allow", cause.Error())
+		_ = s.failDistill(ctx, latest, cause)
+		return nil
+	}
+	// The lease is stale and the attempt budget still has room, but the atomic
+	// claim did not win (a concurrent claim or clock skew). Try again softly.
+	return scheduler.SoftRetry(0, fmt.Errorf("distillation task %s lease is stale but was not claimable; retrying", taskID))
 }
 
 // discardDistill marks a turn conclusion as non-reusable and advances the session
@@ -618,6 +699,36 @@ func (s *Service) failDistill(ctx context.Context, task domain.DistillationTask,
 		_ = s.St.SetTurnConclusionStatus(ctx, tc.ID, "failed")
 	}
 	return cause
+}
+
+// holdPartialDistillationForReview keeps a knowledge row left behind by a
+// post-save finalization failure on the last allowed attempt provisional and
+// ensures it has an open review ticket, so an exhausted partial attempt is
+// explicit human-review work instead of a silently stranded row.
+func (s *Service) holdPartialDistillationForReview(ctx context.Context, task domain.DistillationTask, knowledgeID string, cause error) {
+	k, err := s.St.GetKnowledge(ctx, knowledgeID)
+	if err != nil {
+		return
+	}
+	if k.Status != "provisional" {
+		if _, uerr := s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "provisional"); uerr != nil {
+			return
+		}
+		k.Status = "provisional"
+	}
+	if open, err := s.St.ListDecisionTickets(ctx, "open", 200); err == nil {
+		for _, t := range open {
+			if t.KnowledgeID == knowledgeID {
+				return
+			}
+		}
+	}
+	reason := truncateRunes("distillation finalization failed after retry budget exhausted: "+cause.Error(), 2000)
+	t := domain.DecisionTicket{ID: domain.NewID("ticket"), KnowledgeID: knowledgeID, Kind: "quality_gate", Reason: reason, Status: "open", CreatedBy: "key:" + task.APIKeyID, CreatedAt: domain.Now()}
+	if err := s.St.CreateDecisionTicket(ctx, t); err != nil {
+		return
+	}
+	_ = s.audit(ctx, "system", "distill_partial_review", "knowledge", knowledgeID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s attempt=%d reason=%s", task.ID, task.Attempt, reason))
 }
 
 type ProposeInput struct {

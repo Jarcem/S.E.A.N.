@@ -7,6 +7,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"sync"
@@ -57,7 +58,8 @@ type HandlerFunc func(ctx context.Context, payload json.RawMessage) error
 // normalized to DefaultConfig in NewExecutor.
 type Config struct {
 	// MaxAttempts is the maximum number of handler executions before a job is
-	// marked failed. Default 5.
+	// marked failed. Default 5. A handler error implementing AttemptBudget can
+	// override this limit for that job (for example distillation retries).
 	MaxAttempts int
 	// BaseBackoff is the delay after the first failed attempt. It doubles on
 	// each subsequent failure up to MaxBackoff. Default 1s.
@@ -155,7 +157,28 @@ func (e *Executor) runOne(ctx context.Context, job Job) {
 		}
 		return
 	}
-	if job.Attempt >= e.cfg.MaxAttempts {
+	// A deferred error asks for a soft retry: put the job back to pending after
+	// the requested delay and refund the attempt charged by Claim, so waiting
+	// for an external condition (for example a busy lease) never consumes the
+	// job's retry budget or fails the job.
+	if after, ok := deferredFromError(err); ok {
+		if after <= 0 {
+			after = e.cfg.BaseBackoff
+		}
+		next := e.now().Add(after)
+		if _, rerr := e.store.RescheduleSoft(ctx, job.ID, next, err.Error()); rerr != nil {
+			e.logf("scheduler: soft reschedule %s: %v", job.ID, rerr)
+		}
+		return
+	}
+	maxAttempts := e.cfg.MaxAttempts
+	var budget AttemptBudget
+	if errors.As(err, &budget) {
+		if n := budget.MaxAttempts(); n > 0 {
+			maxAttempts = n
+		}
+	}
+	if job.Attempt >= maxAttempts {
 		if ferr := e.store.MarkFailed(ctx, job.ID, err.Error()); ferr != nil {
 			e.logf("scheduler: mark failed %s: %v", job.ID, ferr)
 		}

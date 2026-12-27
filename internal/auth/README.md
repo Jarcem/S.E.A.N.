@@ -123,7 +123,7 @@ err := enf.Reload(rows, bindings) // 原子替换全部策略；校验失败时�
 - `AddPolicy(PolicyRule)` / `AddPolicies` / `RemovePolicy` / `AddRoleBinding` / `RemoveRoleBinding` 支持增量变更；
 - `Reload` 遇到非法 ptype、空字段、非法 eft 等返回包裹 `ErrInvalidPolicy` 的错误且不改动现有策略；
 - `role_binding.subject` 已带命名空间（`key:`/`user:`/`role:` 等）时原样保留，裸值按 API Key id 自动加 `key:`；
-- `g` 域为 `"*"` 的绑定为全局绑定（等价于设计文档“全局绑定展开到所有 ACL 域”），`p.dom="*"` 为全局规则；
+- `g` 域为 `"*"` 的绑定在 Casbin 层覆盖所有域；但当前 M1 的 `EnforcePrincipal` / `Allowed` / `AllowedDomains` 对非 admin principal 仍强制限定在其 `ACLPolicyID` 域内（跨域 fail-closed），admin 保持全局。运行时也尚未从 `role_binding` 表加载动态绑定；
 - 并发：读操作 `RLock`，写操作 `Lock`；`Reload` 在锁外构建新 enforcer 后原子换指针。
 
 ## 关键常量
@@ -261,7 +261,7 @@ err := enf.Reload(rows, bindings) // atomically replaces all policies; keeps old
 - `AddPolicy(PolicyRule)` / `AddPolicies` / `RemovePolicy` / `AddRoleBinding` / `RemoveRoleBinding` support incremental changes;
 - `Reload` returns an error wrapping `ErrInvalidPolicy` for invalid ptype, empty fields, invalid eft, etc., without changing current policies;
 - `role_binding.subject` already namespaced (`key:`/`user:`/`role:` etc.) is kept as-is; a bare value is auto-prefixed with `key:`;
-- A `g` binding whose domain is `"*"` is a global binding (equivalent to "global bindings expand to all ACL domains" in the design); `p.dom="*"` is a global rule;
+- A `g` binding whose domain is `"*"` covers all domains in the Casbin model; however the current M1 `EnforcePrincipal` / `Allowed` / `AllowedDomains` confinement keeps non-admin principals inside their own `ACLPolicyID` (cross-domain fail-closed), while admin remains global. Runtime does not yet load dynamic bindings from the `role_binding` table;
 - Concurrency: reads use `RLock`, writes use `Lock`; `Reload` builds the new enforcer outside the lock and swaps the pointer atomically.
 
 ## Key constants

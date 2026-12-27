@@ -1,5 +1,23 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation / 第二轮加固：重试恢复、原子编辑、授权与 session 隔离
+
+### English
+
+- **Distillation retry / recovery**: the scheduler now supports deferred retries that do not consume the job's attempt budget; a busy session lease or a fresh `running` task waits until the lease may be stale instead of stranding the task; a stale task at the attempt cap becomes terminal `failed` (and its turn failed). Handler errors can advertise `1 + distill_max_retries` as their attempt limit, so the configured retry budget is honored even when `SEAN_SCHEDULER_MAX_ATTEMPTS` is lower. Retrying an existing deterministic knowledge row now resets the partial row and reruns finalization; on the last allowed attempt a partial post-save failure is held as `provisional` with an explicit review ticket.
+- **Atomic, embedding-safe edits**: manual edit, correction, Wiki edit and Wiki-draft apply now reject empty embedding vectors before writing, and update the knowledge row, version row and chunk 0 in one DB transaction. Wiki/index/ticket side effects run only after the DB commit.
+- **Authorization and scopes**: `GET /api/knowledge/{id}` now requires knowledge read permission, and scope matching for known tool entries respects their canonical resource type, so code-repo scopes (`search_code`, `get_code_context`) cannot read or search knowledge.
+- **Search parity / WikiHint**: `post_id` is enforced in LanceDB hits, activation seeds/results and the embedded fallback; embedded search now applies the same fail-closed validity/governance predicate as LanceDB; WikiHint replay rebuilds hints from current knowledge records and falls back to a fresh scoped response instead of serving stale text or another caller's `hint_id`.
+- **Cross-ACL session isolation**: a `session_id` is bound to the ACL of its first accepted turn; another ACL reusing it receives `409`. Turn and distillation-task rows record `acl_policy_id` (additive migration with backfill), and distillation validates task/key/turn ownership and filters merge-window candidates by ACL.
+
+### 中文
+
+- **蒸馏重试 / 恢复**：scheduler 支持不消耗任务尝试预算的延迟重试；会话租约繁忙或 `running` 任务尚未过期时会等待并在租约可回收后继续，不再把任务搁浅；达到重试上限的陈旧任务会终态失败（对应 turn 也置 failed）。处理错误可声明 `1 + distill_max_retries` 的尝试上限，即使 `SEAN_SCHEDULER_MAX_ATTEMPTS` 更低也会按配置执行。命中确定性知识行的重试会清理残余并重新完成收尾；最后一次尝试在保存后失败时，保留为 `provisional` 并显式建复核工单。
+- **原子、抗空向量的编辑**：人工编辑、纠错、Wiki 编辑与 Wiki 草稿应用都会在写入前拒绝空 embedding，并用同一 DB 事务更新 knowledge、版本行与 chunk 0；Wiki / 索引 / 复核工单等副作用只在 DB 提交后执行。
+- **授权与 scopes**：`GET /api/knowledge/{id}` 现在要求知识读权限；已知工具 scope 会按工具的规范资源类型匹配，`search_code` / `get_code_context` 等 code_repo scope 不能再读取或检索 knowledge。
+- **检索一致性 / WikiHint**：`post_id` 在 LanceDB 命中、激活种子/结果及 embedded 回退路径中均生效；embedded 检索现在与 LanceDB 使用同一失败关闭的有效期/治理谓词；WikiHint 回放会从当前知识记录重建提示，无法完整看到缓存时改用新的限定范围检索，不再返回旧文本或泄露他人的 `hint_id`。
+- **跨 ACL session 隔离**：`session_id` 首次被接受后绑定到该 turn 的 ACL，其他 ACL 复用会收到 `409`。turn 与蒸馏任务行记录 `acl_policy_id`（增量迁移并回填），蒸馏会校验 task / key / turn 归属并按 ACL 过滤合并窗口候选。
+
 ## Unreleased — 2026-12-27 · Security, governance and reliability fixes / 安全、治理与可靠性修复
 
 ### English

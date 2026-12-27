@@ -97,7 +97,7 @@ The first official release ships the M1.1 Focus Pack designs and freezes the ref
 - **Session consistency (R-09)** — per-session single-flight claim and lease, turn-sequence gap/late audit, idempotent distillation and propose.
 - **Observability and operations (R-12)** — labeled HTTP metrics and latency histogram, service-level metrics, alerts (webhook + audit), scheduled backup/retention, audit archiving, activation-weight import/export, `sean-migrate` (SQLite to PostgreSQL).
 - **Periodic LLM-Wiki maintenance (Wiki-M)** — change queue, draft area, LLM refinement and apply, deterministic rewrite, reconcile, cursor.
-- **Taxonomy Replan** — LLM re-planning of project/domain, human correction and locks, SNN relatedness scoring (off by default).
+- **Taxonomy Replan** — LLM re-planning of project/domain, human correction and locks, SNN relatedness scoring (on by default since v1.0.2; weight remains 0).
 - **Admin UI** — grouped monitor page and new configuration cards (knowledge governance, distillation consistency, taxonomy replan, observability and operations, Wiki maintenance plans).
 
 ## SEAN is for you if
@@ -595,7 +595,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
   }'
 ```
 
-The request is idempotent by `session_id + turn_seq + content_hash` and returns `202 Accepted` with an `event_id`. Distillation, quality gate, publication and indexing then run asynchronously; watch the job in the admin console.
+The request is idempotent by `session_id + turn_seq + content_hash` and returns `202 Accepted` with an `event_id`. The first accepted submission binds the `session_id` to the submitting Key's ACL; another ACL reusing it gets `409`, so use a distinct `session_id`. Distillation, quality gate, publication and indexing then run asynchronously; watch the job in the admin console.
 
 <br/>
 
@@ -731,7 +731,7 @@ A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence
 **What actually gets auto-published?**
 A candidate must pass the automatic quality gate (fields, owner, evidence, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the circuit breaker.
 
-`propose_knowledge` never fabricates evidence: a proposal without caller-supplied evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold and cannot by itself carry a candidate past the gate.
+`propose_knowledge` never fabricates evidence: a proposal without caller-supplied evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold; evidence and confidence are caller-supplied signals, not independent verification.
 
 **What happens without an LLM or embedding provider?**
 Distillation falls back to deterministic extraction, and embeddings fall back to a development hash embedder. This keeps tests and local demos working; configure `LLM_API_BASE` / `EMBEDDING_API_BASE` for semantic quality.
@@ -740,7 +740,7 @@ Distillation falls back to deterministic extraction, and embeddings fall back to
 It shows the daily LLM distillation quota for the UTC day: used, limit (default 160, editable in Configuration) and remaining. Only actual LLM distillation calls consume the quota; when it is exhausted the pipeline falls back to deterministic extraction. While no LLM is configured the counter stays at 0.
 
 **When does distillation run?**
-It is event-driven, not periodic. Each `POST /api/events/turn-concluded` (or the DSH turn-end hook) enqueues a distillation job that the scheduler picks up on its 1-second scan. Adjacent turns from the same session within `merge_window_seconds` (default 360s) can be merged into one distillation. `propose_knowledge` bypasses distillation and goes straight to the quality gate.
+It is event-driven, not periodic. Each `POST /api/events/turn-concluded` (or the DSH turn-end hook) enqueues a distillation job that the scheduler picks up on its 1-second scan. Adjacent turns from the same session within `merge_window_seconds` (default 600s) can be merged into one distillation. `propose_knowledge` bypasses distillation and goes straight to the quality gate.
 
 **Which databases are supported?**
 SQLite by default, PostgreSQL optionally. Both use the same portable schema. `SEARCH_BACKEND=lancedb` is the M1 production path; `embedded` is a development fallback.
@@ -812,7 +812,7 @@ S.E.A.N/
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
 - Alert delivery is webhook + audit only in v1.0.0 (email/SMS channels are not included); application log file rotation is deployment-configurable.
-- Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring is present but disabled by default pending offline validation.
+- Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring is implemented and enabled by default since v1.0.2 (weight remains 0), pending offline validation.
 - Hebbian co-occurrence learning (`implicit_cooccur` edges, capped at 0.9, 30-day decay) is implemented. Explicit-link sources beyond ingestion similarity (Ontology / Wiki links / parent-child) and adoption-feedback learning remain future work.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.

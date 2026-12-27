@@ -97,7 +97,7 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **会话一致性（R-09）** — 同 session 单飞 + 租约、turn 序号缺号/迟到审计、蒸馏与提案幂等。
 - **可观测与运维（R-12）** — 带 label 的 HTTP 指标与延迟直方图、服务级指标、告警（webhook + 审计）、定时备份/保留、审计归档、激活权重导入导出、`sean-migrate`（SQLite→PostgreSQL）。
 - **周期 LLM-Wiki 维护（Wiki-M）** — 变更队列、草稿区、LLM 摘要提炼与应用、确定性重写、reconcile、游标。
-- **Taxonomy Replan** — LLM 重规划 project/domain、人工修正与锁定、SNN 关联性打分（默认关闭）。
+- **Taxonomy Replan** — LLM 重规划 project/domain、人工修正与锁定、SNN 关联性打分（v1.0.2 起默认开启，权重仍为 0）。
 - **管理端 UI** — 监控页分组与新增配置卡片（知识治理、蒸馏一致性、归属重规划、可观测与运维、Wiki 维护计划）。
 
 ## SEAN 适合你，如果你
@@ -595,7 +595,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
   }'
 ```
 
-请求按 `session_id + turn_seq + content_hash` 幂等，返回 `202 Accepted` 与 `event_id`。提炼、质量门、发布与索引随后异步执行；可在管理台跟踪。
+请求按 `session_id + turn_seq + content_hash` 幂等，返回 `202 Accepted` 与 `event_id`。某个 `session_id` 首次被接受后即绑定到提交者 Key 的 ACL；其他 ACL 复用同一 `session_id` 会返回 `409`，请使用不同的 `session_id`。提炼、质量门、发布与索引随后异步执行；可在管理台跟踪。
 
 <br/>
 
@@ -731,7 +731,7 @@ CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通�
 **什么内容会被自动发布？**
 候选必须通过自动质量门（字段、归属、证据、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发熔断。
 
-`propose_knowledge` 不会为候选补造证据：调用方不提供证据时，候选会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内，不能单独把候选推过质量门。
+`propose_knowledge` 不会为候选补造证据：调用方不提供证据时，候选会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内；evidence 与 confidence 都是调用方提供的信息，不等同于独立验证。
 
 **没有 LLM 或 Embedding 提供方会怎样？**
 提炼回退到确定性提取，Embedding 回退到开发用哈希嵌入。这样测试和本地演示仍可运行；要获得语义质量，请配置 `LLM_API_BASE` / `EMBEDDING_API_BASE`。
@@ -740,7 +740,7 @@ CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通�
 它监控 UTC 自然日内的 LLM 提炼额度：已用、上限（默认 160，可在「配置」调整）与剩余。只有实际发起 LLM 提炼调用才占用额度；额度用完后回退为本地确定性提取。未配置 LLM 时该计数保持为 0。
 
 **提炼什么时候触发、多久一次？**
-提炼不是定时批量跑，而是事件驱动：每次 `POST /api/events/turn-concluded`（或 DSH 的 `turn/end` 钩子）会立即入队一个 distillation 任务，调度器每秒扫描执行。同一 session 相邻轮次在 `merge_window_seconds`（默认 360s）内可合并提炼。`propose_knowledge` 不经过提炼，直接进入质量门。
+提炼不是定时批量跑，而是事件驱动：每次 `POST /api/events/turn-concluded`（或 DSH 的 `turn/end` 钩子）会立即入队一个 distillation 任务，调度器每秒扫描执行。同一 session 相邻轮次在 `merge_window_seconds`（默认 600s）内可合并提炼。`propose_knowledge` 不经过提炼，直接进入质量门。
 
 **支持哪些数据库？**
 默认 SQLite，可选 PostgreSQL，二者共用同一套可移植 schema。`SEARCH_BACKEND=lancedb` 是 M1 生产路径；`embedded` 只是开发回退。
@@ -812,7 +812,7 @@ S.E.A.N/
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据、置信度、敏感信息模式、高风险主题与有效期。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
-- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现但默认关闭，待离线验证。
+- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现，v1.0.2 起默认开启（权重仍为 0），待离线验证。
 - 已实现 Hebbian 共现学习（`implicit_cooccur` 隐式边，封顶 0.9，30 天衰减）。除导入相似度外的显式边来源（Ontology / Wiki 链接 / 父子块）与采纳反馈学习仍待后续补齐。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。

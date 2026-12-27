@@ -84,6 +84,15 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-27 · M1.1 residual closure: evidence chain, unified LLM budgets, dynamic role bindings and complete Wiki-M Patches (Unreleased)
+
+- **Evidence authenticity chain + multi-page structure edges** — `evidence` gains `source_document_id`, `content_hash`, `verification` and `verified_at`. Proposal and distillation evidence is verified server-side against an internal chunk/source document (Docling chunks; verification still works after the raw source blob is deleted) or a persisted `session:<sid>#turn-N` turn digest: `verified_chunk` / `verified_source` / `verified_digest`, with tampered/cross-ACL/missing internal references marked `mismatch` and external-only claims `self_attested`. The quality gate requires at least one verified evidence chain; self-attested or mismatched evidence stays `provisional`, and self-reported `confidence` cannot bypass verification. Multi-page Docling documents produce one knowledge item per page (single-page/embedded imports keep legacy behaviour); adjacent pages now materialize `structure` edges at 0.6 and re-imports clean stale edges.
+- **R-08 unified LLM budget/breaker + R-11 fail-safe** — every LLM call (distillation, conflict resolution, Wiki-M, taxonomy) goes through one accounting gateway; `daily_token_limit` charges all calls (failures/retries via returned usage or estimates; cache hits cost 0 provider tokens); new `daily_llm_call_limit`, `project_daily_token_limits`, `domain_daily_token_limits` and optional in-process cache `LLM_CACHE_TTL_SECONDS`; monitor exposes attempts/failures/retries/estimated/cache/by_purpose. The session breaker now covers `propose_knowledge` (optional `session_id`) and observation promotion (`SourceSessionID`), holding over-limit/open-breaker candidates `provisional` with review tickets. R-11: without `session_id` the guard fails safe to active knowledge only and marks `self_reinforcement=degraded` (JSON + `X-SEAN-Self-Reinforcement` header); own-session unverified knowledge is excluded from results and activation.
+- **Dynamic role_binding runtime** — startup loads `role_binding` rows as Casbin g rules and takes effect immediately; `POST/GET/DELETE /api/admin/role-bindings` manage bindings (with `PATCH /api/admin/api-keys/{id}` and legacy `update_api_key=true` for key role/ACL updates); a principal combines its base role and bindings in its own ACL, while extra bound ACLs apply only the binding role (base role never leaks); binding changes revoke affected sessions and write audits.
+- **Wiki-M complete Patch types and impact analysis** — `wiki_draft` gains patch type, evidence, confidence, merge targets and before/after versions; `Create/Update/Link/Correct/Conflict/Expire/Merge` Patches are implemented with a strict LLM JSON contract plus deterministic fallbacks, evidence/high-risk/secret/confidence gates, stale optimistic locking, index-failure compensation, Merge supersede + redirect, Expire de-indexing and rollback. Impact analysis covers explicit links, shared source documents, same-domain versions, conflicts/tickets and Wiki internal links/backlinks; new `/api/admin/wiki/impact`, `/patches/generate`, `/drafts/{id}/approve|reject|rollback` and `/patches/{id}/rollback`.
+- **SNN-V / AUC residual engineering** — `search_event` adds `hint_id`, `contract_version` and `entry_source`; exact hint→search→adoption attribution with a 30-minute same-session fallback only when no exact link exists; experiment report validates `assignment_source` randomization, out-of-scope events and the ≥14-day duration; SNN relatedness weight is wired into taxonomy with a `sean_snn_relatedness_score` metric; maintenance automatically prunes legacy over-cap explicit links; `/api/agent/search`, `/recall` and `/wiki-hint` enforce per-IP rate limits (120 / 120 / 240 per minute, `429 E4291`); the 2026-12-22 usage baseline artifact and eval data notes are checked in; eval latency prefers server `server_elapsed_ms`.
+- **Still external / unvalidated** — the real R-07 evalset, human `error_citation_rate` review, ≥2-week online randomized A/B, two-week AUC experiment and real ≥2-platform selftest evidence have not run; SNN-V value and AUC usage targets remain unvalidated; `snn_relatedness_weight` remains 0 pending calibration; budget counters are not strictly atomic across multiple instances; HTTP propose still writes only to the key's own ACL; backup-restore and PostgreSQL end-to-end evidence remain deferred.
+
 ### 2026-12-27 · SNN-V and AUC: graph learning, evaluation and usage loop (Unreleased)
 
 - **SNN-V3 feedback→Hebbian** — new `GET/POST /api/config/activation-feedback` (default `enabled=false`; 30-day window, initial 0.2 / step 0.1 / cap 0.9, negative coefficient 0.5, 30-day per-session dedupe, 2–10 adopted items per search). When enabled, activation maintenance idempotently recomputes symmetric `feedback_cooccur` edges from the current `search_feedback` state (success=1.0, partial=0.5; `adopted×rejected` pairs count toward `C_neg`; negative signals only lower feedback edges and never touch explicit edges), deletes feedback edges with no remaining evidence with audits, and merges `implicit_cooccur` / `feedback_cooccur` for the same pair by taking the larger weight while keeping explicit edges independent.
@@ -101,15 +110,6 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **R-09 gap wait** — `gap_policy=wait` defers a distillation task via a scheduler soft retry when turns between the watermark and the highest recorded turn are missing. The claim is released (task/scheduler attempts and the watermark are untouched) and the per-session lease is not held while waiting; the wait start is persisted so `gap_wait_timeout_sec` survives retries/restarts. If the gap fills, the turns merge normally; after the timeout the task proceeds with the existing skip path and `turn_seq_gap` audits. `gap_policy=wait` is now the default; `gap_policy=skip` remains explicitly selectable and keeps the immediate skip-and-audit path. Stored configs keep their saved value.
 - **R-05 / R-12 retention and expiry review** — the periodic retention job reads `OperationsConfig`: audit rows follow `audit_retention_days` (archive then delete), operational event logs (`search_feedback`, `search_event`, `wiki_hint_event`) follow `log_retention_days` in one transaction, and `expiry_review_days` opens idempotent `expiry_review` tickets for knowledge nearing expiry. See [Data retention](#data-retention).
 - **Admin UI** — MVP configuration exposes the token limit, project/domain limit JSON fields and session-breaker enabled/threshold/window/cooldown fields with client-side validation; the monitor budget card shows token and per-scope usage, and the quality-gate card shows session-breaker status.
-
-### 2026-12-27 · Round-3 hardening: conflict governance, migration and observability (Unreleased)
-
-- **Conflict governance coverage** — distillation, observation promotion and manual approval now run conflict detection; conflicted candidates stay `provisional`/`rejected` and never enter the index or Wiki; repeated detection reuses existing conflicts/tickets.
-- **Index hygiene** — rejection removes search rows immediately; periodic reconciliation purges entries for non-searchable, expired or invalid-validity knowledge.
-- **Migration completeness** — `sean-migrate` covers four previously missing tables, excludes `schema_migrations`, copies in one transaction with row-count checks, and fixes PostgreSQL placeholder/BLOB and settings seed-row issues.
-- **Metrics and stdio** — cumulative histogram buckets, store-backed `schema_version`, matched-route labels, and `-stdio` without scheduler maintenance jobs.
-- **Repository hygiene** — Go formatting is clean, worker version follows 1.0.2, admin default hints and README config notes are corrected, and the feedback-by-activation test compiles on common architectures.
-- **Admin scopes** — admin-only routes also enforce the key's scope whitelist (IAM `manage`, config `read`/`config`, audit `read`, knowledge `read`/`publish`/`approve`, system `maintain`); wildcard/empty scopes remain unrestricted.
 
 ## SEAN is for you if
 
@@ -151,13 +151,13 @@ Seed → weighted propagation → per-hop decay → threshold → fusion over a 
 </td>
 <td align="center">
 <h3>🛡️ Automatic quality gate</h3>
-Checks required fields, owner, evidence, confidence, secrets, high-risk topics and expiry. Uncertain candidates become decision tickets; failing auto-publish trips a circuit breaker.
+Checks required fields, owner, evidence authenticity chain, confidence, secrets, high-risk topics and expiry. Evidence must be verifiable against an internal chunk/source document (Docling chunks) or a turn digest; self-attested or mismatched evidence goes to review. Uncertain candidates become decision tickets; failing auto-publish trips a circuit breaker and the per-session breaker.
 </td>
 </tr>
 <tr>
 <td align="center">
 <h3>📚 Git-backed LLM-Wiki</h3>
-Published knowledge is stored as versioned nodes in a bare Git repository. History and current content are first-class operations, not afterthoughts (rollback is available via API and the admin UI).
+Published knowledge is stored as versioned nodes in a bare Git repository. History and current content are first-class operations, not afterthoughts (rollback is available via API and the admin UI). Wiki-M supports Create/Update/Link/Correct/Conflict/Expire/Merge Patches, drafts/human takeover, optimistic locking and impact analysis.
 </td>
 <td align="center">
 <h3>⏳ Observation window &amp; lifecycle</h3>
@@ -165,7 +165,7 @@ Published knowledge is stored as versioned nodes in a bare Git repository. Histo
 </td>
 <td align="center">
 <h3>🔐 Identity, ACL &amp; audit</h3>
-Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL policies, HttpOnly admin sessions, server-side prefiltering and an append-only audit trail.
+Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL policies, dynamic `role_binding` runtime, HttpOnly admin sessions, server-side prefiltering and an append-only audit trail.
 </td>
 </tr>
 <tr>
@@ -468,13 +468,14 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 
 - **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; changes take effect after restart (embedding model/dimension changes also need a re-index).
 - **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; changes take effect after restart. Switching the database backend does **not** migrate existing data; changing the search backend or LanceDB path requires a re-index.
-- **MVP / activation** — weights, thresholds, windows, daily distillation count/token limits, optional per-project/per-domain daily limits, the per-session auto-publish breaker (enabled, bad-event threshold, window, cooldown) and SNN settings; saved changes take effect immediately, are versioned and audited.
+- **MVP / activation** — weights, thresholds, windows, daily distillation count, all-LLM token budget, daily LLM call limit, optional per-project/per-domain count and token limits, the per-session auto-publish breaker (enabled, bad-event threshold, window, cooldown) and SNN settings; saved changes take effect immediately, are versioned and audited.
 - **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window.
 - **Distillation consistency (R-09)** — gap policy (`wait` default with soft-retry deferral; `skip` explicitly selectable for immediate skip-and-audit), wait timeout, per-session lease minutes, maximum distillation retries.
 - **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight.
 - **Observability and operations (R-12)** — backup interval/keep, operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook; run backup and import/export activation weights. See [Data retention](#data-retention) for the full matrix.
 - **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area.
 - **SNN-V learning and graph** — feedback learning config is persisted through `GET/POST /api/config/activation-feedback` (disabled by default); graph health and the A/B precheck are at `GET /api/admin/activation/graph-health`; manual links use the knowledge `links` API.
+- **Evidence and provenance** — proposal evidence is verified against chunks, source documents or turn digests and stores its `verification` chain fields; the raw source blob may be deleted while chunks and the evidence chain remain verifiable. Multi-page Docling imports produce per-page knowledge and materialize structure edges; Wiki-M generation/review/rollback use the API rows above.
 
 <br/>
 
@@ -612,6 +613,8 @@ curl -X POST "http://127.0.0.1:8000/api/agent/selftest" -H "Authorization: Beare
 
 The four core tools remain `search_knowledge`, `propose_knowledge`, `search_code` and `analyze_change_impact`; `search_feedback` is an additional feedback channel used by the adoption/noise statistics.
 
+`propose_knowledge` now requires verifiable evidence: at least one evidence item must trace to an internally stored chunk/source document (Docling chunks; still verifiable after the raw file is deleted) or to a `session:<sid>#turn-N` turn digest, optionally with `chunk_id`, `source_document_id` and `page_no`. External self-attested `ref_path` + `quote` evidence is still stored, but only enters `provisional` human review and is never auto-published. `search_knowledge` / HTTP search accept an optional `hint_id` (from Wiki-Hint) for exact hint attribution; searches without it are unchanged. When `session_id` is missing, the R-11 guard fails safe to active knowledge only and marks `self_reinforcement=degraded`.
+
 ### Turn-conclusion HTTP entry
 
 Agents that speak plain HTTP can post each turn's conclusion directly (Bearer auth, `propose` scope + ACL):
@@ -649,7 +652,10 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | GET | `/api/admin/api-keys` | List API keys (metadata only) |
 | POST | `/api/admin/api-keys` | Create API key; plaintext returned once |
 | POST | `/api/admin/api-keys/{id}/revoke` | Revoke a key and its sessions |
-| POST | `/api/admin/role-bindings` | Change a key's role, ACL or scopes |
+| PATCH | `/api/admin/api-keys/{id}` | Change a key's role, ACL or scopes (admin) |
+| GET | `/api/admin/role-bindings` | List dynamic role bindings (`subject`, `role`, `acl_policy_id`) |
+| POST | `/api/admin/role-bindings` | Create/update a dynamic role binding (admin; immediate effect, revokes affected sessions) |
+| DELETE | `/api/admin/role-bindings/{id}` | Delete a dynamic role binding |
 | GET | `/api/admin/acl-policies` | List ACL policies |
 | POST | `/api/admin/acl-policies` | Create an ACL policy |
 | GET | `/api/sources` | List source documents |
@@ -682,18 +688,27 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | GET | `/api/admin/experiments/report` | SNN-V4 online experiment A/B report (`experiment_id`, `days`) |
 | GET | `/api/admin/wiki` | List current LLM-Wiki nodes with metadata and an excerpt |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki node detail: current or historical content (`?commit=`), version history, linked knowledge/evidence |
+| GET/POST | `/api/admin/wiki/impact` | Wiki-M impact analysis (explicit links, shared source docs, same-domain versions, conflicts/tickets, Wiki links/backlinks) |
+| POST | `/api/admin/wiki/patches/generate` | Generate a specified/auto-selected Wiki-M Patch (Create/Update/Link/Correct/Conflict/Expire/Merge) |
+| GET | `/api/admin/wiki/drafts` | List Wiki drafts / Patches (optional status filter) |
+| GET | `/api/admin/wiki/drafts/{id}` | View draft/Patch detail, evidence, before/after versions and status |
+| POST | `/api/admin/wiki/drafts/{id}/apply` | Apply a draft (all Patch types) |
+| POST | `/api/admin/wiki/drafts/{id}/approve` | Manually approve and apply a draft |
+| POST | `/api/admin/wiki/drafts/{id}/reject` | Reject a draft |
+| POST | `/api/admin/wiki/drafts/{id}/rollback` | Roll back a published Patch (restores Wiki + knowledge version) |
+| POST | `/api/admin/wiki/patches/{id}/rollback` | Same, by Patch ID |
 | POST | `/api/events/turn-concluded` | Per-turn conclusion event entry |
 | GET | `/api/agent/guide` | SEAN Agent Usage Contract v1 and integration guide |
-| POST | `/api/agent/search` | HTTP search (same semantics as MCP `search_knowledge`; `search` scope) |
-| POST | `/api/agent/recall` | Optional opt-in prefetch (one search, never auto-injected) |
+| POST | `/api/agent/search` | HTTP search (same semantics as MCP `search_knowledge`; `hint_id`/`contract_version`/session header; rate limit 120/min/IP) |
+| POST | `/api/agent/recall` | Optional opt-in prefetch (one search, never auto-injected; rate limit 120/min/IP) |
 | POST | `/api/agent/selftest` | Read-only capability selftest (writes no events, reveals no key) |
-| POST | `/api/agent/wiki-hint` | Non-citable Wiki-Hint summary hints (no `search_event`; `search` scope) |
+| POST | `/api/agent/wiki-hint` | Non-citable Wiki-Hint summary hints (no `search_event`; rate limit 240/min/IP) |
 | POST | `/api/agent/turn` | Platform-hook turn reporting (Wiki-Hint coverage denominator, idempotent) |
 | POST | `/api/search/feedback` | Submit `search_feedback` verdicts for a `search_id` (Bearer; search scope) |
 | POST | `/mcp` | Streamable HTTP MCP endpoint |
 | GET | `/admin/` | Embedded admin console |
 
-Errors use `{"error":{"code":"E...","message":"..."}}`. Common codes: `E4001` validation, `E4011` unauthenticated, `E4031` forbidden, `E4041` not found, `E4091` conflict, `E3001` M2 capability not enabled, `E5001` internal error, `E5031` not ready / unavailable.
+Errors use `{"error":{"code":"E...","message":"..."}}`. Common codes: `E4001` validation, `E4011` unauthenticated, `E4031` forbidden, `E4041` not found, `E4091` conflict, `E4291` rate limited, `E3001` M2 capability not enabled, `E5001` internal error, `E5031` not ready / unavailable.
 
 <br/>
 
@@ -804,9 +819,9 @@ No. It stores distilled conclusions, knowledge candidates and source evidence. R
 A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence, quality gating, lifecycle states, versioned publication and audit around the retrieval step.
 
 **What actually gets auto-published?**
-A candidate must pass the automatic quality gate (fields, owner, evidence, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the global circuit breaker, and repeated conflict/duplicate outcomes in one session can open that session's auto-publish breaker, holding later publishable candidates as `provisional` for review.
+A candidate must pass the automatic quality gate (fields, owner, verifiable evidence chain, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the global circuit breaker, and repeated conflict/duplicate outcomes in one session can open that session's auto-publish breaker (applied to distillation, `propose_knowledge` and observation promotion when a session is available), holding later publishable candidates as `provisional` for review.
 
-`propose_knowledge` never fabricates evidence: a proposal without caller-supplied evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold; evidence and confidence are caller-supplied signals, not independent verification.
+`propose_knowledge` never fabricates evidence: the server verifies caller evidence against an internal chunk/source document or turn digest, and self-attested or mismatched evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold and cannot bypass evidence verification.
 
 **What happens without an LLM or embedding provider?**
 Distillation falls back to deterministic extraction, and embeddings fall back to a development hash embedder. This keeps tests and local demos working; configure `LLM_API_BASE` / `EMBEDDING_API_BASE` for semantic quality.
@@ -888,15 +903,15 @@ S.E.A.N/
 **Known boundaries**
 
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
-- The automatic quality gate is intentionally conservative: required fields, owner, evidence, confidence, secret patterns, high-risk topics and expiry. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
+- The automatic quality gate is intentionally conservative: required fields, owner, evidence authenticity chain, confidence, secret patterns, high-risk topics and expiry. Proposals need at least one verified evidence chain (internal chunk/source or turn digest); self-attested, tampered or cross-ACL evidence stays `provisional`. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
 - Alert delivery is webhook + audit only in v1.0.0 (email/SMS channels are not included); application log file rotation is deployment-configurable.
 - Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring is implemented and enabled by default since v1.0.2 (weight remains 0), pending offline validation.
-- Hebbian co-occurrence learning (`implicit_cooccur`, capped at 0.9, 30-day decay), feedback learning (`feedback_cooccur`, off by default, recomputed idempotently from current feedback) and manual links are implemented; structure-edge code is ready, but the current importer emits one knowledge item per document so structure edges need multi-knowledge documents to materialize. Wiki links, Ontology and other explicit edge sources remain future work.
-- SNN-V evaluation tooling, online A/B reporting and AUC usage/Wiki-Hint metrics are implemented, but the real R-07 evalset, human error-citation review, ≥2-week randomized A/B, exact `hint_id` attribution and the two-week usage experiment have not been run/validated; hint→search/adoption attribution is currently a same-session time-window approximation.
+- Hebbian co-occurrence learning (`implicit_cooccur`, capped at 0.9, 30-day decay), feedback learning (`feedback_cooccur`, off by default, recomputed idempotently from current feedback), manual links and `structure` edges from multi-page imports (adjacent pages 0.6; single-page/embedded imports keep the legacy single-knowledge behaviour) are implemented. Wiki links, Ontology and other explicit edge sources remain future work.
+- SNN-V evaluation tooling, online A/B reporting and AUC usage/Wiki-Hint metrics are implemented; exact `hint_id` attribution is added (falling back to a same-session 30-minute window only when no exact link exists). The real R-07 evalset, human error-citation review, ≥2-week randomized A/B, two-week AUC experiment and usage targets have not been run/validated; SNN relatedness weight remains 0 by default.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
 - Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.
-- v1.0.0 is a software release, not a stage-gate result: G0–G4 are not passed, SNN-V is not validated, and there is no real pilot data yet. R-08 covers optional daily token and per-project/per-domain distillation limits in addition to the shipped global count quota, plus the persisted per-session auto-publish breaker (rolling window over open conflict, conflict rejection, detector error and duplicate hit; configurable enabled/threshold/window/cooldown). Budgets are charged only on successful reusable LLM distillation responses, so retries, failures, deterministic fallback and the separate taxonomy-replan LLM call are not budgeted. The session breaker covers the distillation auto-publish path only — `propose_knowledge` and observation promotion are not per-session and are unchanged. R-09's default gap policy is `wait`; `skip` remains explicitly available. Wiki-M covers the summary-refinement and rewrite loop, not every Patch type in the design.
+- v1.0.0 is a software release, not a stage-gate result: G0–G4 are not passed, SNN-V is not validated, and there is no real pilot data yet. R-08 now uses unified LLM budget accounting (distillation, conflict resolution, Wiki-M, taxonomy; failures/retries charged via usage or estimates; cache hits cost 0 provider tokens) and adds a daily call limit plus per-project/per-domain token limits. The session breaker covers distillation, `propose_knowledge` and observation promotion when a session is available. Budget counters are not strictly atomic across multiple instances. R-09's default gap policy is `wait`; `skip` remains explicitly available. R-11 fails safe to active knowledge only and marks `degraded` when no `session_id` is supplied. Wiki-M supports all seven Patch types (Create/Update/Link/Correct/Conflict/Expire/Merge), impact analysis, optimistic locking and rollback; the full run-level API/Web operations view remains simplified. Dynamic `role_binding` is live at runtime; HTTP `propose_knowledge` still writes only to the key's own ACL. R-05/R-12 backup-restore and PostgreSQL end-to-end evidence remain deferred.
 
 <br/>
 

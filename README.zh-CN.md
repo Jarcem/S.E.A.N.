@@ -84,6 +84,15 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-27 · M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch（Unreleased）
+
+- **证据真实性链 + 多页结构边** — `evidence` 新增 `source_document_id` / `content_hash` / `verification` / `verified_at`。提案、蒸馏证据由服务端验证：内部 chunk/来源文档（Docling 分块；原始文件删除后仍可凭分块+证据链验证）或 `session:<sid>#turn-N` 的 turn digest；命中写 `verified_chunk` / `verified_source` / `verified_digest`，篡改/跨 ACL/内部引用缺失为 `mismatch`，仅外部自述为 `self_attested`。质量门要求至少一条已验证证据链，自述或伪造证据只进 `provisional` 复核，`confidence` 不能绕过验证。多页 Docling 文档按页生成多条知识（单页/嵌入式保持原行为），相邻页以 `structure` 边 0.6 实际产出，重导入清理旧边。
+- **R-08 统一 LLM 预算 / 断路器 + R-11 fail-safe** — 全部 LLM 调用（蒸馏、冲突裁决、Wiki-M、taxonomy）经统一 gateway；`daily_token_limit` 统计全部调用（失败/重试按用量或估算，缓存命中 0 token）；新增 `daily_llm_call_limit`、`project_daily_token_limits`、`domain_daily_token_limits` 与可选进程内缓存 `LLM_CACHE_TTL_SECONDS`；监控展示 attempts/failures/retries/estimated/cache/by_purpose。会话断路器扩展到 `propose_knowledge`（可选 `session_id`）与观察期晋升（`SourceSessionID`），超限或打开时保持 `provisional` + 复核工单。R-11：未传 `session_id` 时 fail-safe 仅返回 active 并标记 `self_reinforcement=degraded`（JSON + `X-SEAN-Self-Reinforcement` 头）；同会话排除自身未验证知识。失败/重试/冲突/Wiki/taxonomy 调用现在都计入预算。
+- **动态 role_binding 运行时** — 启动加载 `role_binding` 为 Casbin g 规则并在运行时即时生效；`POST/GET/DELETE /api/admin/role-bindings` 真正管理绑定，`PATCH /api/admin/api-keys/{id}`（及旧 `update_api_key=true`）保留 Key 角色更新；主体在自身 ACL 内合并 base role + bindings，额外绑定 ACL 只应用绑定角色（base role 不泄漏）；绑定变更吊销相关会话并写审计。
+- **Wiki-M 完整 Patch 与影响面** — `wiki_draft` 扩展 patch 类型、证据、置信度、合并目标与前后版本；实现 `Create/Update/Link/Correct/Conflict/Expire/Merge` 七类 Patch，LLM 严格 JSON 合约 + 确定性 fallback，证据/高风险/密钥/置信度门、乐观锁 stale、索引失败补偿、Merge supersede + redirect、Expire 去索引与回滚；影响面分析覆盖显式边、同源文档、同域版本、冲突/工单、Wiki 内链/反链；新增 `/api/admin/wiki/impact`、`/patches/generate`、`/drafts/{id}/approve|reject|rollback`、`/patches/{id}/rollback`。
+- **SNN-V / AUC 剩余工程** — `search_event` 增加 `hint_id` / `contract_version` / `entry_source`；`hint_id` 精确链路（hint→search→adoption），无精确链时保留 30 分钟近似；实验报告校验 `assignment_source` 随机化、scope 越界与 ≥14 天时长；SNN relatedness 权重接入 taxonomy 与 `sean_snn_relatedness_score` 指标；维护任务自动裁剪历史超上限显式边；`/api/agent/search` / `recall` / `wiki-hint` 增加 per-IP 限流（120 / 120 / 240 次每分钟，`429 E4291`）；落盘 2026-12-22 使用率基线归档与 eval 数据说明；评测延迟优先使用服务端 `server_elapsed_ms`。
+- **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 仍为 0 待离线校准；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
+
 ### 2026-12-27 · SNN-V 与 AUC：图学习、评测与使用率闭环（Unreleased）
 
 - **SNN-V3 反馈→Hebbian** — 新增 `GET/POST /api/config/activation-feedback`（默认 `enabled=false`；30 天窗口、初始 0.2 / 步长 0.1 / 上限 0.9、负向系数 0.5、同 session 去重 30 天、每次 2–10 条 adopted）。开启后激活维护任务从当前 `search_feedback` 状态幂等重算 `feedback_cooccur` 对称边（success=1.0、partial=0.5；`adopted×rejected` 计入 `C_neg`；负向只降低反馈边、不改显式边），删除已无证据的反馈边并写审计；`implicit_cooccur` 与 `feedback_cooccur` 同对合并取较大权重，显式边独立保留。
@@ -101,15 +110,6 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **R-09 缺号等待** — `gap_policy=wait` 在 watermark 与当前最高 turn 之间存在缺失轮次时，通过 scheduler 软重试延迟处理：释放 claim（不消耗任务/scheduler 尝试次数、不推进 watermark），等待期间不持有会话租约，并持久化等待起点，使 `gap_wait_timeout_sec` 能跨重试/重启生效。缺号补齐后正常合并；超时后走既有 skip 路径并写入 `turn_seq_gap` 审计。`gap_policy=wait` 现为默认值；`gap_policy=skip` 仍可显式选择，保留立即跳过并审计的路径。已保存的配置保持原值。
 - **R-05 / R-12 保留策略与到期复核** — 定时 retention 任务读取 `OperationsConfig`：审计日志按 `audit_retention_days` 归档后删除，运行事件日志按 `log_retention_days` 清理（`search_feedback`、`search_event`、`wiki_hint_event`，单事务）；`expiry_review_days` 为即将到期的知识幂等生成 `expiry_review` 复核单。数据保留矩阵见[数据保留](#数据保留)。
 - **管理界面** — MVP 配置新增 token 上限、项目/知识域限额 JSON 字段以及会话断路器开关 / 阈值 / 窗口 / 冷却字段及前端校验；监控预算卡片展示 token 与分 scope 用量，质量门卡片展示会话断路器状态。
-
-### 2026-12-27 · 第三轮加固：冲突治理、迁移与可观测性（Unreleased）
-
-- **冲突治理覆盖** — 蒸馏、观察期晋升与人工审批也运行冲突检测；冲突候选保持 `provisional`/`rejected`，不进入索引/Wiki；重复检测复用现有冲突与工单。
-- **索引卫生** — 拒绝时立即删除检索行；周期对账清理不可检索、过期或有效期无效知识的索引。
-- **迁移完整性** — `sean-migrate` 补齐 4 张表、排除 `schema_migrations`、单事务复制并核对行数；修复 PostgreSQL 占位符/BLOB 与 settings 种子行冲突。
-- **指标与 stdio** — 直方图累计桶修正；`schema_version` 取自 DB；route 指标改用匹配模式；`-stdio` 不再启动调度器维护任务。
-- **仓库卫生** — Go 格式干净、Worker 版本对齐 1.0.2、Admin 默认值提示/README 配置说明修正、反馈分组测试恢复编译。
-- **Admin scope** — admin-only 路由同时校验 Key 的 scope 白名单（IAM `manage`、config `read`/`config`、audit `read`、knowledge `read`/`publish`/`approve`、system `maintain`）；`*`/空 scope 保持可用。
 
 ## SEAN 适合你，如果你
 
@@ -151,13 +151,13 @@ Streamable HTTP 端点 `/mcp`、本地 `-stdio` 模式，以及面向普通 HTTP
 </td>
 <td align="center">
 <h3>🛡️ 自动质量门</h3>
-检查必填字段、归属、证据、置信度、敏感信息、高风险主题与有效期。不确定的候选生成复核工单；自动发布失败会触发熔断。
+检查必填字段、归属、证据真实性链、置信度、敏感信息、高风险主题与有效期。证据必须可验证：引用内部 chunk/来源文档（Docling 分块）或 turn digest，自述/篡改证据只进复核；不确定的候选生成复核工单；自动发布失败会触发熔断与会话断路器。
 </td>
 </tr>
 <tr>
 <td align="center">
 <h3>📚 Git 化 LLM-Wiki</h3>
-正式知识以版本化节点存放在 bare Git 仓库；历史与当前内容是一等能力（可通过 API 与管理端 UI 回滚）。
+正式知识以版本化节点存放在 bare Git 仓库；历史与当前内容是一等能力（可通过 API 与管理端 UI 回滚）。Wiki-M 支持 Create/Update/Link/Correct/Conflict/Expire/Merge 七类 Patch、草稿/人工接管、乐观锁与影响面分析。
 </td>
 <td align="center">
 <h3>⏳ 观察期与生命周期</h3>
@@ -165,7 +165,7 @@ Streamable HTTP 端点 `/mcp`、本地 `-stdio` 模式，以及面向普通 HTTP
 </td>
 <td align="center">
 <h3>🔐 身份、ACL 与审计</h3>
-Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes、ACL 策略、HttpOnly 管理会话、服务端预过滤与只追加审计。
+Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes、ACL 策略、动态 `role_binding` 运行时、HttpOnly 管理会话、服务端预过滤与只追加审计。
 </td>
 </tr>
 <tr>
@@ -468,13 +468,14 @@ POST /api/events/turn-concluded
 
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；修改后需重启生效（Embedding 模型 / 维度变更还需重建索引）。
 - **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；修改后需重启生效。**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建索引。
-- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数 / token 上限、可选的项目 / 知识域每日上限、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
+- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
 - **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
 - **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重。
 - **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
 - **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
+- **证据与模式** — 提案证据通过 chunk / 来源文档 / turn digest 验证并写入 `verification` 链字段；原始来源文件可删除而分块与证据链仍可验证。多页 Docling 文档按页生成知识并自动建立结构边；Wiki-M 生成/审阅/回滚见上表 API。
 
 <br/>
 
@@ -612,6 +613,8 @@ curl -X POST "http://127.0.0.1:8000/api/agent/selftest" -H "Authorization: Beare
 
 四个核心工具仍是 `search_knowledge`、`propose_knowledge`、`search_code`、`analyze_change_impact`；`search_feedback` 是用于采纳率/噪声率统计的额外反馈通道。
 
+`propose_knowledge` 的证据要求已升级：至少一条证据必须能追溯到内部存储的 chunk / 来源文档（Docling 导入分块；原始文件删除后仍可验证）或 `session:<sid>#turn-N` 的 turn digest，可附 `chunk_id`、`source_document_id`、`page_no`。仅 `ref_path` + `quote` 的外部自述证据仍会保存，但只进入 `provisional` 人工复核，不会自动发布。`search_knowledge` / HTTP 检索支持可选 `hint_id`（来自 Wiki-Hint）做精确提示归因；不传不影响检索。`session_id` 缺失时 R-11 防护会 fail-safe 为仅返回 active 知识并在响应中标记 `self_reinforcement=degraded`。
+
 ### 每轮结论事件 HTTP 入口
 
 只说普通 HTTP 的 Agent 也可以直接提交每轮结论（Bearer 鉴权，需要 `propose` scope + ACL）：
@@ -649,7 +652,10 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET | `/api/admin/api-keys` | 列出 API Key（仅元数据） |
 | POST | `/api/admin/api-keys` | 创建 API Key；明文只返回一次 |
 | POST | `/api/admin/api-keys/{id}/revoke` | 吊销 Key 及其会话 |
-| POST | `/api/admin/role-bindings` | 修改 Key 的角色、ACL 或 scopes |
+| PATCH | `/api/admin/api-keys/{id}` | 修改 Key 的角色、ACL 或 scopes（管理员） |
+| GET | `/api/admin/role-bindings` | 列出动态角色绑定（`subject`、`role`、`acl_policy_id`） |
+| POST | `/api/admin/role-bindings` | 创建 / 更新动态角色绑定（管理员；即时生效并吊销相关会话） |
+| DELETE | `/api/admin/role-bindings/{id}` | 删除动态角色绑定 |
 | GET | `/api/admin/acl-policies` | 列出 ACL 策略 |
 | POST | `/api/admin/acl-policies` | 创建 ACL 策略 |
 | GET | `/api/sources` | 列出资料 |
@@ -682,18 +688,27 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET | `/api/admin/experiments/report` | SNN-V4 在线实验 A/B 报告（`experiment_id`、`days`） |
 | GET | `/api/admin/wiki` | 列出当前 LLM-Wiki 节点（元数据与摘要） |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki 节点详情：当前或历史正文（`?commit=`）、版本历史、关联知识/证据 |
+| GET/POST | `/api/admin/wiki/impact` | Wiki-M 影响面分析（显式边、同源文档、同域版本、冲突/工单、Wiki 内链/反链） |
+| POST | `/api/admin/wiki/patches/generate` | 生成指定 / 自动选型的 Wiki-M Patch（Create/Update/Link/Correct/Conflict/Expire/Merge） |
+| GET | `/api/admin/wiki/drafts` | 列出 Wiki 草稿 / Patch（可按状态过滤） |
+| GET | `/api/admin/wiki/drafts/{id}` | 查看草稿 / Patch 详情、证据、前后版本与状态 |
+| POST | `/api/admin/wiki/drafts/{id}/apply` | 应用草稿（支持全部 Patch 类型） |
+| POST | `/api/admin/wiki/drafts/{id}/approve` | 人工通过并应用草稿 |
+| POST | `/api/admin/wiki/drafts/{id}/reject` | 拒绝草稿 |
+| POST | `/api/admin/wiki/drafts/{id}/rollback` | 回滚已发布 Patch（恢复 Wiki 与知识版本） |
+| POST | `/api/admin/wiki/patches/{id}/rollback` | 同上（按 Patch ID） |
 | POST | `/api/events/turn-concluded` | 每轮结论事件入口 |
 | GET | `/api/agent/guide` | SEAN Agent Usage Contract v1 与接入说明 |
-| POST | `/api/agent/search` | HTTP 检索（与 MCP `search_knowledge` 同语义；需 `search` scope） |
-| POST | `/api/agent/recall` | 可选 opt-in 预取（等价一次检索，不自动注入） |
+| POST | `/api/agent/search` | HTTP 检索（与 MCP `search_knowledge` 同语义；支持 `hint_id` / `contract_version` / session 头；限流 120 次/分钟/IP） |
+| POST | `/api/agent/recall` | 可选 opt-in 预取（等价一次检索，不自动注入；限流 120 次/分钟/IP） |
 | POST | `/api/agent/selftest` | 只读能力自检（不写事件、不泄露 Key） |
-| POST | `/api/agent/wiki-hint` | Wiki-Hint 不可引用概要提示（不写 `search_event`；需 `search` scope） |
+| POST | `/api/agent/wiki-hint` | Wiki-Hint 不可引用概要提示（不写 `search_event`；限流 240 次/分钟/IP） |
 | POST | `/api/agent/turn` | 平台 hook 上报 turn（Wiki-Hint 覆盖分母，幂等） |
 | POST | `/api/search/feedback` | 对 `search_id` 提交 `search_feedback` 判定（Bearer；search scope） |
 | POST | `/mcp` | Streamable HTTP MCP 端点 |
 | GET | `/admin/` | 内嵌管理控制台 |
 
-错误格式：`{"error":{"code":"E...","message":"..."}}`。常见错误码：`E4001` 参数校验失败、`E4011` 未认证、`E4031` 无权限、`E4041` 未找到、`E4091` 冲突、`E3001` M2 能力未启用、`E5001` 内部错误、`E5031` 未就绪 / 不可用。
+错误格式：`{"error":{"code":"E...","message":"..."}}`。常见错误码：`E4001` 参数校验失败、`E4011` 未认证、`E4031` 无权限、`E4041` 未找到、`E4091` 冲突、`E4291` 限流、`E3001` M2 能力未启用、`E5001` 内部错误、`E5031` 未就绪 / 不可用。
 
 <br/>
 
@@ -804,9 +819,9 @@ SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://
 向量数据库返回分块；SEAN 在检索之外，还提供身份、ACL 预过滤、证据、质量门、生命周期、版本化发布与审计。
 
 **什么内容会被自动发布？**
-候选必须通过自动质量门（字段、归属、证据、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发全局熔断；同一 session 反复出现冲突 / 重复命中会触发该 session 的自动发布断路器，使后续本应发布的候选保持 `provisional` 转人工复核。
+候选必须通过自动质量门（字段、归属、可验证证据链、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发全局熔断；同一 session 反复出现冲突 / 重复命中会触发该 session 的自动发布断路器（蒸馏、`propose_knowledge` 与观察期晋升在有 session 时均适用），使后续本应发布的候选保持 `provisional` 转人工复核。
 
-`propose_knowledge` 不会为候选补造证据：调用方不提供证据时，候选会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内；evidence 与 confidence 都是调用方提供的信息，不等同于独立验证。
+`propose_knowledge` 不会为候选补造证据：服务端会验证调用方证据是否命中内部 chunk/来源文档或 turn digest，仅自述或伪造的证据会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内，且不能绕过证据验证。
 
 **没有 LLM 或 Embedding 提供方会怎样？**
 提炼回退到确定性提取，Embedding 回退到开发用哈希嵌入。这样测试和本地演示仍可运行；要获得语义质量，请配置 `LLM_API_BASE` / `EMBEDDING_API_BASE`。
@@ -888,15 +903,15 @@ S.E.A.N/
 **已知边界**
 
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
-- 自动质量门偏保守：必填字段、归属、证据、置信度、敏感信息模式、高风险主题与有效期。完整领域例外清单与自动回滚启发式仍在扩展。
+- 自动质量门偏保守：必填字段、归属、证据真实性链、置信度、敏感信息模式、高风险主题与有效期。提案必须至少有一条可验证证据链（内部 chunk/来源文档或 turn digest）；仅自述/篡改/跨 ACL 证据保持 `provisional`。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
 - Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现，v1.0.2 起默认开启（权重仍为 0），待离线验证。
-- 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）与人工关联边；结构边代码已就绪，但当前导入器每文档只生成一条知识，结构边需多知识/文档才会实际产生。Wiki 互链、Ontology 等其余显式边来源仍属后续。
-- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现，但真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、`hint_id` 精确归因与两周使用率实验尚未运行/验证；当前提示→检索/采纳归因为同 session 时间窗近似。
+- 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）、人工关联边与多页导入的 `structure` 结构边（相邻页 0.6，单页/嵌入式维持原单条知识行为）。Wiki 互链、Ontology 等其余显式边来源仍属后续。
+- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补（无精确链时回退同 session 30 分钟近似）。真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、AUC 两周实验与目标值尚未运行/验证；SNN relatedness 权重默认仍为 0。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
 - 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。
-- v1.0.0 是软件版本，不等于阶段门通过：G0–G4 未通过、SNN-V 未验证、尚无真实试点数据。R-08 在既有全局每日蒸馏次数配额之外，已支持可选的每日 token 上限与按项目 / 知识域每日提炼上限，以及按 session 持久化的自动发布断路器（滚动窗口统计未决冲突、冲突拒绝、检测失败与重复命中；可配置开关 / 阈值 / 窗口 / 冷却）。预算只对成功的可复用 LLM 提炼响应计费，因此重试、失败、本地确定性回退及独立的 taxonomy-replan LLM 调用不计入预算。会话断路器仅覆盖蒸馏自动发布路径——`propose_knowledge` 与观察期晋升不是按 session 的流程，保持不变。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。Wiki-M 覆盖摘要提炼与重写闭环，未覆盖设计中的全部 Patch 类型。
+- v1.0.0 是软件版本，不等于阶段门通过：G0–G4 未通过、SNN-V 未验证、尚无真实试点数据。R-08 已统一 LLM 预算记账（蒸馏、冲突裁决、Wiki-M、taxonomy；失败/重试按用量或估算计入、缓存命中不计 provider token），并支持每日调用上限与项目/知识域 token 上限；会话断路器覆盖蒸馏、`propose_knowledge` 与观察期晋升（有 session 时）。预算计数在多实例部署下非严格原子。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。R-11 在未传 `session_id` 时 fail-safe 仅返回 active 知识并标记 `degraded`。Wiki-M 已支持七类 Patch（Create/Update/Link/Correct/Conflict/Expire/Merge）、影响面分析、乐观锁与回滚；完整 run 级 API/Web 运维视图仍为简化实现。动态 `role_binding` 已接入运行时；HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。R-05/R-12 的备份恢复演练与 PostgreSQL 端到端实测仍暂缓。
 
 <br/>
 

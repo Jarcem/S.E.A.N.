@@ -27,6 +27,17 @@ type APIKey struct {
 	LastUsedAt  *string  `json:"last_used_at,omitempty"`
 }
 
+// RoleBinding is one dynamic role_binding row. Subject is a Casbin subject
+// ("key:<id>" or "user:<id>"); ACLPolicyID is the acl_policy_id the role is
+// granted in, with "" meaning the global wildcard domain ("*"), i.e. the role
+// applies to every ACL domain. The table has no timestamp columns.
+type RoleBinding struct {
+	ID          string `json:"id"`
+	Subject     string `json:"subject"`
+	Role        string `json:"role"`
+	ACLPolicyID string `json:"acl_policy_id"`
+}
+
 type SourceDocument struct {
 	ID               string `json:"id"`
 	OriginalFilename string `json:"original_filename"`

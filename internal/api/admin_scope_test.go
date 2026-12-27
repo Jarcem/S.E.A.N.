@@ -73,7 +73,10 @@ func TestAdminScopeDeniedForNarrowAdminKeys(t *testing.T) {
 		{"GET", "/api/admin/api-keys", nil},
 		{"POST", "/api/admin/api-keys", map[string]any{}},
 		{"POST", "/api/admin/api-keys/key_missing/revoke", map[string]any{}},
+		{"PATCH", "/api/admin/api-keys/key_missing", map[string]any{}},
+		{"GET", "/api/admin/role-bindings", nil},
 		{"POST", "/api/admin/role-bindings", map[string]any{}},
+		{"DELETE", "/api/admin/role-bindings/rb_missing", nil},
 		{"GET", "/api/admin/acl-policies", nil},
 		{"POST", "/api/admin/acl-policies", map[string]any{"name": "narrow-denied-acl"}},
 		// Config reads: config/* + read; writes: config/* + config.
@@ -226,7 +229,7 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 
 	t.Run("iam scopes", func(t *testing.T) {
 		iamManage := createScopedAdminKey(t, f, "admin-iam-manage", []string{"iam:manage"})
-		for _, path := range []string{"/api/admin/api-keys", "/api/admin/acl-policies"} {
+		for _, path := range []string{"/api/admin/api-keys", "/api/admin/acl-policies", "/api/admin/role-bindings"} {
 			resp, body := adminScopedRequest(t, http.DefaultClient, "GET", f.ts.URL+path, iamManage, nil)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("iam:manage admin GET %s = %d: %s, want 200", path, resp.StatusCode, body)
@@ -235,6 +238,16 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 		resp, body := adminScopedRequest(t, http.DefaultClient, "POST", f.ts.URL+"/api/admin/acl-policies", iamManage, map[string]any{"name": "scope-iam-acl"})
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("iam:manage admin POST /api/admin/acl-policies = %d: %s, want 201", resp.StatusCode, body)
+		}
+		// New role-binding and key-role routes are inside the IAM scope: the
+		// scope gate passes and missing resources surface as handler-level 404s.
+		resp, body = adminScopedRequest(t, http.DefaultClient, "DELETE", f.ts.URL+"/api/admin/role-bindings/rb_missing", iamManage, nil)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("iam:manage admin DELETE missing role-binding = %d: %s, want 404", resp.StatusCode, body)
+		}
+		resp, body = adminScopedRequest(t, http.DefaultClient, "PATCH", f.ts.URL+"/api/admin/api-keys/key_missing", iamManage, map[string]any{})
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("iam:manage admin PATCH missing key = %d: %s, want 404", resp.StatusCode, body)
 		}
 		for _, p := range []struct {
 			method, path string

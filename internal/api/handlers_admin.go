@@ -35,7 +35,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.writeAuthError(w, err)
 		return
 	}
-	if p.Role != "admin" {
+	if !p.IsGlobalAdmin() {
 		writeError(w, forbidden("admin role required"))
 		return
 	}
@@ -56,7 +56,14 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	writeJSON(w, 200, map[string]any{"authenticated": true, "role": p.Role, "name": p.Name, "acl_policy_id": p.ACLPolicyID})
+	writeJSON(w, 200, map[string]any{
+		"authenticated": true,
+		"role":          p.Role,
+		"name":          p.Name,
+		"acl_policy_id": p.ACLPolicyID,
+		"bindings":      p.Bindings,
+		"global_admin":  p.IsGlobalAdmin(),
+	})
 }
 
 func actorAudit(p auth.Principal, action, resType, resID, acl, decision, detail string) domain.AuditEvent {
@@ -150,41 +157,6 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request, p auth.
 	_ = s.Sessions.RevokeAPIKey(id)
 	_ = s.St.InsertAudit(r.Context(), actorAudit(p, "key_revoke", "api_key", id, "", "allow", ""))
 	writeJSON(w, 200, map[string]any{"revoked": true, "id": id})
-}
-func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	var in struct {
-		APIKeyID    string `json:"api_key_id"`
-		Role        string `json:"role"`
-		ACLPolicyID string `json:"acl_policy_id"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		writeError(w, err)
-		return
-	}
-	if !auth.IsPresetRole(in.Role) {
-		writeError(w, badRequest("unknown role"))
-		return
-	}
-	if _, err := s.St.GetAPIKey(r.Context(), in.APIKeyID); err != nil {
-		writeError(w, notFound("api key not found"))
-		return
-	}
-	if _, err := s.St.GetACL(r.Context(), in.ACLPolicyID); err != nil {
-		writeError(w, notFound("acl policy not found"))
-		return
-	}
-	ok, err := s.St.UpdateAPIKeyRole(r.Context(), in.APIKeyID, in.Role, in.ACLPolicyID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	if !ok {
-		writeError(w, notFound("api key not found"))
-		return
-	}
-	_ = s.Sessions.RevokeAPIKey(in.APIKeyID)
-	_ = s.St.InsertAudit(r.Context(), actorAudit(p, "permission_change", "api_key", in.APIKeyID, in.ACLPolicyID, "allow", fmt.Sprintf("role=%s", in.Role)))
-	writeJSON(w, 200, map[string]any{"updated": true, "api_key_id": in.APIKeyID, "role": in.Role, "acl_policy_id": in.ACLPolicyID})
 }
 func (s *Server) handleListACLs(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	items, err := s.St.ListACLs(r.Context())

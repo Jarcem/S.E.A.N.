@@ -8,6 +8,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
 // Session token constants. Session tokens are opaque bearer values; the store
@@ -95,6 +97,9 @@ func (s *SessionStore) nowValue() time.Time {
 func clonePrincipal(p Principal) Principal {
 	if p.Scopes != nil {
 		p.Scopes = append(ScopeSet(nil), p.Scopes...)
+	}
+	if p.Bindings != nil {
+		p.Bindings = append([]domain.RoleBinding(nil), p.Bindings...)
 	}
 	if p.ExpiresAt != nil {
 		t := *p.ExpiresAt

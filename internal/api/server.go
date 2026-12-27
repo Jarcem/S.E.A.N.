@@ -74,6 +74,16 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 	if err != nil {
 		return nil, fmt.Errorf("create enforcer: %w", err)
 	}
+	// Dynamic role_binding rows are loaded after the preset role matrix so
+	// persisted bindings take effect immediately at startup. Incremental CRUD
+	// updates keep the enforcer in sync afterwards.
+	bindings, err := loadRoleBindingRows(ctx, st)
+	if err != nil {
+		return nil, fmt.Errorf("load role bindings: %w", err)
+	}
+	if err := enf.ReplaceRoleBindings(bindings); err != nil {
+		return nil, fmt.Errorf("load role bindings into enforcer: %w", err)
+	}
 	s := &Server{Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux(), Metrics: newMetricSet()}
 	s.register()
 	if err := s.ensureBootstrapAdmin(ctx); err != nil {
@@ -181,7 +191,10 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/admin/api-keys", s.adminHandler(adminIAMScope, s.handleListKeys))
 	s.Mux.HandleFunc("POST /api/admin/api-keys", s.adminHandler(adminIAMScope, s.handleCreateKey))
 	s.Mux.HandleFunc("POST /api/admin/api-keys/{id}/revoke", s.adminHandler(adminIAMScope, s.handleRevokeKey))
-	s.Mux.HandleFunc("POST /api/admin/role-bindings", s.adminHandler(adminIAMScope, s.handleUpdateRole))
+	s.Mux.HandleFunc("PATCH /api/admin/api-keys/{id}", s.adminHandler(adminIAMScope, s.handlePatchKey))
+	s.Mux.HandleFunc("GET /api/admin/role-bindings", s.adminHandler(adminIAMScope, s.handleListRoleBindings))
+	s.Mux.HandleFunc("POST /api/admin/role-bindings", s.adminHandler(adminIAMScope, s.handleUpsertRoleBinding))
+	s.Mux.HandleFunc("DELETE /api/admin/role-bindings/{id}", s.adminHandler(adminIAMScope, s.handleDeleteRoleBinding))
 	s.Mux.HandleFunc("GET /api/admin/acl-policies", s.adminHandler(adminIAMScope, s.handleListACLs))
 	s.Mux.HandleFunc("POST /api/admin/acl-policies", s.adminHandler(adminIAMScope, s.handleCreateACL))
 	s.Mux.HandleFunc("GET /api/sources", s.authHandler(s.handleListSources))
@@ -292,7 +305,7 @@ func (s *Server) authHandler(next func(http.ResponseWriter, *http.Request, auth.
 }
 func (s *Server) adminHandler(scope adminScope, next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
 	return s.authHandler(func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		if p.Role != "admin" {
+		if !p.IsGlobalAdmin() {
 			writeError(w, forbidden("admin role required"))
 			return
 		}
@@ -343,13 +356,60 @@ func (s *Server) authenticateKey(ctx context.Context, raw string) (auth.Principa
 		if !p.IsActive(time.Now()) {
 			return auth.Principal{}, errors.New("inactive or expired key")
 		}
+		// Load the key's dynamic role_binding rows on every authentication so
+		// bindings affect authorization immediately without a restart.
+		bindings, err := s.St.ListRoleBindingsBySubject(ctx, p.Subject())
+		if err != nil {
+			return auth.Principal{}, err
+		}
+		p.Bindings = bindings
 		_ = s.St.TouchAPIKey(ctx, k.ID)
 		return p, nil
 	}
 	return auth.Principal{}, errors.New("invalid api key")
 }
 func (s *Server) can(p auth.Principal, obj, act, tool string) bool {
-	ok, err := s.Auth.Allowed(p, p.ACLPolicyID, obj, act, tool)
+	if s.canInDomain(p, p.ACLPolicyID, obj, act, tool) {
+		return true
+	}
+	// A dynamic role binding may be the only place the principal holds a role
+	// in another ACL domain. Read/search callers filter each object through
+	// allowedACLIDs (which honors bindings); other actions remain scoped to the
+	// key's own ACL so a binding in another domain can never authorize a write
+	// into the base ACL.
+	if act == auth.ActionSearch || act == auth.ActionRead {
+		for _, dom := range p.BindingDomains() {
+			if s.canInDomain(p, dom, obj, act, tool) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// canAnyDomain evaluates permission across the key's own ACL and every explicit
+// binding domain without restricting the action to read/search. Callers that
+// accept a target ACL (source import/reindex) use it as a coarse gate before
+// checking the exact target with sourceACLAllowed; handlers that write to the
+// key's own ACL keep using can() so a binding elsewhere can never authorize a
+// write into the base ACL.
+func (s *Server) canAnyDomain(p auth.Principal, obj, act, tool string) bool {
+	if s.canInDomain(p, p.ACLPolicyID, obj, act, tool) {
+		return true
+	}
+	for _, dom := range p.BindingDomains() {
+		if s.canInDomain(p, dom, obj, act, tool) {
+			return true
+		}
+	}
+	return false
+}
+
+// canInDomain evaluates the scope ∩ Casbin authorization for exactly one ACL
+// domain. For read/search operations it also requires a concrete readable ACL
+// domain, matching the prefilter behavior of allowedACLIDs.
+func (s *Server) canInDomain(p auth.Principal, dom, obj, act, tool string) bool {
+	ok, err := s.Auth.Allowed(p, dom, obj, act, tool)
 	if err != nil || !ok {
 		return false
 	}
@@ -358,20 +418,22 @@ func (s *Server) can(p auth.Principal, obj, act, tool string) bool {
 	// missing) would pass an empty ACL filter to the search backend, which
 	// LanceDB treats as "no ACL restriction". Write-only actions (propose,
 	// etc.) are not gated here because they target the key's own ACL directly.
-	if p.Role != auth.RoleAdmin && (act == auth.ActionSearch || act == auth.ActionRead) {
+	if !p.IsGlobalAdmin() && (act == auth.ActionSearch || act == auth.ActionRead) {
 		return len(s.allowedACLIDs(p)) > 0
 	}
 	return true
 }
 
 // allowedACLIDs returns the ACL policy domains whose knowledge p may read.
-// Admin remains global and sees every ACL. Non-admin principals are confined
-// to the ACL policy they are bound to (AllowedDomains enforces this), and the
-// result is fail-closed: on a lookup or authorization error, or when no ACL is
-// authorized, it returns an empty list instead of falling back to the key's
-// own ACLPolicyID (which could be empty and be stripped into an unfiltered
-// LanceDB query). Callers must treat an empty list as "no readable ACL", never
-// as "no ACL filter"; search paths are additionally gated by can().
+// Global admin principals (admin base role or a global admin binding) see
+// every ACL. Non-admin principals are confined to their own ACL plus the
+// explicit ACL domains named by their dynamic role bindings (AllowedDomains
+// enforces both confinement and binding roles), and the result is fail-closed:
+// on a lookup or authorization error, or when no ACL is authorized, it returns
+// an empty list instead of falling back to the key's own ACLPolicyID (which
+// could be empty and be stripped into an unfiltered LanceDB query). Callers
+// must treat an empty list as "no readable ACL", never as "no ACL filter";
+// search paths are additionally gated by can().
 func (s *Server) allowedACLIDs(p auth.Principal) []string {
 	acls, err := s.St.ListACLs(context.Background())
 	if err != nil {
@@ -381,7 +443,7 @@ func (s *Server) allowedACLIDs(p auth.Principal) []string {
 	for _, a := range acls {
 		ids = append(ids, a.ID)
 	}
-	if p.Role == auth.RoleAdmin {
+	if p.IsGlobalAdmin() {
 		return ids
 	}
 	allowed, err := s.Auth.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, ids)

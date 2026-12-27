@@ -16,7 +16,8 @@ import (
 // Route mapping decisions:
 //   - GET /api/admin/me: identity only (adminIdentityScope). Any authenticated
 //     admin may read its own principal regardless of scope whitelist.
-//   - IAM (/api/admin/api-keys*, /api/admin/role-bindings,
+//   - IAM (/api/admin/api-keys* including PATCH /api/admin/api-keys/{id},
+//     GET/POST /api/admin/role-bindings and DELETE /api/admin/role-bindings/{id},
 //     /api/admin/acl-policies*): iam/* + manage.
 //   - Config reads (GET): config/* + read. Config writes (POST/DELETE):
 //     config/* + config.
@@ -74,7 +75,7 @@ func (s *Server) allowsAdminScope(p auth.Principal, scope adminScope) bool {
 // still narrows the request as it does on adminHandler routes.
 func (s *Server) adminScopeIfAdmin(scope adminScope, next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
 	return s.authHandler(func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		if p.Role == auth.RoleAdmin && !s.allowsAdminScope(p, scope) {
+		if p.IsGlobalAdmin() && !s.allowsAdminScope(p, scope) {
 			writeError(w, forbidden("api key scope does not permit this admin operation"))
 			return
 		}

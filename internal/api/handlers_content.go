@@ -59,7 +59,16 @@ func (s *Server) handleGetImportJob(w http.ResponseWriter, r *http.Request, p au
 	writeJSON(w, 200, job)
 }
 func (s *Server) sourceACLAllowed(p auth.Principal, aclID string) bool {
-	return aclID == p.ACLPolicyID || p.Role == "admin"
+	if strings.TrimSpace(aclID) == "" {
+		return false
+	}
+	// The base role applies in the key's own ACL; in an explicit binding domain
+	// only the binding role applies (auth.Allowed evaluates exactly aclID).
+	// Scopes and Casbin are both checked in that domain, so a dynamic binding
+	// whose role grants propose can import/reindex in its bound ACL while the
+	// key's base role never leaks into another ACL.
+	ok, err := s.Auth.Allowed(p, aclID, "knowledge/*", auth.ActionPropose, "")
+	return err == nil && ok
 }
 
 // allowedUploadExtension restricts uploads to formats the ingest pipeline can
@@ -73,7 +82,9 @@ func allowedUploadExtension(name string) bool {
 	}
 }
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !s.can(p, "knowledge/*", "propose", "") {
+	// Coarse gate across the key's own ACL and its binding domains; the exact
+	// target ACL is checked with sourceACLAllowed once it is known.
+	if !s.canAnyDomain(p, "knowledge/*", "propose", "") {
 		writeError(w, forbidden("propose permission required"))
 		return
 	}
@@ -186,7 +197,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, p auth.Pri
 	writeJSON(w, 202, map[string]any{"job_id": jobs[0].ID, "items": items})
 }
 func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !s.can(p, "knowledge/*", "propose", "") {
+	if !s.canAnyDomain(p, "knowledge/*", "propose", "") {
 		writeError(w, forbidden("propose permission required"))
 		return
 	}

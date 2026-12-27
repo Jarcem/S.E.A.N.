@@ -11,9 +11,9 @@
 包内不访问数据库；`PolicyRow`/`RoleBindingRow` 是 `casbin_policy`/`role_binding` 行的中立映射，
 可把 DB 行交给 `Reload` 或直接用 `AddPolicy`/`AddRoleBinding`。
 
-## M1 典型用法（role 直判）
+## 典型用法（基础角色 + 动态 role_binding）
 
-M1 的 API Key 直接以 `api_key.role` 生效，默认角色矩阵按 ACL 域写入：
+API Key 以 `api_key.role` / `api_key.acl_policy_id` 作为基础角色与基础 ACL；`role_binding` 动态绑定由 API 层在认证时按主体加载到 `Principal.Bindings`，并在启动时（`ReplaceRoleBindings`）及 CRUD 时（`AddRoleBinding`/`RemoveRoleBinding`）写入 Casbin enforcer。默认角色矩阵按 ACL 域写入：
 
 ```go
 // 启动：为已有 ACL 域写入默认角色策略（admin 全局规则总是写入）。
@@ -31,18 +31,20 @@ ok, err := enf.Enforce(auth.RoleSubject(p.Role), p.ACLPolicyID, obj, act)
 // 推荐：scopes 白名单 ∩ Casbin，角色直判 + key 级显式 deny 覆盖：
 ok, err = enf.Allowed(p, p.ACLPolicyID, obj, act, tool)
 
-// 预过滤可读 ACL 域（设计 §6.2；非 admin 仅返回其绑定的 ACLPolicyID，admin 保持全局；results 保留候选顺序并去重）：
+// 预过滤可读 ACL 域（设计 §6.2；非 admin 返回自身 ACL 与显式绑定域，admin 保持全局；results 保留候选顺序并去重）：
 ids, err := enf.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, allACLIDs)
 ```
 
 `Enforce`/`Allowed` 的 `dom` 是 `acl_policy_id` 字符串（`""` 归一化为 `"*"`）。
-`EnforcePrincipal` 同时评估 `key:<id>`（或 `user:<id>`）与 `role:<Role>` 两个主体：
+`EnforcePrincipal` 评估 `key:<id>`（或 `user:<id>`）主体与 `p.EffectiveRoles(dom)` 中的每个 `role:<name>` 主体：
 任一主体命中 deny 即拒绝（因此 key 级 deny 可覆盖 role allow），否则任一 allow 即通过。
 
 **跨 ACL 隔离**：默认角色矩阵会写入每个 ACL 域，因此不能只凭 Casbin 角色规则判断跨域可读。
-非 admin principal 只能访问自身 `ACLPolicyID` 对应的域：`Allowed`/`EnforcePrincipal` 对跨域请求直接拒绝，
-`AllowedDomains` 也只可能返回该域（候选列表里没有它时返回空）；没有 ACL 绑定（空或 `*`）的非 admin principal 一律拒绝（fail closed）。
-admin 保持全局，不受自身 `ACLPolicyID` 限制。
+非 admin principal 可访问自身具体 `ACLPolicyID` 对应的域，以及其动态 `role_binding` 显式声明的域
+（绑定域为 `""`/`"*"` 时是全局绑定，作用于所有 ACL 域）。`Allowed`/`EnforcePrincipal` 对其余域直接拒绝，
+`AllowedDomains` 也只可能返回这些域（候选列表里没有时返回空）；没有基础 ACL 且没有绑定的非 admin principal 一律拒绝（fail closed）。
+**在自身 ACL 内**，基础角色与作用于该域的绑定角色都生效；**在额外绑定域内只生效绑定角色，基础角色不会泄漏过去**。
+admin 基础角色或全局 admin 绑定保持全局，不受自身 `ACLPolicyID` 限制；仅绑定到某一 ACL 的 admin 角色不是全局管理员。
 
 ## 预置角色矩阵（设计 §4.3）
 
@@ -123,7 +125,8 @@ err := enf.Reload(rows, bindings) // 原子替换全部策略；校验失败时�
 - `AddPolicy(PolicyRule)` / `AddPolicies` / `RemovePolicy` / `AddRoleBinding` / `RemoveRoleBinding` 支持增量变更；
 - `Reload` 遇到非法 ptype、空字段、非法 eft 等返回包裹 `ErrInvalidPolicy` 的错误且不改动现有策略；
 - `role_binding.subject` 已带命名空间（`key:`/`user:`/`role:` 等）时原样保留，裸值按 API Key id 自动加 `key:`；
-- `g` 域为 `"*"` 的绑定在 Casbin 层覆盖所有域；但当前 M1 的 `EnforcePrincipal` / `Allowed` / `AllowedDomains` 对非 admin principal 仍强制限定在其 `ACLPolicyID` 域内（跨域 fail-closed），admin 保持全局。运行时也尚未从 `role_binding` 表加载动态绑定；
+- `EnforcePrincipal` / `Allowed` / `AllowedDomains` 已支持动态 `role_binding`：`Principal.Bindings` 由 API 层从 `role_binding` 表加载（认证时按主体读取），`EffectiveRoles(dom)` 给出该域生效的角色，`IsGlobalAdmin()` 识别 admin 基础角色和全局 admin 绑定，`BindingDomains()` 列出显式绑定域；API 层在启动时用 `ReplaceRoleBindings` 载入持久化绑定，并在 CRUD 时调用 `AddRoleBinding`/`RemoveRoleBinding` 使权限立即生效；
+- `g` 域为 `"*"` 的绑定在 Casbin 层覆盖所有域；`principalDomainAllowed` 仍保证非 admin principal 只能访问自身 ACL 和显式绑定域（无绑定时不跨域），admin 保持全局；
 - 并发：读操作 `RLock`，写操作 `Lock`；`Reload` 在锁外构建新 enforcer 后原子换指针。
 
 ## 关键常量
@@ -135,7 +138,8 @@ err := enf.Reload(rows, bindings) // 原子替换全部策略；校验失败时�
 ## 测试
 
 `go test ./internal/auth`（表驱动）：key 格式/解析、Argon2id PHC 与 key_hash、角色矩阵全组合、域隔离、
-显式 deny 覆盖、动态 Add/Remove/Reload、失败 Reload 原子性、scopes 匹配表、Principal/Actor、会话生命周期与过期。
+显式 deny 覆盖、动态 Add/Remove/Reload、失败 Reload 原子性、scopes 匹配表、Principal/Actor、会话生命周期与过期、
+动态 role_binding 的跨 ACL 授权/全局绑定/域内绑定/作用域收紧/会话克隆与吊销。
 
 ---
 
@@ -153,9 +157,9 @@ Aligned with the Permission Model Detailed Design and the MCP Tools and API Cont
 
 The package does not access the database; `PolicyRow`/`RoleBindingRow` are neutral mappings for `casbin_policy`/`role_binding` rows. DB rows can be passed to `Reload`, or added directly via `AddPolicy`/`AddRoleBinding`.
 
-## M1 typical usage (direct role decision)
+## Typical usage (base role + dynamic role_binding)
 
-In M1, API keys take effect directly via `api_key.role`; the default role matrix is written per ACL domain:
+An API key uses `api_key.role` / `api_key.acl_policy_id` as its base role and base ACL. Dynamic `role_binding` rows are loaded by the API layer for the principal at authentication time into `Principal.Bindings`, and loaded into the Casbin enforcer at startup (`ReplaceRoleBindings`) and on CRUD (`AddRoleBinding`/`RemoveRoleBinding`). The default role matrix is written per ACL domain:
 
 ```go
 // At startup: write default role policies for existing ACL domains (admin global rule is always written).
@@ -173,16 +177,17 @@ ok, err := enf.Enforce(auth.RoleSubject(p.Role), p.ACLPolicyID, obj, act)
 // Recommended: scopes allowlist intersect Casbin; direct role decision plus key-level explicit deny override:
 ok, err = enf.Allowed(p, p.ACLPolicyID, obj, act, tool)
 
-// Pre-filter readable ACL domains (design §6.2; non-admin only gets its bound ACLPolicyID, admin stays global; results keep candidate order and dedupe):
+// Pre-filter readable ACL domains (design §6.2; non-admin gets its own ACL plus explicit binding domains, admin stays global; results keep candidate order and dedupe):
 ids, err := enf.AllowedDomains(p, "knowledge/*", []string{"search", "read"}, allACLIDs)
 ```
 
 `dom` in `Enforce`/`Allowed` is the `acl_policy_id` string (`""` normalizes to `"*"`).
-`EnforcePrincipal` evaluates both `key:<id>` (or `user:<id>`) and `role:<Role>` subjects: any deny rejects (a key-level deny can override a role allow); otherwise any allow passes.
+`EnforcePrincipal` evaluates the `key:<id>` (or `user:<id>`) subject and every `role:<name>` subject in `p.EffectiveRoles(dom)`: any deny rejects (a key-level deny can override a role allow); otherwise any allow passes.
 
 **Cross-ACL isolation**: the default role matrix is seeded into every ACL domain, so Casbin role rules alone must not decide cross-domain readability.
-A non-admin principal may only access the domain of its own `ACLPolicyID`: `Allowed`/`EnforcePrincipal` deny cross-domain requests outright, and `AllowedDomains` can only return that own domain (empty when the candidate list does not contain it). A non-admin without an ACL binding (empty or `"*"`) is denied (fail closed).
-Admin remains global and is not limited by its own `ACLPolicyID`.
+A non-admin principal may access the domain of its own concrete `ACLPolicyID` plus the domains explicitly named by its dynamic `role_binding` rows (a binding domain of `""`/`"*"` is global and applies to every ACL domain). `Allowed`/`EnforcePrincipal` deny every other domain outright, and `AllowedDomains` can only return those domains (empty when none is in the candidate list). A non-admin without a base ACL and without bindings is denied (fail closed).
+**Inside its own ACL** the base role and bindings applying there both count; **inside an extra bound domain only the binding role(s) apply, never the base role**.
+An admin base role or a global admin binding remains global and is not limited by its own `ACLPolicyID`; an admin binding scoped to one ACL is not a global admin.
 
 ## Built-in role matrix (design §4.3)
 
@@ -261,7 +266,8 @@ err := enf.Reload(rows, bindings) // atomically replaces all policies; keeps old
 - `AddPolicy(PolicyRule)` / `AddPolicies` / `RemovePolicy` / `AddRoleBinding` / `RemoveRoleBinding` support incremental changes;
 - `Reload` returns an error wrapping `ErrInvalidPolicy` for invalid ptype, empty fields, invalid eft, etc., without changing current policies;
 - `role_binding.subject` already namespaced (`key:`/`user:`/`role:` etc.) is kept as-is; a bare value is auto-prefixed with `key:`;
-- A `g` binding whose domain is `"*"` covers all domains in the Casbin model; however the current M1 `EnforcePrincipal` / `Allowed` / `AllowedDomains` confinement keeps non-admin principals inside their own `ACLPolicyID` (cross-domain fail-closed), while admin remains global. Runtime does not yet load dynamic bindings from the `role_binding` table;
+- `EnforcePrincipal` / `Allowed` / `AllowedDomains` are binding-aware: the API layer loads `role_binding` rows for the subject into `Principal.Bindings` on every authentication, `EffectiveRoles(dom)` resolves the roles applying in a domain, `IsGlobalAdmin()` recognizes an admin base role and a global admin binding, and `BindingDomains()` lists explicit binding domains. The API loads persisted bindings at startup with `ReplaceRoleBindings` and calls `AddRoleBinding`/`RemoveRoleBinding` on CRUD so permissions take effect immediately without restart;
+- A `g` binding whose domain is `"*"` covers all domains in the Casbin model; `principalDomainAllowed` still confines non-admin principals to their own ACL and explicit binding domains (fail closed when no bindings exist), while global admins remain global;
 - Concurrency: reads use `RLock`, writes use `Lock`; `Reload` builds the new enforcer outside the lock and swaps the pointer atomically.
 
 ## Key constants
@@ -272,4 +278,4 @@ err := enf.Reload(rows, bindings) // atomically replaces all policies; keeps old
 
 ## Tests
 
-`go test ./internal/auth` (table-driven): key format/parsing, Argon2id PHC and key_hash, role matrix combinations, domain isolation, explicit deny override, dynamic Add/Remove/Reload, failure Reload atomicity, scopes matching table, Principal/Actor, session lifecycle and expiry.
+`go test ./internal/auth` (table-driven): key format/parsing, Argon2id PHC and key_hash, role matrix combinations, domain isolation, explicit deny override, dynamic Add/Remove/Reload, failure Reload atomicity, scopes matching table, Principal/Actor, session lifecycle and expiry, dynamic role_binding cross-ACL authorization, global bindings, own-ACL bindings, scope narrowing, and session binding cloning/revocation.

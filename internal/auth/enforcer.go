@@ -117,11 +117,14 @@ func NewEnforcerWithDefaults(domains ...string) (*Enforcer, error) {
 // and makes sure the global admin rule exists. Existing custom policies are
 // left untouched. With no domains only the admin rule is ensured.
 func (e *Enforcer) EnsureDomains(domains ...string) error {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return errNilEnforcer
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.e == nil {
+		return errNilEnforcer
+	}
 	if _, err := e.addPolicyLocked(adminRule()); err != nil {
 		return fmt.Errorf("auth: ensure admin policy: %w", err)
 	}
@@ -154,7 +157,7 @@ func (e *Enforcer) addPolicyLocked(rule PolicyRule) (bool, error) {
 // Enforce reports whether sub may perform act on obj in domain dom. dom is an
 // acl_policy_id ("" is normalized to "*"). An empty sub, obj or act is denied.
 func (e *Enforcer) Enforce(sub, dom, obj, act string) (bool, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return false, errNilEnforcer
 	}
 	if strings.TrimSpace(sub) == "" || strings.TrimSpace(obj) == "" || strings.TrimSpace(act) == "" {
@@ -163,6 +166,9 @@ func (e *Enforcer) Enforce(sub, dom, obj, act string) (bool, error) {
 	dom = NormalizeDomain(dom)
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.e == nil {
+		return false, errNilEnforcer
+	}
 	ok, err := e.e.Enforce(sub, dom, obj, act)
 	if err != nil {
 		return false, fmt.Errorf("auth: enforce: %w", err)
@@ -171,23 +177,27 @@ func (e *Enforcer) Enforce(sub, dom, obj, act string) (bool, error) {
 }
 
 // EnforcePrincipal evaluates the Casbin policy for the principal's effective
-// subjects. In M1 an API key acts as its assigned role, so the role subject
-// ("role:<Role>") is evaluated; the direct subject ("key:<ID>", "user:<ID>")
-// is evaluated as well, which lets explicit key-specific deny rows override a
-// role allow. A deny match on any evaluated subject wins over every allow.
+// subjects in domain dom. The direct subject ("key:<ID>", "user:<ID>") is
+// always evaluated, which lets explicit key-specific deny rows override a role
+// allow and lets key:<id> g rules (dynamic role_binding rows loaded into the
+// enforcer) take effect. In addition, every role in p.EffectiveRoles(dom) is
+// evaluated as "role:<name>": inside the key's own ACL this is the base role
+// plus any binding applying there, while an extra bound domain gets only its
+// binding role(s), never the base role. A deny match on any evaluated subject
+// wins over every allow.
 //
-// This is the M1 role path:
+// A non-admin principal is confined to the domains it is authorized for: its
+// own concrete ACL (when it has one) and the explicit ACL domains from its
+// dynamic role bindings. A request for any other domain is denied before
+// Casbin is consulted, because the default role matrix is seeded into every ACL
+// domain. Global admin principals (admin base role or a global admin binding)
+// remain global. A non-admin with no base ACL and no bindings is denied every
+// domain (fail closed).
 //
-//	EnforcePrincipal(p, p.ACLPolicyID, obj, act)
-//
-// Non-admin principals are confined to their own ACLPolicyID: a request for
-// any other domain is denied before Casbin is consulted, because the default
-// role matrix is seeded into every ACL domain. Admin remains global.
-//
-// For role-only evaluation use Enforce(RoleSubject(p.Role), ...).
+// For role-only evaluation use Enforce(RoleSubject(role), ...).
 // Authentication (IsActive) and scopes (Allowed) are separate steps.
 func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return false, errNilEnforcer
 	}
 	if strings.TrimSpace(obj) == "" || strings.TrimSpace(act) == "" {
@@ -196,19 +206,24 @@ func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, er
 	if !principalDomainAllowed(p, dom) {
 		return false, nil
 	}
-	subjects := make([]string, 0, 2)
+	dom = NormalizeDomain(dom)
+	subjects := make([]string, 0, 4)
 	if s := p.Subject(); s != "" {
 		subjects = append(subjects, s)
 	}
-	if s := p.RoleSubject(); s != "" {
-		subjects = append(subjects, s)
+	for _, role := range p.EffectiveRoles(dom) {
+		if s := RoleSubject(role); s != "" {
+			subjects = append(subjects, s)
+		}
 	}
 	if len(subjects) == 0 {
 		return false, nil
 	}
-	dom = NormalizeDomain(dom)
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.e == nil {
+		return false, errNilEnforcer
+	}
 	anyAllow := false
 	for _, sub := range subjects {
 		ok, explain, err := e.e.EnforceEx(sub, dom, obj, act)
@@ -229,19 +244,23 @@ func (e *Enforcer) EnforcePrincipal(p Principal, dom, obj, act string) (bool, er
 	return anyAllow, nil
 }
 
-// principalDomainAllowed reports whether dom lies inside the principal's ACL
-// scope. The admin role is global; every non-admin principal is confined to
-// its own ACLPolicyID, and a non-admin without an ACL binding (empty or "*")
-// gets no domain at all (fail closed).
+// principalDomainAllowed reports whether dom lies inside the principal's
+// authorized domain scope. Global admins (admin base role or a global admin
+// binding) are allowed every domain. Every other principal may access its own
+// concrete ACL (when p.ACLPolicyID is set, non-empty and not "*") and the
+// explicit ACL domains named by its dynamic role bindings; a global binding
+// (ACLPolicyID "" / "*") only contributes roles, it does not make the literal
+// wildcard domain "*" a valid target. A non-admin with no base ACL and no
+// bindings gets no domain at all (fail closed), preserving the M1 confinement.
 func principalDomainAllowed(p Principal, dom string) bool {
-	if p.Role == RoleAdmin {
+	if p.IsGlobalAdmin() {
 		return true
 	}
-	own := NormalizeDomain(p.ACLPolicyID)
-	if own == GlobalDomain {
+	d := NormalizeDomain(dom)
+	if d == GlobalDomain {
 		return false
 	}
-	return NormalizeDomain(dom) == own
+	return len(p.EffectiveRoles(d)) > 0
 }
 
 // Allowed evaluates the intersection required by design §5.5: the operation
@@ -251,11 +270,13 @@ func principalDomainAllowed(p Principal, dom string) bool {
 // "resource:action" scope entries.
 //
 // Allowed is purely authorization; the caller must already have authenticated
-// the API key (Principal.IsActive). dom must be the principal's own
-// ACLPolicyID for non-admin principals: the default role matrix is seeded into
-// every ACL domain, so Casbin alone would grant a role access across ACLs.
-// Cross-ACL requests from a non-admin principal are denied here regardless of
-// the Casbin rules in the target domain; admin remains global.
+// the API key (Principal.IsActive). dom must be the principal's own ACL or an
+// ACL named by one of its dynamic role bindings: the default role matrix is
+// seeded into every ACL domain, so Casbin alone would grant a role access
+// across ACLs. Requests outside those domains are denied here regardless of
+// the Casbin rules in the target domain; inside an extra bound domain only the
+// binding role(s) are evaluated, never the key's base role. Global admin
+// principals remain global, and the key's scopes always still apply.
 func (e *Enforcer) Allowed(p Principal, dom, obj, act, tool string) (bool, error) {
 	if !principalDomainAllowed(p, dom) {
 		return false, nil
@@ -269,7 +290,7 @@ func (e *Enforcer) Allowed(p Principal, dom, obj, act, tool string) (bool, error
 // AddPolicy adds one p rule. It returns false without an error when the exact
 // rule already exists.
 func (e *Enforcer) AddPolicy(rule PolicyRule) (bool, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return false, errNilEnforcer
 	}
 	norm, err := normalizePolicyRule(rule)
@@ -278,6 +299,9 @@ func (e *Enforcer) AddPolicy(rule PolicyRule) (bool, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.e == nil {
+		return false, errNilEnforcer
+	}
 	return e.e.AddPolicy(norm)
 }
 
@@ -285,7 +309,7 @@ func (e *Enforcer) AddPolicy(rule PolicyRule) (bool, error) {
 // Duplicate rules are skipped. All rules are validated before any is added, so
 // an invalid rule leaves the policy unchanged.
 func (e *Enforcer) AddPolicies(rules []PolicyRule) (int, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return 0, errNilEnforcer
 	}
 	normalized := make([][]string, 0, len(rules))
@@ -298,6 +322,9 @@ func (e *Enforcer) AddPolicies(rules []PolicyRule) (int, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.e == nil {
+		return 0, errNilEnforcer
+	}
 	added := 0
 	for i, norm := range normalized {
 		ok, err := e.e.AddPolicy(norm)
@@ -314,7 +341,7 @@ func (e *Enforcer) AddPolicies(rules []PolicyRule) (int, error) {
 // RemovePolicy removes one p rule (the effect is part of the key; an empty Eft
 // normalizes to "allow").
 func (e *Enforcer) RemovePolicy(rule PolicyRule) (bool, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return false, errNilEnforcer
 	}
 	norm, err := normalizePolicyRule(rule)
@@ -323,16 +350,20 @@ func (e *Enforcer) RemovePolicy(rule PolicyRule) (bool, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.e == nil {
+		return false, errNilEnforcer
+	}
 	return e.e.RemovePolicy(norm)
 }
 
 // AddRoleBinding adds one g rule: g(subject, role:<role>, dom). A bare subject
 // is treated as an API key id; dom "" is the global domain "*" (binding applies
-// to every ACL domain). M1 keys act as their role directly, so bindings are not
-// required for the preset matrix; they are used by role_binding rows and for
-// attaching a key/user subject to a preset role.
+// to every ACL domain). The API layer calls this for each persisted
+// role_binding row at startup and incrementally on CRUD, so a dynamic binding
+// takes effect without restart (and can be paired with Principal.Bindings in
+// EnforcePrincipal/Allowed).
 func (e *Enforcer) AddRoleBinding(subject, role, dom string) (bool, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return false, errNilEnforcer
 	}
 	rule, err := roleBindingRule(RoleBindingRow{Subject: subject, Role: role, ACLPolicyID: dom})
@@ -341,12 +372,15 @@ func (e *Enforcer) AddRoleBinding(subject, role, dom string) (bool, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.e == nil {
+		return false, errNilEnforcer
+	}
 	return e.e.AddGroupingPolicy(rule)
 }
 
 // RemoveRoleBinding removes one g rule previously added with AddRoleBinding.
 func (e *Enforcer) RemoveRoleBinding(subject, role, dom string) (bool, error) {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return false, errNilEnforcer
 	}
 	rule, err := roleBindingRule(RoleBindingRow{Subject: subject, Role: role, ACLPolicyID: dom})
@@ -355,16 +389,66 @@ func (e *Enforcer) RemoveRoleBinding(subject, role, dom string) (bool, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.e == nil {
+		return false, errNilEnforcer
+	}
 	return e.e.RemoveGroupingPolicy(rule)
+}
+
+// ReplaceRoleBindings atomically replaces every g rule with the supplied role
+// bindings while leaving all p rules untouched. It is used for startup loading
+// and to resynchronize the enforcer from the role_binding table after a CRUD
+// write whose incremental update failed. All bindings are validated before the
+// swap; on error the previous policy is kept unchanged.
+func (e *Enforcer) ReplaceRoleBindings(bindings []RoleBindingRow) error {
+	if e == nil {
+		return errNilEnforcer
+	}
+	gRules := make([][]string, 0, len(bindings))
+	for i, b := range bindings {
+		rule, err := roleBindingRule(b)
+		if err != nil {
+			return fmt.Errorf("auth: replace role bindings: binding %d: %w", i, err)
+		}
+		gRules = append(gRules, rule)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.e == nil {
+		return errNilEnforcer
+	}
+	pRules, err := e.e.GetPolicy()
+	if err != nil {
+		return fmt.Errorf("auth: replace role bindings: read current policies: %w", err)
+	}
+	ce, err := newCasbinEnforcer()
+	if err != nil {
+		return err
+	}
+	for i, rule := range pRules {
+		if _, err := ce.AddPolicy(rule); err != nil {
+			return fmt.Errorf("auth: replace role bindings: copy policy %d: %w", i, err)
+		}
+	}
+	for i, rule := range gRules {
+		if _, err := ce.AddGroupingPolicy(rule); err != nil {
+			return fmt.Errorf("auth: replace role bindings: add binding %d: %w", i, err)
+		}
+	}
+	e.e = ce
+	return nil
 }
 
 // Policies returns a copy of all p rules currently loaded.
 func (e *Enforcer) Policies() []PolicyRule {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return nil
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.e == nil {
+		return nil
+	}
 	rows, err := e.e.GetPolicy()
 	if err != nil {
 		return nil
@@ -381,11 +465,14 @@ func (e *Enforcer) Policies() []PolicyRule {
 
 // RoleBindings returns a copy of all g rules currently loaded.
 func (e *Enforcer) RoleBindings() []RoleBindingRow {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return nil
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.e == nil {
+		return nil
+	}
 	rows, err := e.e.GetGroupingPolicy()
 	if err != nil {
 		return nil
@@ -414,7 +501,7 @@ func (e *Enforcer) RoleBindings() []RoleBindingRow {
 // V3 means allow and V4/V5 are ignored. g rows: V0=subject, V1=role target and
 // ACLPolicyID is the domain. RoleBindingRow values are appended as g rules.
 func (e *Enforcer) Reload(policies []PolicyRow, bindings []RoleBindingRow) error {
-	if e == nil || e.e == nil {
+	if e == nil {
 		return errNilEnforcer
 	}
 	pRules := make([][]string, 0, len(policies))
@@ -460,6 +547,10 @@ func (e *Enforcer) Reload(policies []PolicyRow, bindings []RoleBindingRow) error
 		}
 	}
 	e.mu.Lock()
+	if e.e == nil {
+		e.mu.Unlock()
+		return errNilEnforcer
+	}
 	e.e = ce
 	e.mu.Unlock()
 	return nil
@@ -471,12 +562,14 @@ func (e *Enforcer) Reload(policies []PolicyRow, bindings []RoleBindingRow) error
 // normalized domains. When acts is empty it checks search and read (the
 // prefilter actions of design §6.2).
 //
-// Non-admin principals are confined to the ACL policy they are bound to
-// (p.ACLPolicyID): the default role matrix is seeded into every ACL domain, so
-// Casbin role rules alone would let e.g. an acl_a-bound rd-agent read acl_b.
-// A non-admin with no ACL policy binding gets no domains at all (fail closed),
-// even if a wildcard candidate is supplied. Admin remains global and is
-// evaluated against every candidate as before.
+// Non-admin principals are confined to their own concrete ACL (p.ACLPolicyID)
+// plus the explicit ACL domains named by their dynamic role bindings: the
+// default role matrix is seeded into every ACL domain, so Casbin role rules
+// alone would let e.g. an acl_a-bound rd-agent read acl_b. In an extra bound
+// domain only the binding role(s) are evaluated (the base role does not apply).
+// A non-admin with no base ACL and no bindings gets no domains at all (fail
+// closed), even if a wildcard candidate is supplied. Global admin principals
+// remain global and are evaluated against every candidate as before.
 //
 // It is a convenience for the server-side prefilter: pass a coarse object such
 // as "knowledge/*" to project the set of readable knowledge domains, and still

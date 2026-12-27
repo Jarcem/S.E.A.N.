@@ -77,10 +77,12 @@ func RoleSubject(name string) string {
 // permission model design §5.3 it is passed in-process instead of a raw API
 // key: subject ("key:<id>"), default acl_policy_id, role and scopes.
 //
-// In M1 an API key acts as its assigned role (api_key.role), so authorization
-// typically evaluates EnforcePrincipal / Allowed rather than a key:<id> g
-// binding. RoleBindings are still supported for role_binding rows and future
-// compatibility.
+// An API key keeps api_key.role / api_key.acl_policy_id as its base role and
+// base ACL. Dynamic role_binding rows for the key's subject are loaded from the
+// store when the request authenticates and attached to Bindings; authorization
+// evaluates the base role inside the key's own ACL and the binding roles in the
+// domains they name (a global binding, ACLPolicyID "" / "*", applies in every
+// ACL domain). See EffectiveRoles, BindingDomains and IsGlobalAdmin.
 type Principal struct {
 	Kind        ActorType
 	ID          string
@@ -91,6 +93,9 @@ type Principal struct {
 	Scopes      ScopeSet
 	Status      KeyStatus
 	ExpiresAt   *time.Time
+	// Bindings are the dynamic role_binding rows loaded for this principal's
+	// subject. Empty means the principal only has its base role/ACL.
+	Bindings []domain.RoleBinding
 }
 
 // Subject returns the Casbin subject for the principal:
@@ -112,6 +117,89 @@ func (p Principal) RoleSubject() string {
 		return ""
 	}
 	return RoleSubject(p.Role)
+}
+
+// normalizeRoleName trims a role name and tolerates a "role:" prefix.
+func normalizeRoleName(role string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(role), "role:"))
+}
+
+// IsGlobalAdmin reports whether the principal is an admin in every ACL domain.
+// That is the case for an admin base role (api_key.role == "admin") and for an
+// explicit global admin role binding (role "admin" with ACLPolicyID "" / "*").
+// An admin binding scoped to one ACL domain is not global: it only grants the
+// admin role inside that domain.
+func (p Principal) IsGlobalAdmin() bool {
+	if normalizeRoleName(p.Role) == RoleAdmin {
+		return true
+	}
+	for _, b := range p.Bindings {
+		if normalizeRoleName(b.Role) == RoleAdmin && NormalizeDomain(b.ACLPolicyID) == GlobalDomain {
+			return true
+		}
+	}
+	return false
+}
+
+// EffectiveRoles returns the role names that apply to the principal in domain
+// dom, deduplicated in stable order:
+//
+//   - inside the key's own ACL (p.ACLPolicyID, when it is a concrete non-global
+//     domain) the base role applies;
+//   - an admin base role applies in every domain;
+//   - every binding role whose binding domain equals dom or is global ("*")
+//     applies in dom.
+//
+// A base role therefore never leaks into a domain the key is only bound to via
+// a role_binding: in an extra bound domain only the binding role(s) apply.
+func (p Principal) EffectiveRoles(dom string) []string {
+	d := NormalizeDomain(dom)
+	seen := make(map[string]struct{}, 4)
+	out := make([]string, 0, 4)
+	add := func(role string) {
+		r := normalizeRoleName(role)
+		if r == "" {
+			return
+		}
+		if _, ok := seen[r]; ok {
+			return
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	if base := normalizeRoleName(p.Role); base != "" {
+		own := NormalizeDomain(p.ACLPolicyID)
+		if base == RoleAdmin || (own != GlobalDomain && d == own && d != GlobalDomain) {
+			add(base)
+		}
+	}
+	for _, b := range p.Bindings {
+		bd := NormalizeDomain(b.ACLPolicyID)
+		if bd == GlobalDomain || bd == d {
+			add(b.Role)
+		}
+	}
+	return out
+}
+
+// BindingDomains returns the concrete (non-global) ACL domains named by the
+// principal's dynamic role bindings, deduplicated in binding order. Global
+// bindings are not listed because they apply to every domain.
+func (p Principal) BindingDomains() []string {
+	seen := make(map[string]struct{}, len(p.Bindings))
+	out := make([]string, 0, len(p.Bindings))
+	for _, b := range p.Bindings {
+		d := NormalizeDomain(b.ACLPolicyID)
+		if d == GlobalDomain {
+			continue
+		}
+		if _, ok := seen[d]; ok {
+			continue
+		}
+		seen[d] = struct{}{}
+		out = append(out, d)
+	}
+	return out
 }
 
 // IsActive reports whether the principal may authenticate at now. API keys

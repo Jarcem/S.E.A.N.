@@ -84,6 +84,14 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-27 · 第三轮加固：冲突治理、迁移与可观测性（Unreleased）
+
+- **冲突治理覆盖** — 蒸馏、观察期晋升与人工审批也运行冲突检测；冲突候选保持 `provisional`/`rejected`，不进入索引/Wiki；重复检测复用现有冲突与工单。
+- **索引卫生** — 拒绝时立即删除检索行；周期对账清理不可检索、过期或有效期无效知识的索引。
+- **迁移完整性** — `sean-migrate` 补齐 4 张表、排除 `schema_migrations`、单事务复制并核对行数；修复 PostgreSQL 占位符/BLOB 与 settings 种子行冲突。
+- **指标与 stdio** — 直方图累计桶修正；`schema_version` 取自 DB；route 指标改用匹配模式；`-stdio` 不再启动调度器维护任务。
+- **仓库卫生** — Go 格式干净、Worker 版本对齐 1.0.2、Admin 默认值提示/README 配置说明修正、反馈分组测试恢复编译。
+
 ### 2026-12-27 · 第二轮加固：重试恢复、原子编辑、授权与 session 隔离（Unreleased）
 
 - **蒸馏重试 / 恢复** — 延迟重试不消耗 scheduler 尝试预算；租约繁忙或 `running` 任务未过期时会等待并重试，不再搁浅；达到上限的陈旧任务终态失败；`distill_max_retries` 通过错误自带的尝试预算生效；保存后失败的重试会清理并重做，最后一次失败保留 `provisional` 与复核工单。
@@ -99,12 +107,6 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **人工编辑** — 持久化 `project_id`、`knowledge_domain`、`valid_to`；chunk 0 写回 SQL，对账不再回退编辑内容。
 - **蒸馏重试 / 租约** — `distillation_task.attempt` 记录重试；失败任务可重新领取、陈旧 `running` 可恢复、租约繁忙时任务回到 `pending`。
 - **证据门** — `propose_knowledge` 不再补造证据；无证据提案保持 `provisional`，调用方 confidence 被限制在发布阈值内。
-
-### 2026-12-27 · OpenCode Go 对话入口与 WebUI 配置（Unreleased）
-
-- **OpenCode Go** — LLM 客户端为对话请求发送 `User-Agent` 与稳定的 `x-opencode-session` 请求头；`LLM_SESSION_ID` 可覆盖进程级默认值。
-- **配置界面** — MVP 配置表单补齐 `reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_enabled`、`wiki_hint_limit`、`wiki_hint_summary_chars`、`auto_publish_enabled`。
-- **文档** — README 与 `.env.example` 补充 OpenCode Go 对话/Embedding 入口及请求头要求。
 
 ## SEAN 适合你，如果你
 

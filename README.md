@@ -84,6 +84,14 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-27 · Round-3 hardening: conflict governance, migration and observability (Unreleased)
+
+- **Conflict governance coverage** — distillation, observation promotion and manual approval now run conflict detection; conflicted candidates stay `provisional`/`rejected` and never enter the index or Wiki; repeated detection reuses existing conflicts/tickets.
+- **Index hygiene** — rejection removes search rows immediately; periodic reconciliation purges entries for non-searchable, expired or invalid-validity knowledge.
+- **Migration completeness** — `sean-migrate` covers four previously missing tables, excludes `schema_migrations`, copies in one transaction with row-count checks, and fixes PostgreSQL placeholder/BLOB and settings seed-row issues.
+- **Metrics and stdio** — cumulative histogram buckets, store-backed `schema_version`, matched-route labels, and `-stdio` without scheduler maintenance jobs.
+- **Repository hygiene** — Go formatting is clean, worker version follows 1.0.2, admin default hints and README config notes are corrected, and the feedback-by-activation test compiles on common architectures.
+
 ### 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation (Unreleased)
 
 - **Distillation retry / recovery** — deferred retries do not consume the scheduler attempt budget; lease-busy and fresh `running` tasks wait and retry instead of being stranded; stale tasks at the cap fail terminally; `distill_max_retries` is honored through a per-error attempt budget; retries after a post-save failure reset and redo, or hold the partial row as `provisional` with a review ticket.
@@ -99,12 +107,6 @@ v1.0.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Manual edits** — `project_id`, `knowledge_domain` and `valid_to` are persisted; chunk 0 is written back to SQL so reconciliation no longer reverts edited text.
 - **Distillation retry / lease** — `distillation_task.attempt` tracks retries, failed tasks can be reclaimed, stale `running` tasks recover, and a busy lease returns the task to `pending`.
 - **Evidence gate** — `propose_knowledge` no longer fabricates evidence; evidence-free proposals stay `provisional`, and self-reported confidence is capped at the publish threshold.
-
-### 2026-12-27 · OpenCode Go chat endpoint and Web UI configuration (Unreleased)
-
-- **OpenCode Go** — the LLM client sends a `User-Agent` and stable `x-opencode-session` header for chat requests; `LLM_SESSION_ID` can override the process-wide default.
-- **Configuration UI** — the MVP configuration form exposes `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_enabled`, `wiki_hint_limit`, `wiki_hint_summary_chars` and `auto_publish_enabled`.
-- **Docs** — README and `.env.example` cover the OpenCode Go chat/embedding endpoint and session-header requirement.
 
 ## SEAN is for you if
 

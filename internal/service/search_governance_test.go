@@ -42,8 +42,10 @@ type governanceFixture struct {
 	acl     string
 	project string
 	domain  string
+	post    string
 	status  string
 	validTo *string
+	content string
 }
 
 // seedGovernanceKnowledge writes knowledge directly through the store (never
@@ -62,12 +64,16 @@ func seedGovernanceKnowledge(t *testing.T, st *store.Store, f governanceFixture)
 	k := domain.Knowledge{
 		ID: id, NodeID: id,
 		Title: "title " + id, Summary: "summary " + id,
-		ProjectID: f.project, KnowledgeDomain: f.domain,
+		ProjectID: f.project, KnowledgeDomain: f.domain, PostID: f.post,
 		ACLPolicyID: f.acl, Status: status, Confidence: 0.9,
 		SourceType: "manual", ValidTo: f.validTo, Version: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	ch := domain.KnowledgeChunk{ID: id + "_chunk", KnowledgeID: id, ChunkIndex: 0, Content: "content " + id, ContentHash: "hash-" + id, ACLPolicyID: f.acl}
+	content := f.content
+	if content == "" {
+		content = "content " + id
+	}
+	ch := domain.KnowledgeChunk{ID: id + "_chunk", KnowledgeID: id, ChunkIndex: 0, Content: content, ContentHash: "hash-" + id, ACLPolicyID: f.acl}
 	ev := domain.Evidence{ID: id + "_evidence", KnowledgeID: id, ChunkID: ch.ID, EvidenceType: "quote", RefPath: "test/" + id, Quote: "quote " + id}
 	if err := st.SaveKnowledgeBundle(context.Background(), k, []domain.KnowledgeChunk{ch}, []domain.Evidence{ev}, "test"); err != nil {
 		t.Fatalf("seed knowledge %s: %v", id, err)

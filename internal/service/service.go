@@ -213,12 +213,13 @@ func hasStringValue(list []string, want string) bool {
 }
 
 // searchGovernanceAllows reports whether k may be surfaced by search for the
-// caller's ACLs and optional project/domain scope. LanceDB worker hits are not
-// trusted: every returned knowledge item and every activation candidate (seed
-// or activation-only) is re-checked against the authoritative store record.
-// An empty ACL list matches nothing, non active|provisional status is rejected,
-// and a valid_to that is already past or cannot be parsed fails closed.
-func searchGovernanceAllows(k domain.Knowledge, aclIDs []string, projectID, knowledgeDomain string, now time.Time) bool {
+// caller's ACLs and optional project/domain/post scope. LanceDB worker hits are
+// not trusted: every returned knowledge item and every activation candidate
+// (seed or activation-only) is re-checked against the authoritative store
+// record. An empty ACL list matches nothing, non active|provisional status is
+// rejected, and a valid_to that is already past or cannot be parsed fails
+// closed.
+func searchGovernanceAllows(k domain.Knowledge, aclIDs []string, projectID, knowledgeDomain, postID string, now time.Time) bool {
 	if !hasStringValue(aclIDs, k.ACLPolicyID) {
 		return false
 	}
@@ -237,6 +238,9 @@ func searchGovernanceAllows(k domain.Knowledge, aclIDs []string, projectID, know
 	if knowledgeDomain != "" && k.KnowledgeDomain != knowledgeDomain {
 		return false
 	}
+	if postID != "" && k.PostID != postID {
+		return false
+	}
 	return true
 }
 
@@ -245,15 +249,15 @@ func searchGovernanceAllows(k domain.Knowledge, aclIDs []string, projectID, know
 // associated knowledge node may be surfaced by spreading activation even when
 // it was not returned by the lexical/vector top-K query. It applies the same
 // governance predicate as hit filtering so activation cannot bypass ACL,
-// status, validity, project, or domain scoping.
-func (s *Service) activationAllowed(ctx context.Context, aclIDs []string, projectID, knowledgeDomain string, now time.Time) func(string) bool {
+// status, validity, project, domain, or post scoping.
+func (s *Service) activationAllowed(ctx context.Context, aclIDs []string, projectID, knowledgeDomain, postID string, now time.Time) func(string) bool {
 	cache := make(map[string]bool)
 	return func(id string) bool {
 		if v, ok := cache[id]; ok {
 			return v
 		}
 		k, err := s.St.GetKnowledge(ctx, id)
-		ok := err == nil && searchGovernanceAllows(k, aclIDs, projectID, knowledgeDomain, now)
+		ok := err == nil && searchGovernanceAllows(k, aclIDs, projectID, knowledgeDomain, postID, now)
 		cache[id] = ok
 		return ok
 	}
@@ -311,7 +315,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		if err != nil {
 			continue
 		}
-		if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, now) {
+		if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now) {
 			continue
 		}
 		allowedKnowledge[id] = k
@@ -336,7 +340,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	guardApplied := acfg.SelfReinforcementGuard && opts.SessionID != ""
 	lowFactor, lowThreshold := s.governanceForSearch(ctx)
 	openConflicts := s.openConflictSet(ctx)
-	allowedForActivation := s.activationAllowed(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, now)
+	allowedForActivation := s.activationAllowed(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now)
 	act := map[string]float64{}
 	var seedIDs, litIDs []string
 	pathSteps := make([]activation.PathStep, 0)
@@ -411,7 +415,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			if err != nil {
 				continue
 			}
-			if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, now) {
+			if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now) {
 				continue
 			}
 			activationScore := act[id]
@@ -455,13 +459,21 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 
 func (s *Service) searchEmbedded(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
 	emb := search.NewHashEmbedder(s.Cfg.EmbeddingDim)
-	rows, err := s.St.ListSearchableChunks(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain)
+	rows, err := s.St.ListSearchableChunks(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID)
 	if err != nil {
 		return nil, err
 	}
+	// Embedded parity: the SQL candidate query is only a prefilter. Re-apply
+	// the authoritative governance predicate (parsed/fail-closed valid_to, ACL,
+	// status, project/domain/post) before any row can be seeded, expanded by
+	// activation, or returned.
+	now := time.Now().UTC()
 	chunks := make([]search.Chunk, 0, len(rows))
 	byID := make(map[string]domainView, len(rows))
 	for _, r := range rows {
+		if !searchGovernanceAllows(r.Knowledge, aclIDs, opts.ProjectID, opts.KnowledgeDomain, opts.PostID, now) {
+			continue
+		}
 		chunks = append(chunks, search.Chunk{ID: r.Chunk.ID, KnowledgeID: r.Knowledge.ID, Text: r.Chunk.Content})
 		byID[r.Knowledge.ID] = domainView{Knowledge: r.Knowledge, Chunk: r.Chunk}
 	}

@@ -55,16 +55,26 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 		summaryChars = 120
 	}
 
-	// Idempotent replay: the same (session_id, turn_id) returns the same hints.
+	now := time.Now().UTC()
+	preserveExisting := false
+	// Idempotent replay: the same (session_id, turn_id) returns the same hint
+	// id and hints to the caller/scope that can still see the cached exposure.
+	// Cached hints are never returned verbatim: each is rebuilt from the
+	// current authoritative knowledge record so edits and redactions are
+	// reflected. If the current caller cannot read every cached hint (or the
+	// cache cannot be decoded), replay is abandoned in favour of a fresh,
+	// correctly-scoped search below.
 	if in.SessionID != "" && in.TurnID != "" {
 		if prev, err := s.St.GetWikiHintEventBySessionTurn(ctx, in.SessionID, in.TurnID); err == nil {
-			hints, derr := store.HintsDecode(prev.Hints)
-			if derr == nil {
-				// The replay cache is keyed by session/turn, not by API key.
-				// Re-check every cached knowledge item against the current
-				// caller's ACL and scope before returning it.
-				hints = s.filterReadableWikiHints(ctx, hints, aclIDs, in.ProjectID, in.KnowledgeDomain, time.Now().UTC())
-				return &WikiHintResult{HintID: prev.ID, Hints: hints, HintText: buildWikiHintText(prev.ID, hints)}, nil
+			if cached, derr := store.HintsDecode(prev.Hints); derr == nil {
+				if hints, readable := s.rebuildWikiHints(ctx, cached, aclIDs, in.ProjectID, in.KnowledgeDomain, summaryChars, now); readable {
+					return &WikiHintResult{HintID: prev.ID, Hints: hints, HintText: buildWikiHintText(prev.ID, hints)}, nil
+				}
+				// An existing exposure belongs to a caller/scope that could
+				// see all cached items. Keep it intact so that owner's replay
+				// remains idempotent, and give this caller its own fresh hint
+				// id without rewriting the cache with another scope's hints.
+				preserveExisting = true
 			}
 		}
 	}
@@ -91,15 +101,7 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 		if strings.TrimSpace(it.Title) == "" && strings.TrimSpace(it.Summary) == "" {
 			continue
 		}
-		hints = append(hints, domain.WikiHintItem{
-			KnowledgeID:     it.KnowledgeID,
-			Title:           truncateRunes(it.Title, 200),
-			SummaryShort:    truncateRunes(strings.Join(strings.Fields(it.Summary), " "), summaryChars),
-			ProjectID:       it.ProjectID,
-			KnowledgeDomain: it.KnowledgeDomain,
-			Confidence:      it.Confidence,
-			UpdatedAt:       "",
-		})
+		hints = append(hints, newWikiHintItem(it.KnowledgeID, it.Title, it.Summary, it.ProjectID, it.KnowledgeDomain, it.Confidence, summaryChars))
 	}
 
 	hintID := domain.NewID("hint")
@@ -114,9 +116,11 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 		HintCount: len(hints),
 		CreatedAt: domain.Now(),
 	}
-	if err := s.St.InsertWikiHintEvent(ctx, event); err != nil {
-		// Non-fatal: hint events are best-effort observability.
-		_ = err
+	if !preserveExisting {
+		if err := s.St.InsertWikiHintEvent(ctx, event); err != nil {
+			// Non-fatal: hint events are best-effort observability.
+			_ = err
+		}
 	}
 	if s.Metrics != nil {
 		s.Metrics.IncLabeled("wiki_hint_total", map[string]string{})
@@ -129,19 +133,40 @@ func (s *Service) WikiHint(ctx context.Context, in WikiHintInput, aclIDs []strin
 	return &WikiHintResult{HintID: hintID, Hints: hints, HintText: buildWikiHintText(hintID, hints)}, nil
 }
 
-// filterReadableWikiHints drops cached hints whose knowledge is no longer
-// readable by the caller. It applies the same governance predicate as a fresh
-// search so the session/turn replay cache cannot bypass ACL or scope changes.
-func (s *Service) filterReadableWikiHints(ctx context.Context, hints []domain.WikiHintItem, aclIDs []string, projectID, knowledgeDomain string, now time.Time) []domain.WikiHintItem {
-	out := make([]domain.WikiHintItem, 0, len(hints))
-	for _, h := range hints {
+// rebuildWikiHints rebuilds cached hints from current authoritative knowledge
+// records and reports whether the current caller can see every cached item.
+// It applies the same governance predicate as a fresh search (ACL, status,
+// validity, project/domain) so replay reflects redactions/edits and cannot
+// bypass ACL or scope changes. Missing or unreadable items make the whole
+// cached exposure unusable for this caller; callers must not receive partial
+// cached results or another caller's hint id.
+func (s *Service) rebuildWikiHints(ctx context.Context, cached []domain.WikiHintItem, aclIDs []string, projectID, knowledgeDomain string, summaryChars int, now time.Time) ([]domain.WikiHintItem, bool) {
+	out := make([]domain.WikiHintItem, 0, len(cached))
+	for _, h := range cached {
 		k, err := s.St.GetKnowledge(ctx, h.KnowledgeID)
-		if err != nil || !searchGovernanceAllows(k, aclIDs, projectID, knowledgeDomain, now) {
+		if err != nil || !searchGovernanceAllows(k, aclIDs, projectID, knowledgeDomain, "", now) {
+			return nil, false
+		}
+		if strings.TrimSpace(k.Title) == "" && strings.TrimSpace(k.Summary) == "" {
 			continue
 		}
-		out = append(out, h)
+		out = append(out, newWikiHintItem(k.ID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.Confidence, summaryChars))
 	}
-	return out
+	return out, true
+}
+
+// newWikiHintItem builds one non-citable hint payload. It is shared by fresh
+// responses and cache replay so a rebuilt replay matches a fresh hint exactly.
+func newWikiHintItem(knowledgeID, title, summary, projectID, knowledgeDomain string, confidence float64, summaryChars int) domain.WikiHintItem {
+	return domain.WikiHintItem{
+		KnowledgeID:     knowledgeID,
+		Title:           truncateRunes(title, 200),
+		SummaryShort:    truncateRunes(strings.Join(strings.Fields(summary), " "), summaryChars),
+		ProjectID:       projectID,
+		KnowledgeDomain: knowledgeDomain,
+		Confidence:      confidence,
+		UpdatedAt:       "",
+	}
 }
 
 func buildWikiHintText(hintID string, hints []domain.WikiHintItem) string {

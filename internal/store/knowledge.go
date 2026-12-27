@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
@@ -213,15 +214,16 @@ type SearchChunk struct {
 }
 
 // ListSearchableChunks returns candidate chunks after server-side ACL and
-// optional project/domain filtering.
-func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, projectID, domainName string) ([]SearchChunk, error) {
+// optional project/domain/post filtering. Valid_to is parsed and filtered
+// fail-closed in Go (matching the search governance predicate) instead of
+// relying on a textual timestamp comparison.
+func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, projectID, domainName, postID string) ([]SearchChunk, error) {
 	if len(aclIDs) == 0 {
 		return []SearchChunk{}, nil
 	}
 	args := make([]any, 0, len(aclIDs)+3)
 	args = append(args, aclIDsAsAny(aclIDs)...)
-	query := "SELECT " + prefixCols("k", knowledgeCols) + "," + prefixCols("c", chunkCols) + " FROM knowledge_chunk c JOIN knowledge k ON k.id = c.knowledge_id WHERE k.acl_policy_id IN (" + placeholders(len(aclIDs)) + ") AND k.status IN ('active','provisional') AND (k.valid_to IS NULL OR k.valid_to > ?)"
-	args = append(args, domain.Now())
+	query := "SELECT " + prefixCols("k", knowledgeCols) + "," + prefixCols("c", chunkCols) + " FROM knowledge_chunk c JOIN knowledge k ON k.id = c.knowledge_id WHERE k.acl_policy_id IN (" + placeholders(len(aclIDs)) + ") AND k.status IN ('active','provisional')"
 	if projectID != "" {
 		query += " AND k.project_id = ?"
 		args = append(args, projectID)
@@ -230,12 +232,17 @@ func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, proje
 		query += " AND k.knowledge_domain = ?"
 		args = append(args, domainName)
 	}
+	if postID != "" {
+		query += " AND k.post_id = ?"
+		args = append(args, postID)
+	}
 	rows, err := s.query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []SearchChunk{}
+	now := time.Now().UTC()
 	for rows.Next() {
 		var k domain.Knowledge
 		var c domain.KnowledgeChunk
@@ -250,6 +257,12 @@ func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, proje
 		k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
 		k.ObservationUntil = nullStr(obs)
 		c.Embedding = decodeEmbedding(emb)
+		if k.ValidTo != nil {
+			validTo, perr := time.Parse(time.RFC3339Nano, *k.ValidTo)
+			if perr != nil || !validTo.After(now) {
+				continue
+			}
+		}
 		out = append(out, SearchChunk{Knowledge: k, Chunk: c})
 	}
 	return out, rows.Err()

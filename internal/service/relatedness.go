@@ -16,7 +16,7 @@ func (s *Service) activationRelatedness(ctx context.Context, candidateVec []floa
 	if len(candidateVec) == 0 {
 		return 0, nil
 	}
-	rows, err := s.St.ListSearchableChunks(ctx, []string{aclID}, "", knowledgeDomain)
+	rows, err := s.St.ListSearchableChunks(ctx, []string{aclID}, "", knowledgeDomain, "")
 	if err != nil {
 		return 0, err
 	}

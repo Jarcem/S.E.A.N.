@@ -69,14 +69,14 @@ func TestStoreKnowledgeAndSearchRows(t *testing.T) {
 	if err != nil || got.Title != "T" {
 		t.Fatalf("get knowledge: %v %v", got, err)
 	}
-	rows, err := s.ListSearchableChunks(ctx, []string{acl.ID}, "", "")
+	rows, err := s.ListSearchableChunks(ctx, []string{acl.ID}, "", "", "")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("search rows: %v %v", rows, err)
 	}
 	if rows[0].Chunk.Embedding[0] != 1 {
 		t.Fatalf("embedding roundtrip failed: %v", rows[0].Chunk.Embedding)
 	}
-	if other, err := s.ListSearchableChunks(ctx, []string{"other-acl"}, "", ""); err != nil || len(other) != 0 {
+	if other, err := s.ListSearchableChunks(ctx, []string{"other-acl"}, "", "", ""); err != nil || len(other) != 0 {
 		t.Fatalf("ACL filter leaked rows: %v %v", other, err)
 	}
 }

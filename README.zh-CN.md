@@ -731,6 +731,8 @@ CI 运行 Go 格式化、`go vet`、`go test`；Python Worker 的 smoke job 通�
 **什么内容会被自动发布？**
 候选必须通过自动质量门（字段、归属、证据、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发熔断。
 
+`propose_knowledge` 不会为候选补造证据：调用方不提供证据时，候选会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内，不能单独把候选推过质量门。
+
 **没有 LLM 或 Embedding 提供方会怎样？**
 提炼回退到确定性提取，Embedding 回退到开发用哈希嵌入。这样测试和本地演示仍可运行；要获得语义质量，请配置 `LLM_API_BASE` / `EMBEDDING_API_BASE`。
 

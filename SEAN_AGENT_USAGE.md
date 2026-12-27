@@ -30,8 +30,11 @@ After the task, call `search_feedback` with:
 ## Write knowledge
 When you produce a durable, reusable conclusion, call `propose_knowledge` (or let the platform turn-end hook submit it). Do not submit duplicates.
 
+- Include at least one caller-supplied evidence item (`evidence_type`, `ref_path`, `quote`) when proposing; a proposal without evidence stays `provisional` for review.
+- Self-reported `confidence` is capped at the server publish threshold and cannot by itself pass the quality gate.
+
 ## Never
-- Search unrelated private data, bypass permissions, or put secrets/passwords into query or feedback.
+- Search unrelated private data, bypass permissions, put secrets/passwords into query or feedback, or fabricate evidence.
 
 ---
 
@@ -66,5 +69,8 @@ SEAN 是通过 MCP 暴露的共享记忆服务。可用工具：`search_knowledg
 ## 写入知识
 产出可复用、可沉淀的结论时调用 `propose_knowledge`（或让平台 turn-end hook 提交）。不要提交重复内容。
 
+- 提案时至少提供一条调用方证据（`evidence_type`、`ref_path`、`quote`）；没有证据的提案会停留在 `provisional` 等待复核。
+- 调用方自报的 `confidence` 会被限制在服务端发布阈值以内，不能单独通过质量门。
+
 ## 绝不
-- 搜索无关私有数据、绕过权限，或在 query / feedback 中放入密钥或密码。
+- 搜索无关私有数据、绕过权限、在 query / feedback 中放入密钥或密码，或伪造证据。

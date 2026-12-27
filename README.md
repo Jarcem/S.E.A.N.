@@ -731,6 +731,8 @@ A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence
 **What actually gets auto-published?**
 A candidate must pass the automatic quality gate (fields, owner, evidence, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the circuit breaker.
 
+`propose_knowledge` never fabricates evidence: a proposal without caller-supplied evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold and cannot by itself carry a candidate past the gate.
+
 **What happens without an LLM or embedding provider?**
 Distillation falls back to deterministic extraction, and embeddings fall back to a development hash embedder. This keeps tests and local demos working; configure `LLM_API_BASE` / `EMBEDDING_API_BASE` for semantic quality.
 

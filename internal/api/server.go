@@ -21,6 +21,7 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/lifecycle"
 	"github.com/Jarcem/S.E.A.N/internal/service"
 	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/S.E.A.N/internal/version"
 )
 
 const sessionCookie = "sean_session"
@@ -284,7 +285,7 @@ func (s *Server) register() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": "1.0.2"})
+	writeJSON(w, 200, map[string]any{"status": "ok", "service": "sean", "version": version.Version})
 }
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	state := "READY"

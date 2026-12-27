@@ -10,6 +10,7 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/auth"
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/S.E.A.N/internal/version"
 )
 
 func nameCountMap(list []store.NameCount) map[string]int {
@@ -111,7 +112,7 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	svc := map[string]any{
 		"db_backend":     s.St.Backend,
 		"search_backend": s.Cfg.SearchBackend,
-		"version":        "1.0.2",
+		"version":        version.Version,
 	}
 	if s.Lifecycle != nil {
 		st, reason, _, started := s.Lifecycle.Snapshot()
@@ -261,6 +262,13 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 		out["usage"] = buildUsagePayload(u, wh, whErr, since)
 	} else {
 		out["usage"] = map[string]any{"error": err.Error()}
+	}
+
+	// GitHub Release update-check status (startup + hourly background check).
+	if upd, err := s.Svc.UpdateCheckStatus(ctx); err == nil {
+		out["update"] = upd
+	} else {
+		out["update"] = map[string]any{"status": "error", "error": err.Error(), "current_version": version.Version}
 	}
 
 	writeJSON(w, 200, out)

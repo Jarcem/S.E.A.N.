@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,10 +24,11 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/service"
 	"github.com/Jarcem/S.E.A.N/internal/store"
+	seanversion "github.com/Jarcem/S.E.A.N/internal/version"
 	"github.com/Jarcem/S.E.A.N/internal/worker"
 )
 
-const version = "1.0.2"
+const version = seanversion.Version
 
 func main() {
 	if err := run(); err != nil {
@@ -292,6 +294,11 @@ func run() error {
 	exec.Start(ctx)
 	defer exec.Stop()
 
+	// GitHub Release update check: run immediately at startup and then once an
+	// hour in the background. Failures are reported in the monitor and never
+	// block or stop the service. stdio mode returns above and never checks.
+	startUpdateChecker(ctx, svc)
+
 	h := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	errCh := make(chan error, 1)
 	go func() {
@@ -314,6 +321,65 @@ func run() error {
 		return err
 	}
 }
+
+// updateCheckEnabled reports whether startup/hourly GitHub Release checks are
+// enabled (default true; set SEAN_UPDATE_CHECK_ENABLED=false/0/off to disable).
+func updateCheckEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEAN_UPDATE_CHECK_ENABLED"))) {
+	case "0", "false", "no", "off", "disabled":
+		return false
+	default:
+		return true
+	}
+}
+
+// updateCheckInterval returns the update-check interval (default 1 hour).
+func updateCheckInterval() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("SEAN_UPDATE_CHECK_INTERVAL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return time.Hour
+}
+
+// startUpdateChecker schedules the startup + periodic update check. It uses
+// the service's persisted status so the admin monitor can display the latest
+// result; only the update checker goroutine owns these writes.
+func startUpdateChecker(ctx context.Context, svc *service.Service) {
+	if !updateCheckEnabled() {
+		log.Printf("sean update check disabled (SEAN_UPDATE_CHECK_ENABLED)")
+		return
+	}
+	interval := updateCheckInterval()
+	go func() {
+		check := func() {
+			res, err := svc.RunUpdateCheck(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				log.Printf("sean update check failed: %v", err)
+				return
+			}
+			if res.UpdateAvailable {
+				log.Printf("sean update available: current %s, latest %s (%s)", res.CurrentVersion, res.LatestVersion, res.LatestURL)
+			}
+		}
+		check()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				check()
+			}
+		}
+	}()
+}
+
 func startWorker(ctx context.Context, cfg config.Config) (*worker.Process, error) {
 	if cfg.SearchBackend != "lancedb" {
 		return nil, nil

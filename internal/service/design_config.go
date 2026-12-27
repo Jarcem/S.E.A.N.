@@ -118,7 +118,7 @@ type TaxonomyReplanConfig struct {
 }
 
 func DefaultTaxonomyReplanConfig() TaxonomyReplanConfig {
-	return TaxonomyReplanConfig{LLMTaxonomyReplanEnabled: true, MinConfidence: 0.6, AllowNewProject: true, AllowNewKnowledgeDomain: true, HumanOverrideLocks: true, SNNRelatednessEnabled: true, SNNRelatednessWeight: 0}
+	return TaxonomyReplanConfig{LLMTaxonomyReplanEnabled: true, MinConfidence: 0.6, AllowNewProject: true, AllowNewKnowledgeDomain: true, HumanOverrideLocks: true, SNNRelatednessEnabled: true, SNNRelatednessWeight: 0.37}
 }
 
 func (c TaxonomyReplanConfig) Validate() error {

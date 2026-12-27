@@ -3915,6 +3915,18 @@
     if (reason) card.appendChild(el('p', { class: 'monitor-strip-reason' }, '状态说明：' + reason));
     var workerError = s(svc.worker_error).trim();
     if (workerError) card.appendChild(el('p', { class: 'monitor-worker-error', role: 'alert' }, 'Worker 错误：' + workerError));
+    var update = isObj(m.update) ? m.update : {};
+    if (update.update_available === true) {
+      var updateLine = el('p', { class: 'monitor-strip-reason', role: 'status' },
+        '发现新版本 ' + s(update.latest_version) + '（当前 ' + s(update.current_version || svc.version) + '）');
+      if (s(update.latest_url)) {
+        updateLine.appendChild(document.createTextNode(' · '));
+        updateLine.appendChild(el('a', { class: 'text-link', href: s(update.latest_url), target: '_blank', rel: 'noopener noreferrer' }, '查看 Release'));
+      }
+      card.appendChild(updateLine);
+    } else if (s(update.status) === 'error' && s(update.error)) {
+      card.appendChild(el('p', { class: 'field-hint' }, '更新检查失败：' + s(update.error) + (s(update.checked_at) ? '（' + formatTime(update.checked_at) + '）' : '')));
+    }
     return card;
   }
 

@@ -92,7 +92,7 @@ func TestTaxonomyReplanConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.LLMTaxonomyReplanEnabled || cfg.MinConfidence != 0.6 || !cfg.AllowNewProject || !cfg.AllowNewKnowledgeDomain || !cfg.HumanOverrideLocks || !cfg.SNNRelatednessEnabled || cfg.SNNRelatednessWeight != 0 {
+	if !cfg.LLMTaxonomyReplanEnabled || cfg.MinConfidence != 0.6 || !cfg.AllowNewProject || !cfg.AllowNewKnowledgeDomain || !cfg.HumanOverrideLocks || !cfg.SNNRelatednessEnabled || cfg.SNNRelatednessWeight != 0.37 {
 		t.Fatalf("unexpected taxonomy replan defaults: %+v", cfg)
 	}
 	cfg.SNNRelatednessEnabled = true

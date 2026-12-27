@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/config"
 	"github.com/Jarcem/S.E.A.N/internal/store"
@@ -76,5 +77,30 @@ func TestStdioDoesNotStartScheduler(t *testing.T) {
 	}
 	if tables != 0 {
 		t.Fatal("-stdio created the scheduler_job table; scheduler/maintenance jobs must not start in stdio mode")
+	}
+}
+
+func TestUpdateCheckConfigHelpers(t *testing.T) {
+	t.Setenv("SEAN_UPDATE_CHECK_ENABLED", "")
+	if !updateCheckEnabled() {
+		t.Fatal("update check should be enabled by default")
+	}
+	for _, v := range []string{"0", "false", "off", "no"} {
+		t.Setenv("SEAN_UPDATE_CHECK_ENABLED", v)
+		if updateCheckEnabled() {
+			t.Fatalf("SEAN_UPDATE_CHECK_ENABLED=%q should disable the update check", v)
+		}
+	}
+	t.Setenv("SEAN_UPDATE_CHECK_INTERVAL", "")
+	if got := updateCheckInterval(); got != time.Hour {
+		t.Fatalf("default update check interval = %v, want 1h", got)
+	}
+	t.Setenv("SEAN_UPDATE_CHECK_INTERVAL", "15m")
+	if got := updateCheckInterval(); got != 15*time.Minute {
+		t.Fatalf("override update check interval = %v, want 15m", got)
+	}
+	t.Setenv("SEAN_UPDATE_CHECK_INTERVAL", "not-a-duration")
+	if got := updateCheckInterval(); got != time.Hour {
+		t.Fatalf("invalid update check interval = %v, want fallback 1h", got)
 	}
 }

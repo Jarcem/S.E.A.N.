@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -239,11 +240,24 @@ func (s *Server) handleGetMVPConfig(w http.ResponseWriter, r *http.Request, p au
 	writeJSON(w, 200, s.Svc.MVP)
 }
 func (s *Server) handleSetMVPConfig(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	var in config.MVPConfig
-	if err := readJSON(r, &in); err != nil {
-		writeError(w, err)
+	ct := r.Header.Get("Content-Type")
+	if ct != "" && !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		writeError(w, badRequest("Content-Type must be application/json"))
 		return
 	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeError(w, badRequest("invalid JSON: "+err.Error()))
+		return
+	}
+	var in config.MVPConfig
+	if err := json.Unmarshal(raw, &in); err != nil {
+		writeError(w, badRequest("invalid JSON: "+err.Error()))
+		return
+	}
+	// Legacy API clients may not send the R-08 auto-publish breaker fields;
+	// fill safe defaults for absent fields while preserving explicit values.
+	config.ApplyMVPConfigBreakerDefaults(raw, &in)
 	if err := s.Svc.SetMVPConfig(r.Context(), in, p.Subject()); err != nil {
 		writeError(w, badRequest(err.Error()))
 		return

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jarcem/S.E.A.N/internal/activation"
@@ -36,6 +37,7 @@ type Service struct {
 	acache    activationCache
 	gate      gateCircuit
 	sessLease sessionLease
+	breakerMu sync.Mutex
 	Metrics   metrics.Collector
 }
 

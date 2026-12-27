@@ -61,6 +61,9 @@ func TestDistillIdempotencyOnRetry(t *testing.T) {
 func TestTurnSeqGapBoundaryAudit(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
+	// This test covers boundary-gap auditing on the immediate skip path; pin the
+	// explicit skip policy now that wait is the default.
+	saveSkipGapConfig(t, s)
 	key := insertKey(t, s, acl)
 	s.SubmitTurnConclusion(ctx, TurnEventInput{SessionID: "sess-2", TurnSeq: 1, ConclusionDigest: "d1", Content: "c1", ProjectID: "proj", KnowledgeDomain: "delivery"}, key, acl)
 	waitFor(t, "turn 1 done", func() bool {

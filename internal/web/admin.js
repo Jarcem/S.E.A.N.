@@ -52,6 +52,10 @@
     { key: 'wiki_hint_limit', id: 'mvp-wiki-hint-limit', int: true },
     { key: 'wiki_hint_summary_chars', id: 'mvp-wiki-hint-chars', int: true },
     { key: 'auto_publish_enabled', id: 'mvp-auto-publish', type: 'checkbox' },
+    { key: 'auto_publish_breaker_enabled', id: 'mvp-breaker-enabled', type: 'checkbox' },
+    { key: 'auto_publish_breaker_threshold', id: 'mvp-breaker-threshold', int: true },
+    { key: 'auto_publish_breaker_window_minutes', id: 'mvp-breaker-window', int: true },
+    { key: 'auto_publish_breaker_cooldown_minutes', id: 'mvp-breaker-cooldown', int: true },
     { key: 'wiki_hint_enabled', id: 'mvp-wiki-hint-enabled', type: 'checkbox' }
   ];
 
@@ -613,7 +617,7 @@
     fillAclSelect($('import-acl'));
     fillAclSelect($('key-acl'));
 
-    ['mvp-seed', 'mvp-version', 'mvp-search-vector', 'mvp-search-bm25', 'mvp-search-activation', 'mvp-confidence', 'mvp-circuit', 'mvp-observation', 'mvp-merge-window', 'mvp-budget'].forEach(function (id) {
+    ['mvp-seed', 'mvp-version', 'mvp-search-vector', 'mvp-search-bm25', 'mvp-search-activation', 'mvp-confidence', 'mvp-circuit', 'mvp-observation', 'mvp-merge-window', 'mvp-budget', 'mvp-breaker-threshold', 'mvp-breaker-window', 'mvp-breaker-cooldown'].forEach(function (id) {
       var n = $(id);
       if (n) n.value = '';
     });
@@ -2802,6 +2806,15 @@
     if (values.circuit_breaker_failure_rate !== undefined && !(values.circuit_breaker_failure_rate > 0 && values.circuit_breaker_failure_rate <= 1)) {
       problems.push({ id: 'mvp-circuit', msg: '熔断失败率需在 (0, 1] 范围内。' });
     }
+    if (values.auto_publish_breaker_threshold !== undefined && (values.auto_publish_breaker_threshold < 1 || values.auto_publish_breaker_threshold > 100)) {
+      problems.push({ id: 'mvp-breaker-threshold', msg: '会话断路器坏事件阈值需在 [1, 100] 范围内。' });
+    }
+    if (values.auto_publish_breaker_window_minutes !== undefined && (values.auto_publish_breaker_window_minutes < 1 || values.auto_publish_breaker_window_minutes > 1440)) {
+      problems.push({ id: 'mvp-breaker-window', msg: '会话断路器统计窗口需在 [1, 1440] 分钟内。' });
+    }
+    if (values.auto_publish_breaker_cooldown_minutes !== undefined && (values.auto_publish_breaker_cooldown_minutes < 1 || values.auto_publish_breaker_cooldown_minutes > 1440)) {
+      problems.push({ id: 'mvp-breaker-cooldown', msg: '会话断路器冷却时间需在 [1, 1440] 分钟内。' });
+    }
     if (values.reusable_min_confidence !== undefined && (values.reusable_min_confidence < 0 || values.reusable_min_confidence > 1)) {
       problems.push({ id: 'mvp-reusable-min', msg: '可复用性最低置信度需在 [0, 1] 范围内。' });
     }
@@ -4080,8 +4093,36 @@
     var note = open
       ? '熔断器已打开（熔断中）：自动发布质量门处于保护状态。'
       : '熔断器处于关闭状态（未熔断）。';
-    return el('section', { class: 'card', id: 'monitor-gate', 'aria-label': '质量门熔断' },
+    var card = el('section', { class: 'card', id: 'monitor-gate', 'aria-label': '质量门与会话自动发布断路器' },
       header, stats, track, el('p', { class: 'gate-note' }, note));
+    var breaker = isObj(m.auto_publish_breaker) ? m.auto_publish_breaker : null;
+    if (breaker) {
+      var bEnabled = breaker.enabled !== false;
+      var bThreshold = monitorCount(breaker.threshold, 0);
+      var bWindow = monitorCount(breaker.window_minutes, 0);
+      var bCooldown = monitorCount(breaker.cooldown_minutes, 0);
+      var bSessions = Array.isArray(breaker.sessions) ? breaker.sessions : [];
+      var bOpen = monitorCount(breaker.open_sessions, 0);
+      var bTracked = monitorCount(breaker.tracked_sessions, bSessions.length);
+      var bOpenIds = [];
+      bSessions.forEach(function (row) {
+        if (isObj(row) && row.open === true && s(row.session_id)) bOpenIds.push(s(row.session_id));
+      });
+      card.appendChild(el('div', { class: 'gate-summary' },
+        monitorGateStat('会话熔断 · 打开 / 跟踪', monitorCountText(bOpen) + ' / ' + monitorCountText(bTracked)),
+        monitorGateStat('会话阈值 / 窗口', monitorCountText(bThreshold) + ' 次 / ' + monitorCountText(bWindow) + ' 分钟'),
+        monitorGateStat('会话冷却', monitorCountText(bCooldown) + ' 分钟')));
+      var bNote;
+      if (!bEnabled) {
+        bNote = '会话自动发布断路器已停用：不统计坏事件，也不拦截自动发布。';
+      } else if (bOpenIds.length) {
+        bNote = '已熔断 session（' + bOpenIds.length + '）：' + monitorTruncate(bOpenIds.join('、'), 160) + '；冷却结束前其自动发布候选会暂存 provisional 并转人工复核。';
+      } else {
+        bNote = '当前没有 session 处于熔断状态；会话级滑动窗口按 session 隔离。';
+      }
+      card.appendChild(el('p', { class: 'gate-note' }, bNote));
+    }
+    return card;
   }
 
   function monitorScopeBudgetLines(scopeMap, kind) {

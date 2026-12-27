@@ -576,6 +576,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		}
 	}
 	now := domain.Now()
+	distillActor := "key:" + task.APIKeyID
 	// Deterministic id so a task retry recovers the same knowledge row and never
 	// inserts a second one after a crash or a post-save finalization failure.
 	kID := "k" + sha256Hex([]byte(fmt.Sprintf("%s|%d|%d|%s", task.SessionID, firstSeq, lastSeq, digest)))[:20]
@@ -683,6 +684,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	}
 	// R-03: semantic dedup on the distillation path (same scope, cosine threshold).
 	if dup, err := s.findNearDuplicate(ctx, projectID, knDomain, key.ACLPolicyID, k.Summary, vec64); err == nil && dup != nil {
+		s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventDuplicate, distillActor, fmt.Sprintf("task=%s duplicate_of=%s turns=%d..%d", task.ID, dup.ID, firstSeq, lastSeq))
 		_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
 		task.Status = "done"
 		task.UpdatedAt = domain.Now()
@@ -708,6 +710,21 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		decision.Passed = false
 		decision.Reasons = append(decision.Reasons, "auto-publish disabled by admin")
 	}
+	// R-08 same-session auto-publish breaker: while the session's breaker is
+	// open, a candidate that would otherwise auto-publish (active/observed) is
+	// held provisional with a review ticket and audit and never indexed or
+	// published. Held candidates short-circuit before conflict detection; clean
+	// candidates do not count toward (or reset) the rolling bad-event window.
+	breakerHeld := false
+	breakerNote := ""
+	if decision.Passed {
+		if open, openUntil, badEvents := s.sessionBreakerOpenAt(ctx, task.SessionID, time.Now().UTC()); open {
+			breakerHeld = true
+			breakerNote = fmt.Sprintf("session auto-publish breaker is open until %s (bad_events=%d)", openUntil.Format(time.RFC3339Nano), badEvents)
+			decision.Passed = false
+			decision.Reasons = append(decision.Reasons, breakerNote)
+		}
+	}
 	if decision.Passed {
 		if s.MVP.ObservationHours > 0 {
 			k.Status = "observed"
@@ -727,22 +744,24 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	// conflict detection can skip it while comparing against existing knowledge.
 	// A rejected or unresolved candidate is intentionally held/rejected; the
 	// turn is still marked distilled and the task/watermark advance below.
-	distillActor := "key:" + task.APIKeyID
 	if k.Status == "active" || k.Status == "observed" {
 		openCount, rejected, cerr := s.DetectConflicts(ctx, k, vec64, distillActor)
 		if cerr != nil {
 			// A detection failure must never let uncertain knowledge publish.
 			openCount = 1
 			s.auditConflictDetectError(ctx, distillActor, k, cerr, "distillation conflict detection failed")
+			s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventDetectorError, distillActor, fmt.Sprintf("task=%s knowledge=%s error=%s", task.ID, k.ID, truncateRunes(cerr.Error(), 300)))
 		}
 		if rejected {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "rejected")
 			k.Status = "rejected"
 			_ = s.audit(ctx, distillActor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", "rejected by LLM conflict resolution")
+			s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventConflictRejected, distillActor, fmt.Sprintf("task=%s knowledge=%s", task.ID, k.ID))
 		} else if openCount > 0 {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
 			k.Status = "provisional"
 			_ = s.audit(ctx, distillActor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
+			s.recordSessionBreakerEvent(ctx, task.SessionID, breakerEventOpenConflict, distillActor, fmt.Sprintf("task=%s knowledge=%s open_conflicts=%d", task.ID, k.ID, openCount))
 		}
 	}
 	switch k.Status {
@@ -754,6 +773,9 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	case "provisional":
 		if err := s.createReviewTicket(ctx, k, decision, distillActor); err != nil {
 			return fail(err)
+		}
+		if breakerHeld {
+			_ = s.audit(ctx, distillActor, "auto_publish_breaker_hold", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("task=%s session=%s %s", task.ID, task.SessionID, breakerNote))
 		}
 	case "observed":
 		// Held in the observation window; promoted later by PromoteObservations.

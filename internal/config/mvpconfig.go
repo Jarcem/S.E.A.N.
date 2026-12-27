@@ -7,6 +7,16 @@ import (
 	"strings"
 )
 
+// Safe defaults for the R-08 same-session auto-publish circuit breaker. The
+// breaker is a rolling window over bad distillation outcomes (open conflict,
+// rejected, detector error, duplicate hit) and holds later candidates for
+// review once the threshold is reached for the configured cooldown.
+const (
+	DefaultAutoPublishBreakerThreshold       = 3
+	DefaultAutoPublishBreakerWindowMinutes   = 60
+	DefaultAutoPublishBreakerCooldownMinutes = 60
+)
+
 // MVPConfig is the persisted, tunable M1 configuration. The seed is stored with
 // the generated values so a restart does not silently re-roll them.
 type MVPConfig struct {
@@ -25,6 +35,15 @@ type MVPConfig struct {
 	DomainDailyDistillLimits  map[string]int `json:"domain_daily_distill_limits"`
 	CircuitBreakerPct         float64        `json:"circuit_breaker_failure_rate"`
 	AutoPublishEnabled        bool           `json:"auto_publish_enabled"`
+	// R-08 same-session auto-publish circuit breaker. A rolling window counts
+	// bad distillation outcomes (open conflict, rejected, detector error,
+	// duplicate hit); reaching the threshold opens the breaker for the session
+	// for the cooldown period. Clean auto-publish candidates neither count nor
+	// reset the window.
+	AutoPublishBreakerEnabled         bool `json:"auto_publish_breaker_enabled"`
+	AutoPublishBreakerThreshold       int  `json:"auto_publish_breaker_threshold"`
+	AutoPublishBreakerWindowMinutes   int  `json:"auto_publish_breaker_window_minutes"`
+	AutoPublishBreakerCooldownMinutes int  `json:"auto_publish_breaker_cooldown_minutes"`
 	// Wiki-Hint narrow exception (Owner 2026-12-23): default on, only non-citable
 	// Wiki summary hints are injected; search remains agent-initiated.
 	WikiHintEnabled      bool `json:"wiki_hint_enabled"`
@@ -52,25 +71,29 @@ func GenerateMVPConfig(seed int64) MVPConfig {
 		sv, sb = sv*scale, sb*scale
 	}
 	return MVPConfig{
-		Seed:                      seed,
-		SearchVector:              round3(sv),
-		SearchBM25:                round3(sb),
-		SearchActivation:          round3(1 - round3(sv) - round3(sb)),
-		ConfidencePublish:         round3(0.55 + r.Float64()*0.30),
-		ObservationHours:          1 + r.IntN(72),
-		MergeWindowSec:            30 + r.IntN(271),
-		DailyDistillLimit:         20 + r.IntN(181),
-		DailyTokenLimit:           0,
-		ProjectDailyDistillLimits: map[string]int{},
-		DomainDailyDistillLimits:  map[string]int{},
-		CircuitBreakerPct:         round3(0.15 + r.Float64()*0.30),
-		AutoPublishEnabled:        true,
-		WikiHintEnabled:           true,
-		WikiHintLimit:             3,
-		WikiHintSummaryChars:      120,
-		ReusableMinConfidence:     0.7,
-		HybridDefaultValidDays:    30,
-		M1ConfigVersion:           1,
+		Seed:                              seed,
+		SearchVector:                      round3(sv),
+		SearchBM25:                        round3(sb),
+		SearchActivation:                  round3(1 - round3(sv) - round3(sb)),
+		ConfidencePublish:                 round3(0.55 + r.Float64()*0.30),
+		ObservationHours:                  1 + r.IntN(72),
+		MergeWindowSec:                    30 + r.IntN(271),
+		DailyDistillLimit:                 20 + r.IntN(181),
+		DailyTokenLimit:                   0,
+		ProjectDailyDistillLimits:         map[string]int{},
+		DomainDailyDistillLimits:          map[string]int{},
+		CircuitBreakerPct:                 round3(0.15 + r.Float64()*0.30),
+		AutoPublishEnabled:                true,
+		AutoPublishBreakerEnabled:         true,
+		AutoPublishBreakerThreshold:       DefaultAutoPublishBreakerThreshold,
+		AutoPublishBreakerWindowMinutes:   DefaultAutoPublishBreakerWindowMinutes,
+		AutoPublishBreakerCooldownMinutes: DefaultAutoPublishBreakerCooldownMinutes,
+		WikiHintEnabled:                   true,
+		WikiHintLimit:                     3,
+		WikiHintSummaryChars:              120,
+		ReusableMinConfidence:             0.7,
+		HybridDefaultValidDays:            30,
+		M1ConfigVersion:                   1,
 	}
 }
 
@@ -80,25 +103,29 @@ func round3(v float64) float64 { return float64(int64(v*1000+0.5)) / 1000 }
 // release (snapshot of the reference deployment configuration).
 func DefaultMVPConfig() MVPConfig {
 	return MVPConfig{
-		Seed:                      7525682805043780142,
-		SearchVector:              0.411,
-		SearchBM25:                0.393,
-		SearchActivation:          0.196,
-		ConfidencePublish:         0.6,
-		ObservationHours:          1,
-		MergeWindowSec:            600,
-		DailyDistillLimit:         160,
-		DailyTokenLimit:           0,
-		ProjectDailyDistillLimits: map[string]int{},
-		DomainDailyDistillLimits:  map[string]int{},
-		CircuitBreakerPct:         0.5,
-		AutoPublishEnabled:        true,
-		WikiHintEnabled:           true,
-		WikiHintLimit:             3,
-		WikiHintSummaryChars:      120,
-		ReusableMinConfidence:     0.7,
-		HybridDefaultValidDays:    30,
-		M1ConfigVersion:           1,
+		Seed:                              7525682805043780142,
+		SearchVector:                      0.411,
+		SearchBM25:                        0.393,
+		SearchActivation:                  0.196,
+		ConfidencePublish:                 0.6,
+		ObservationHours:                  1,
+		MergeWindowSec:                    600,
+		DailyDistillLimit:                 160,
+		DailyTokenLimit:                   0,
+		ProjectDailyDistillLimits:         map[string]int{},
+		DomainDailyDistillLimits:          map[string]int{},
+		CircuitBreakerPct:                 0.5,
+		AutoPublishEnabled:                true,
+		AutoPublishBreakerEnabled:         true,
+		AutoPublishBreakerThreshold:       DefaultAutoPublishBreakerThreshold,
+		AutoPublishBreakerWindowMinutes:   DefaultAutoPublishBreakerWindowMinutes,
+		AutoPublishBreakerCooldownMinutes: DefaultAutoPublishBreakerCooldownMinutes,
+		WikiHintEnabled:                   true,
+		WikiHintLimit:                     3,
+		WikiHintSummaryChars:              120,
+		ReusableMinConfidence:             0.7,
+		HybridDefaultValidDays:            30,
+		M1ConfigVersion:                   1,
 	}
 }
 
@@ -126,6 +153,15 @@ func (c MVPConfig) Validate() error {
 	}
 	if c.CircuitBreakerPct <= 0 || c.CircuitBreakerPct > 1 {
 		return fmt.Errorf("circuit_breaker_failure_rate must be in (0,1]")
+	}
+	if c.AutoPublishBreakerThreshold < 1 || c.AutoPublishBreakerThreshold > 100 {
+		return fmt.Errorf("auto_publish_breaker_threshold must be in [1,100]")
+	}
+	if c.AutoPublishBreakerWindowMinutes < 1 || c.AutoPublishBreakerWindowMinutes > 1440 {
+		return fmt.Errorf("auto_publish_breaker_window_minutes must be in [1,1440]")
+	}
+	if c.AutoPublishBreakerCooldownMinutes < 1 || c.AutoPublishBreakerCooldownMinutes > 1440 {
+		return fmt.Errorf("auto_publish_breaker_cooldown_minutes must be in [1,1440]")
 	}
 	if c.WikiHintLimit < 0 || c.WikiHintLimit > 50 {
 		return fmt.Errorf("wiki_hint_limit must be in [0,50]")
@@ -177,6 +213,9 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 	// limits while keeping the same configured "scale" for existing installs.
 	var rawMap map[string]json.RawMessage
 	if json.Unmarshal([]byte(raw), &rawMap) == nil {
+		// Legacy configs predate the same-session auto-publish breaker; default
+		// it on with safe thresholds while preserving explicit values.
+		applyMVPConfigBreakerDefaults(&c, rawMap)
 		// Legacy configs predate the auto-publish kill switch; default it on to
 		// preserve the previous behavior.
 		if _, ok := rawMap["auto_publish_enabled"]; !ok {
@@ -213,4 +252,35 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 		return c, err
 	}
 	return c, nil
+}
+
+// ApplyMVPConfigBreakerDefaults fills the R-08 session auto-publish breaker
+// fields with safe defaults when they are absent from raw JSON. It is used for
+// stored legacy configs (ParseMVPConfig) and legacy API clients that do not
+// send the new fields. Explicit values, including
+// auto_publish_breaker_enabled:false, are preserved.
+func ApplyMVPConfigBreakerDefaults(raw []byte, c *MVPConfig) {
+	if c == nil {
+		return
+	}
+	var rawMap map[string]json.RawMessage
+	if json.Unmarshal(raw, &rawMap) != nil {
+		return
+	}
+	applyMVPConfigBreakerDefaults(c, rawMap)
+}
+
+func applyMVPConfigBreakerDefaults(c *MVPConfig, rawMap map[string]json.RawMessage) {
+	if _, ok := rawMap["auto_publish_breaker_enabled"]; !ok {
+		c.AutoPublishBreakerEnabled = true
+	}
+	if _, ok := rawMap["auto_publish_breaker_threshold"]; !ok {
+		c.AutoPublishBreakerThreshold = DefaultAutoPublishBreakerThreshold
+	}
+	if _, ok := rawMap["auto_publish_breaker_window_minutes"]; !ok {
+		c.AutoPublishBreakerWindowMinutes = DefaultAutoPublishBreakerWindowMinutes
+	}
+	if _, ok := rawMap["auto_publish_breaker_cooldown_minutes"]; !ok {
+		c.AutoPublishBreakerCooldownMinutes = DefaultAutoPublishBreakerCooldownMinutes
+	}
 }

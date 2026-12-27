@@ -46,6 +46,18 @@ func saveWaitGapConfig(t *testing.T, s *Service, timeoutSec int) {
 	}
 }
 
+func saveSkipGapConfig(t *testing.T, s *Service) {
+	t.Helper()
+	if _, err := s.SaveDistillConsistencyConfig(context.Background(), DistillConsistencyConfig{
+		GapPolicy:           "skip",
+		GapWaitTimeoutSec:   300,
+		SessionLeaseMinutes: 10,
+		DistillMaxRetries:   3,
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func hasAuditAction(audit []domain.AuditEvent, action string, detailParts ...string) bool {
 	for _, a := range audit {
 		if a.Action != action {
@@ -231,17 +243,40 @@ func TestGapPolicyWaitTimesOutThenSkipsWithAudit(t *testing.T) {
 	}
 }
 
-func TestGapPolicySkipIsDefaultAndProcessesGapImmediately(t *testing.T) {
+// TestGapPolicyWaitIsDefaultButSkipRemainsExplicitlyAvailable pins the R-09
+// default: a fresh install waits for missing turns (soft retry without
+// consuming attempts), while an explicit skip config keeps the immediate
+// skip-and-audit behaviour.
+func TestGapPolicyWaitIsDefaultButSkipRemainsExplicitlyAvailable(t *testing.T) {
 	ctx := context.Background()
 	s, st, acl := testService(t)
 	cfg, err := s.LoadDistillConsistencyConfig(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.GapPolicy != "skip" {
-		t.Fatalf("default gap_policy = %q, want skip", cfg.GapPolicy)
+	if cfg.GapPolicy != "wait" || cfg.GapWaitTimeoutSec != 300 || cfg.SessionLeaseMinutes != 10 || cfg.DistillMaxRetries != 3 {
+		t.Fatalf("default distill consistency = %+v, want wait/300/10/3", cfg)
 	}
 	insertTestAPIKey(t, st, "key_gap_skip", acl)
+	const defaultSession = "sess-gap-default-wait"
+	defaultTask := insertDistillTaskForTest(t, st, defaultSession, 2, "key_gap_skip", acl, "pending")
+	err = s.ProcessDistillationTask(ctx, defaultTask.ID)
+	if err == nil || !scheduler.IsDeferred(err) {
+		t.Fatalf("default wait must defer a missing-turn task, got err=%v", err)
+	}
+	gotDefault, err := st.GetDistillationTask(ctx, defaultTask.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDefault.Status != "pending" || gotDefault.Attempt != 0 {
+		t.Fatalf("default wait task = %+v, want pending/attempt 0", gotDefault)
+	}
+	if all, err := st.ListAllKnowledge(ctx); err != nil || len(all) != 0 {
+		t.Fatalf("deferred default wait must not create knowledge: rows=%d err=%v", len(all), err)
+	}
+
+	// Explicitly selecting skip restores the immediate gap-processing path.
+	saveSkipGapConfig(t, s)
 	const session = "sess-gap-skip"
 	task := insertDistillTaskForTest(t, st, session, 3, "key_gap_skip", acl, "pending")
 	if err := s.ProcessDistillationTask(ctx, task.ID); err != nil {

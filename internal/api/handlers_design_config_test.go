@@ -47,6 +47,23 @@ func TestDesignConfigEndpoints(t *testing.T) {
 		t.Fatalf("invalid governance should be 400, got %d", resp.StatusCode)
 	}
 
+	// R-09 default gap policy is wait; skip remains explicitly selectable and
+	// an explicitly saved skip value is preserved.
+	status, dist := getJSONWithToken(t, ts.URL+"/api/config/distill-consistency", adminKey)
+	if status != 200 || dist["gap_policy"] != "wait" || dist["gap_wait_timeout_sec"] != float64(300) ||
+		dist["session_lease_minutes"] != float64(10) || dist["distill_max_retries"] != float64(3) {
+		t.Fatalf("distill consistency defaults: status=%d body=%+v", status, dist)
+	}
+	dist["gap_policy"] = "skip"
+	resp, body = postJSON(t, http.DefaultClient, ts.URL+"/api/config/distill-consistency", adminKey, dist)
+	if resp.StatusCode != 200 {
+		t.Fatalf("save explicit skip = %d: %s", resp.StatusCode, body)
+	}
+	_, dist2 := getJSONWithToken(t, ts.URL+"/api/config/distill-consistency", adminKey)
+	if dist2["gap_policy"] != "skip" {
+		t.Fatalf("explicit skip not persisted: %+v", dist2)
+	}
+
 	status, planResp := getJSONWithToken(t, ts.URL+"/api/config/wiki-plans", adminKey)
 	if status != 200 {
 		t.Fatalf("wiki-plans get = %d: %+v", status, planResp)

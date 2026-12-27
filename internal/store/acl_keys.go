@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
@@ -25,6 +26,28 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.exec(ctx, "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at", key, value, domain.Now())
 	return err
+}
+
+// ListSettingsByPrefix returns every stored setting whose key starts with
+// prefix. The prefix is matched literally in Go after a LIKE prefilter, so SQL
+// wildcard characters in the prefix cannot widen the result set.
+func (s *Store) ListSettingsByPrefix(ctx context.Context, prefix string) (map[string]string, error) {
+	rows, err := s.query(ctx, "SELECT key, value FROM settings WHERE key LIKE ? ORDER BY key", prefix+"%")
+	if err != nil {
+		return nil, fmt.Errorf("list settings by prefix %q: %w", prefix, err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(key, prefix) {
+			out[key] = value
+		}
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) CreateACL(ctx context.Context, name, description string) (domain.ACLPolicy, error) {

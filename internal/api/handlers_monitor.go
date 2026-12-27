@@ -146,6 +146,9 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	attempts, failures, open := s.Svc.GateState()
 	out["gate"] = map[string]any{"attempts": attempts, "failures": failures, "open": open, "threshold": s.Svc.MVP.CircuitBreakerPct}
 
+	// Same-session auto-publish circuit breakers (R-08).
+	out["auto_publish_breaker"] = s.Svc.SessionBreakerMonitor(ctx)
+
 	// Daily LLM distillation count/token/scope budgets (UTC day).
 	out["distill_budget"] = s.Svc.DistillBudgetStatus(ctx)
 

@@ -904,6 +904,31 @@ Content-Type: application/json
                     </div>
                   </div>
                 </fieldset>
+                <fieldset class="field">
+                  <legend class="field-label">会话自动发布断路器（R-08）</legend>
+                  <span class="field-hint">按 session 的滚动窗口统计坏事件（未决冲突 / 冲突拒绝 / 检测失败 / 重复命中）；达到阈值后该 session 后续本应自动发布的候选会暂存为 provisional 并进入人工复核，不写入索引或 Wiki，冷却结束后恢复自动发布。干净候选不计入、也不重置窗口。</span>
+                  <div class="field-grid-3">
+                    <div class="field">
+                      <label class="field-label" for="mvp-breaker-threshold">坏事件阈值 <code>auto_publish_breaker_threshold</code></label>
+                      <input id="mvp-breaker-threshold" type="number" step="1" min="1" max="100" inputmode="numeric">
+                      <span class="field-hint">滚动窗口内达到该坏事件数即打开熔断，范围 [1,100]，默认 3。</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mvp-breaker-window">统计窗口（分钟） <code>auto_publish_breaker_window_minutes</code></label>
+                      <input id="mvp-breaker-window" type="number" step="1" min="1" max="1440" inputmode="numeric">
+                      <span class="field-hint">滑动窗口长度，范围 [1,1440]，默认 60；窗口外的事件会被清理。</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mvp-breaker-cooldown">冷却时间（分钟） <code>auto_publish_breaker_cooldown_minutes</code></label>
+                      <input id="mvp-breaker-cooldown" type="number" step="1" min="1" max="1440" inputmode="numeric">
+                      <span class="field-hint">熔断持续时间，范围 [1,1440]，默认 60；冷却到期后恢复自动发布。</span>
+                    </div>
+                  </div>
+                  <div class="field-row">
+                    <label class="switch" for="mvp-breaker-enabled"><input id="mvp-breaker-enabled" type="checkbox"><span>启用会话自动发布断路器 <code>auto_publish_breaker_enabled</code></span></label>
+                    <span class="field-hint">默认开启；关闭后不统计坏事件，也不拦截自动发布。</span>
+                  </div>
+                </fieldset>
                 <p class="form-error" id="mvp-error" role="alert" hidden></p>
                 <div class="form-actions">
                   <button class="btn btn-primary" id="mvp-submit" type="submit">保存 MVP 参数</button>
@@ -1216,21 +1241,21 @@ Content-Type: application/json
               <h2 id="distill-config-title">蒸馏一致性（R-09）</h2>
               <button class="btn btn-secondary btn-sm" id="dist-reload" type="button">重新读取</button>
             </div>
-            <p class="field-hint">会话单飞、缺号策略与蒸馏重试的配置（默认 skip / 300s / 10 分钟 / 3 次）。</p>
+            <p class="field-hint">会话单飞、缺号策略与蒸馏重试的配置（默认 wait / 300s / 10 分钟 / 3 次）。</p>
             <form id="dist-form" class="form" novalidate>
               <div class="field-grid-3">
                 <div class="field">
                   <label class="field-label" for="dist-gap-policy">缺号策略 <code>gap_policy</code></label>
                   <select id="dist-gap-policy">
-                    <option value="skip">skip · 跳过并审计（默认）</option>
-                    <option value="wait">wait · 等待缺号回补（超时后跳过）</option>
+                    <option value="wait">wait · 等待缺号回补（默认；超时后跳过并审计）</option>
+                    <option value="skip">skip · 跳过缺号并审计（显式选择；立即处理）</option>
                   </select>
-                  <span class="field-hint">默认 skip；不破坏既有合并窗口语义。</span>
+                  <span class="field-hint">默认 wait：缺号时软重试等待回补，不消耗尝试次数；超时后按 skip 路径继续并写入 turn_seq_gap 审计。选择 skip 可显式恢复立即跳过，不破坏既有合并窗口语义。</span>
                 </div>
                 <div class="field">
                   <label class="field-label" for="dist-gap-wait">wait 超时（秒） <code>gap_wait_timeout_sec</code></label>
                   <input id="dist-gap-wait" type="number" step="1" min="1" max="86400" inputmode="numeric">
-                  <span class="field-hint">默认 300。</span>
+                  <span class="field-hint">默认 300；仅 wait 策略在等待缺号回补时生效。</span>
                 </div>
                 <div class="field">
                   <label class="field-label" for="dist-lease">会话租约（分钟） <code>session_lease_minutes</code></label>

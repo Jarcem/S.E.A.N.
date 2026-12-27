@@ -47,6 +47,9 @@ func rawInsertLegacyTurn(t *testing.T, st *store.Store, id, sessionID string, tu
 func TestCrossACLSessionReuseRejectedEverywhere(t *testing.T) {
 	ctx := context.Background()
 	s, st, aclA := testService(t)
+	// This flow jumps from turn 1 to turn 3 to prove same-ACL append works; pin
+	// explicit skip so the default gap-wait policy does not defer turn 3.
+	saveSkipGapConfig(t, s)
 	aclB := createSecondACL(t, st, "session-acl-b")
 	insertACLKey(t, st, "key_a", aclA)
 	insertACLKey(t, st, "key_a2", aclA)

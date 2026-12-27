@@ -87,7 +87,7 @@ type DistillConsistencyConfig struct {
 }
 
 func DefaultDistillConsistencyConfig() DistillConsistencyConfig {
-	return DistillConsistencyConfig{GapPolicy: "skip", GapWaitTimeoutSec: 300, SessionLeaseMinutes: 10, DistillMaxRetries: 3}
+	return DistillConsistencyConfig{GapPolicy: "wait", GapWaitTimeoutSec: 300, SessionLeaseMinutes: 10, DistillMaxRetries: 3}
 }
 
 func (c DistillConsistencyConfig) Validate() error {

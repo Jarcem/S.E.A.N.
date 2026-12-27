@@ -51,13 +51,32 @@ func TestDistillConsistencyConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.GapPolicy != "skip" || cfg.GapWaitTimeoutSec != 300 || cfg.SessionLeaseMinutes != 10 || cfg.DistillMaxRetries != 3 {
+	if cfg.GapPolicy != "wait" || cfg.GapWaitTimeoutSec != 300 || cfg.SessionLeaseMinutes != 10 || cfg.DistillMaxRetries != 3 {
 		t.Fatalf("unexpected distill consistency defaults: %+v", cfg)
 	}
-	cfg.GapPolicy = "wait"
+	// Existing stored configs keep their stored gap_policy (an install that
+	// explicitly saved skip must not silently switch to wait on upgrade).
+	if err := s.St.SetSetting(ctx, distillConsistencyConfigSetting, `{"gap_policy":"skip","gap_wait_timeout_sec":120,"session_lease_minutes":10,"distill_max_retries":3}`); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.LoadDistillConsistencyConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.GapPolicy != "skip" || loaded.GapWaitTimeoutSec != 120 {
+		t.Fatalf("stored skip config was not preserved: %+v", loaded)
+	}
+	cfg.GapPolicy = "skip"
 	cfg.SessionLeaseMinutes = 20
 	if _, err := s.SaveDistillConsistencyConfig(ctx, cfg, "test"); err != nil {
 		t.Fatal(err)
+	}
+	loaded, err = s.LoadDistillConsistencyConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.GapPolicy != "skip" || loaded.SessionLeaseMinutes != 20 {
+		t.Fatalf("explicit skip config was not persisted: %+v", loaded)
 	}
 	cfg.GapPolicy = "bogus"
 	if err := cfg.Validate(); err == nil {

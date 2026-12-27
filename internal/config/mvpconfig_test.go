@@ -22,7 +22,7 @@ func TestParseLegacyTokenBudgetMigratesToDistillLimit(t *testing.T) {
 	}
 	// New configs stay unchanged and zero means unlimited.
 	var zero MVPConfig
-	_ = json.Unmarshal([]byte("{\"seed\":1,\"search_vector_weight\":1,\"search_bm25_weight\":0,\"search_activation_weight\":0,\"confidence_publish_threshold\":0.5,\"circuit_breaker_failure_rate\":0.2,\"version\":1,\"daily_distill_limit\":0}"), &zero)
+	_ = json.Unmarshal([]byte("{\"seed\":1,\"search_vector_weight\":1,\"search_bm25_weight\":0,\"search_activation_weight\":0,\"confidence_publish_threshold\":0.5,\"circuit_breaker_failure_rate\":0.2,\"version\":1,\"daily_distill_limit\":0,\"auto_publish_breaker_enabled\":true,\"auto_publish_breaker_threshold\":3,\"auto_publish_breaker_window_minutes\":60,\"auto_publish_breaker_cooldown_minutes\":60}"), &zero)
 	if err := zero.Validate(); err != nil {
 		t.Fatalf("zero distill limit (unlimited) should validate: %v", err)
 	}
@@ -49,6 +49,9 @@ func TestGenerateMVPConfigDeterministicAndValid(t *testing.T) {
 	}
 	if !a.AutoPublishEnabled {
 		t.Fatal("auto-publish should default enabled")
+	}
+	if !a.AutoPublishBreakerEnabled || a.AutoPublishBreakerThreshold != 3 || a.AutoPublishBreakerWindowMinutes != 60 || a.AutoPublishBreakerCooldownMinutes != 60 {
+		t.Fatalf("generated config breaker defaults = %+v", a)
 	}
 	if c := GenerateMVPConfig(20261222); reflect.DeepEqual(c, a) {
 		t.Fatal("different seed unexpectedly produced identical config")
@@ -134,7 +137,82 @@ func TestDefaultMVPConfigIsValid(t *testing.T) {
 	if !c.AutoPublishEnabled || c.ConfidencePublish != 0.6 || c.ObservationHours != 1 || c.MergeWindowSec != 600 || c.DailyDistillLimit != 160 || c.CircuitBreakerPct != 0.5 {
 		t.Fatalf("unexpected default values: %+v", c)
 	}
+	if !c.AutoPublishBreakerEnabled || c.AutoPublishBreakerThreshold != 3 || c.AutoPublishBreakerWindowMinutes != 60 || c.AutoPublishBreakerCooldownMinutes != 60 {
+		t.Fatalf("unexpected default auto-publish breaker values: %+v", c)
+	}
 	if c.JSON() == "" {
 		t.Fatal("empty JSON")
+	}
+}
+
+func TestMVPConfigAutoPublishBreakerDefaultsAndLegacy(t *testing.T) {
+	// Stored configs written before the breaker existed lack all four fields.
+	legacy := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"version":1}`
+	c, err := ParseMVPConfig(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.AutoPublishBreakerEnabled || c.AutoPublishBreakerThreshold != 3 || c.AutoPublishBreakerWindowMinutes != 60 || c.AutoPublishBreakerCooldownMinutes != 60 {
+		t.Fatalf("legacy config breaker defaults = %+v", c)
+	}
+
+	// Explicit values are preserved, including an explicit disable.
+	explicit := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"auto_publish_breaker_enabled":false,"auto_publish_breaker_threshold":5,"auto_publish_breaker_window_minutes":15,"auto_publish_breaker_cooldown_minutes":30,"version":1}`
+	c, err = ParseMVPConfig(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AutoPublishBreakerEnabled || c.AutoPublishBreakerThreshold != 5 || c.AutoPublishBreakerWindowMinutes != 15 || c.AutoPublishBreakerCooldownMinutes != 30 {
+		t.Fatalf("explicit breaker values not preserved: %+v", c)
+	}
+	out := c.JSON()
+	for _, want := range []string{`"auto_publish_breaker_enabled":false`, `"auto_publish_breaker_threshold":5`, `"auto_publish_breaker_window_minutes":15`, `"auto_publish_breaker_cooldown_minutes":30`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("serialized breaker config missing %s: %s", want, out)
+		}
+	}
+
+	// A partially updated payload overrides only the fields it sends.
+	partial := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"auto_publish_breaker_cooldown_minutes":10,"version":1}`
+	c, err = ParseMVPConfig(partial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.AutoPublishBreakerEnabled || c.AutoPublishBreakerThreshold != 3 || c.AutoPublishBreakerWindowMinutes != 60 || c.AutoPublishBreakerCooldownMinutes != 10 {
+		t.Fatalf("partial breaker defaults = %+v", c)
+	}
+
+	// The API handler decodes straight into MVPConfig then applies the same
+	// legacy defaults, so an older client payload remains valid.
+	var in MVPConfig
+	if err := json.Unmarshal([]byte(legacy), &in); err != nil {
+		t.Fatal(err)
+	}
+	ApplyMVPConfigBreakerDefaults([]byte(legacy), &in)
+	if !in.AutoPublishBreakerEnabled || in.AutoPublishBreakerThreshold != 3 || in.AutoPublishBreakerWindowMinutes != 60 || in.AutoPublishBreakerCooldownMinutes != 60 {
+		t.Fatalf("API legacy breaker defaults = %+v", in)
+	}
+	if err := in.Validate(); err != nil {
+		t.Fatalf("legacy API payload should validate after defaults: %v", err)
+	}
+}
+
+func TestMVPConfigRejectsInvalidAutoPublishBreaker(t *testing.T) {
+	cases := []string{
+		`{"auto_publish_breaker_threshold":0}`,
+		`{"auto_publish_breaker_threshold":101}`,
+		`{"auto_publish_breaker_window_minutes":0}`,
+		`{"auto_publish_breaker_window_minutes":1441}`,
+		`{"auto_publish_breaker_cooldown_minutes":0}`,
+		`{"auto_publish_breaker_cooldown_minutes":1441}`,
+	}
+	for _, raw := range cases {
+		c := DefaultMVPConfig()
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("expected invalid breaker config to fail validation: %s", raw)
+		}
 	}
 }

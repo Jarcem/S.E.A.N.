@@ -29,11 +29,15 @@ type UsageStats struct {
 // dashboard, computed over the same window as UsageStats. Rates are derived by
 // the caller so empty denominators stay null.
 //
-// Attribution is approximate: search_event does not yet record hint_id, so
-// hint→search and hint→adoption are inferred from same-session, time-ordered
-// events rather than an exact hint→search→feedback link. See
-// wiki_hint_turn_coverage, hint_to_search_rate and hint_to_adoption_rate in the
-// design spec (2026-12-23).
+// Attribution is exact-first: a search_event carrying hint_id links to the
+// matching wiki_hint_event (same session when the hint has a session). The
+// exact chain is hint_id -> search_event.id -> search_feedback adopted, and is
+// used for hint→search and hint→adoption whenever the hint event has at least
+// one linked search. Only hint events with no exact link fall back to the
+// same-session, 30-minute lookahead approximation. ExactAttributedTurns and
+// ApproxFallbackTurns partition HintedTurns so dashboards can state whether the
+// rates are exact, mixed or approximate. See wiki_hint_turn_coverage,
+// hint_to_search_rate and hint_to_adoption_rate in the design spec (2026-12-23).
 type WikiHintStats struct {
 	SearchLookaheadMinutes int
 
@@ -41,8 +45,14 @@ type WikiHintStats struct {
 	HintEvents            int // wiki_hint_event rows in the window
 	HintedTurns           int // distinct non-empty (session_id, turn_id) with a hint event
 	HintExposureCount     int // sum of hint_count across hint events
-	HintedTurnsWithSearch int // hinted turns with a same-session search_event in [hint, hint+lookahead]
-	HintAdoptedExposures  int // hint-exposed knowledge_ids later adopted in the same session
+	HintedTurnsWithSearch int // hinted turns attributed to a search (exact first, fallback otherwise)
+	HintAdoptedExposures  int // hint-exposed knowledge_ids adopted via exact chain or same-session fallback
 	AdoptedKnowledge      int // distinct knowledge adopted via feedback in the window
 	ActiveKnowledge       int // knowledge rows with status='active' (current, not windowed)
+
+	// Attribution observability.
+	HintIDLinkedSearches int    // in-window search_event rows with hint_id linked to an existing session-compatible hint event
+	ExactAttributedTurns int    // hinted turns with at least one exact hint_id -> search_event link
+	ApproxFallbackTurns  int    // hinted turns without any exact link, evaluated by the same-session lookahead fallback
+	AttributionMode      string // none | exact | mixed | approximate
 }

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "artifact": "usage-baseline-20261222",
+  "status": "provisional",
+  "provisional": true,
+  "source_of_truth": "Copied from the documented provisional baseline in the AUC design; this file was not produced by re-querying production and must not be treated as evidence of organic usage or SNN value.",
+  "snapshot_at": "2026-12-22T04:47:00Z",
+  "window_days": 30,
+  "window_since": "2026-11-22T04:47:00Z",
+  "window_until": "2026-12-22T04:47:00Z",
+  "window_note": "Provisional 30-day AUC usage window ending at snapshot_at (2026-12-22T04:47:00Z). Production data was sparse at snapshot time: the only search row is one smoke test with an empty session_id, and the only feedback row is one smoke feedback row. Organic searches/feedback (excluding smoke-*/selftest*/eval-* and treating the smoke search as non-organic) are zero; rates that need organic search are therefore 0.0, not a claim about steady-state usage.",
+  "window": {
+    "window_days": 30,
+    "since": "2026-11-22T04:47:00Z",
+    "until": "2026-12-22T04:47:00Z",
+    "note": "Inclusive lower bound, snapshot_at upper bound."
+  },
+  "exclusion_rule": "case-insensitive prefix exclusion: smoke-*, selftest*, eval-*",
+  "excluded_session_prefixes": ["smoke-", "selftest", "eval-"],
+  "sessions_with_turn": 6,
+  "turn_conclusions": 16,
+  "searches": 1,
+  "searches_smoke": 1,
+  "searches_with_session": 0,
+  "searches_without_session": 1,
+  "organic_searches": 0,
+  "search_task_coverage": 0.0,
+  "search_calls_per_turn": 0.0,
+  "organic_search_calls_per_turn": 0.0,
+  "search_calls_per_turn_note": "Organic value: the single smoke-row search is excluded from organic search calls; raw 1/16 is not used as a baseline production number.",
+  "feedback_searches": 1,
+  "feedback_smoke": 1,
+  "feedback_organic": 0,
+  "search_breakdown": {
+    "total_rows": 1,
+    "smoke_rows": 1,
+    "empty_session_smoke_rows": 1,
+    "organic_rows": 0
+  },
+  "feedback_breakdown": {
+    "total_rows": 1,
+    "smoke_rows": 1,
+    "organic_rows": 0
+  },
+  "legacy_reference": {
+    "provisional": true,
+    "legacy": true,
+    "label": "Legacy reference from the AUC design (12/32 = 0.375); not recomputed from this snapshot and not a production claim.",
+    "searches_with_session": 12,
+    "turn_conclusions": 32,
+    "search_task_coverage": 0.375,
+    "fraction": "12/32"
+  },
+  "legacy_reference_note": "The legacy reference is 12/32 = 0.375 (search_task_coverage). It is retained only as historical context and is clearly separate from the provisional snapshot above.",
+  "legacy_reference_search_task_coverage": 0.375,
+  "source": {
+    "design": "AUC usage baseline design (provisional baseline documented for snapshot_at 2026-12-22T04:47:00Z).",
+    "design_path": "External AUC design document (not vendored in this repository checkout); provisional baseline section for snapshot_at 2026-12-22T04:47:00Z.",
+    "sql_note": "Values correspond to the AUC usage dashboard fields (GET /api/admin/monitor usage.*) over a 30-day window ending at snapshot_at, excluding session ids matching smoke-*/selftest*/eval-* case-insensitively. search_task_coverage = sessions_with_search_and_turn / sessions_with_turn (0/6 = 0.0); organic search_calls_per_turn = organic searches / turn_conclusions (0/16 = 0.0). Raw searches = 1 (smoke, empty session_id), searches_with_session = 0, feedback_searches = 1 (smoke). Reference implementation: internal/store/usage.go (Store.UsageStats) and internal/domain/usage.go (ExcludedSessionPrefixes).",
+    "reproduce_sql": [
+      "SELECT COUNT(DISTINCT session_id) FROM turn_conclusion WHERE created_at >= :since AND session_id <> '' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'eval-%';",
+      "SELECT COUNT(*) FROM turn_conclusion WHERE created_at >= :since AND LOWER(COALESCE(session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'eval-%';",
+      "SELECT COUNT(*) FROM search_event WHERE created_at >= :since AND LOWER(COALESCE(session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'eval-%';",
+      "SELECT COUNT(*) FROM search_event WHERE created_at >= :since AND session_id <> '' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(session_id,'')) NOT LIKE 'eval-%';",
+      "SELECT COUNT(DISTINCT e.session_id) FROM search_event e JOIN turn_conclusion t ON t.session_id = e.session_id WHERE e.session_id <> '' AND e.created_at >= :since AND t.created_at >= :since AND LOWER(COALESCE(e.session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(e.session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(e.session_id,'')) NOT LIKE 'eval-%' AND LOWER(COALESCE(t.session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(t.session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(t.session_id,'')) NOT LIKE 'eval-%';",
+      "SELECT COUNT(DISTINCT sf.search_id) FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id WHERE e.created_at >= :since AND LOWER(COALESCE(e.session_id,'')) NOT LIKE 'smoke-%' AND LOWER(COALESCE(e.session_id,'')) NOT LIKE 'selftest%' AND LOWER(COALESCE(e.session_id,'')) NOT LIKE 'eval-%';"
+    ]
+  }
+}

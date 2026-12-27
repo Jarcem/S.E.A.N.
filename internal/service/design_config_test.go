@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"testing"
 )
 
@@ -99,9 +100,17 @@ func TestTaxonomyReplanConfig(t *testing.T) {
 	if _, err := s.SaveTaxonomyReplanConfig(ctx, cfg, "test"); err != nil {
 		t.Fatal(err)
 	}
-	cfg.SNNRelatednessWeight = 2
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected invalid snn_relatedness_weight error")
+	for _, bad := range []float64{2, -0.1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		cfg.SNNRelatednessWeight = bad
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("expected invalid snn_relatedness_weight error for %v", bad)
+		}
+	}
+	for _, good := range []float64{0, 0.25, 1} {
+		cfg.SNNRelatednessWeight = good
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("snn_relatedness_weight %v rejected: %v", good, err)
+		}
 	}
 }
 

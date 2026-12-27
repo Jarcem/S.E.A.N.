@@ -223,4 +223,169 @@ func TestWikiHintStats(t *testing.T) {
 	if wh.SearchLookaheadMinutes != 30 {
 		t.Errorf("lookahead = %d, want 30", wh.SearchLookaheadMinutes)
 	}
+	// Searches in this fixture carry no hint_id: all hinted turns use the
+	// approximate same-session fallback.
+	if wh.HintIDLinkedSearches != 0 || wh.ExactAttributedTurns != 0 || wh.ApproxFallbackTurns != 3 || wh.AttributionMode != "approximate" {
+		t.Errorf("fallback attribution = linked=%d exact=%d approx=%d mode=%q", wh.HintIDLinkedSearches, wh.ExactAttributedTurns, wh.ApproxFallbackTurns, wh.AttributionMode)
+	}
+}
+
+func TestSearchEventTraceFieldsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	st := openStatsTestStore(t)
+	want := domain.SearchEvent{
+		ID: "srch_trace", SessionID: "sess-trace", APIKeyID: "key", ProjectID: "p", KnowledgeDomain: "d",
+		HintID: "hint_trace", ContractVersion: "1", EntrySource: "http",
+		ActivationEnabled: true, ResultCount: 1, ActivationOnlyCount: 1,
+		Results: `[{"knowledge_id":"k1","activation_only":true}]`, CreatedAt: domain.Now(),
+	}
+	if err := st.InsertSearchEvent(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetSearchEvent(ctx, want.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HintID != "hint_trace" || got.ContractVersion != "1" || got.EntrySource != "http" {
+		t.Fatalf("trace fields = hint_id=%q contract_version=%q entry_source=%q", got.HintID, got.ContractVersion, got.EntrySource)
+	}
+	// Existing rows written before the trace columns keep their previous shape
+	// when the new fields are not set (defaults are empty strings).
+	if err := st.InsertSearchEvent(ctx, domain.SearchEvent{ID: "srch_no_trace", SessionID: "s", CreatedAt: domain.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := st.GetSearchEvent(ctx, "srch_no_trace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.HintID != "" || plain.ContractVersion != "" || plain.EntrySource != "" {
+		t.Fatalf("default trace fields should be empty: %+v", plain)
+	}
+}
+
+func TestWikiHintStatsExactAttribution(t *testing.T) {
+	ctx := context.Background()
+	st := openStatsTestStore(t)
+	base := time.Now().UTC()
+	at := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339Nano) }
+	since := base.AddDate(0, 0, -30).Format(time.RFC3339)
+
+	for _, id := range []string{"k1", "k2", "k3", "k4"} {
+		k := domain.Knowledge{
+			ID: id, NodeID: id, Title: id, Summary: "summary " + id,
+			ProjectID: "p1", KnowledgeDomain: "d1", ACLPolicyID: "acl",
+			Status: "active", Confidence: 0.9, SourceType: "manual", Version: 1,
+			CreatedAt: at(-72 * time.Hour), UpdatedAt: at(-72 * time.Hour),
+		}
+		if err := st.SaveKnowledgeBundle(ctx, k, nil, nil, "test"); err != nil {
+			t.Fatalf("seed knowledge %s: %v", id, err)
+		}
+	}
+	addHint := func(id, session, turn string, d time.Duration, ids ...string) {
+		t.Helper()
+		if err := st.InsertWikiHintEvent(ctx, domain.WikiHintEvent{
+			ID: id, SessionID: session, TurnID: turn, Platform: "dsh",
+			Query: "q", Hints: hintJSON(t, ids...), HintCount: len(ids), CreatedAt: at(d),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addHint("hint_exact", "sA", "t1", -2*time.Hour, "k1", "k2")
+	addHint("hint_fallback", "sA", "t2", -time.Hour, "k3")
+	addHint("hint_none", "sB", "t3", -time.Hour, "k4")
+
+	addSearch := func(id, session, hintID string, d time.Duration) {
+		t.Helper()
+		if err := st.InsertSearchEvent(ctx, domain.SearchEvent{
+			ID: id, SessionID: session, APIKeyID: "key", HintID: hintID,
+			ResultCount: 1, Results: "[]", CreatedAt: at(d),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addAdopted := func(searchID, knowledgeID string, d time.Duration) {
+		t.Helper()
+		ts := at(d)
+		if err := st.ReplaceSearchFeedback(ctx, searchID, []domain.SearchFeedback{{
+			SearchID: searchID, KnowledgeID: knowledgeID, Verdict: "adopted", TaskOutcome: "success",
+			Actor: "a", CreatedAt: ts, UpdatedAt: ts,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Exact link 45 minutes after hint_exact: outside the 30-minute fallback
+	// window, so it only counts because hint_id links it exactly.
+	addSearch("srch_exact", "sA", "hint_exact", -2*time.Hour+45*time.Minute)
+	addAdopted("srch_exact", "k1", -2*time.Hour+45*time.Minute)
+	// Unlinked same-session search 10 minutes after hint_exact adopts k2. The
+	// exact-linked hint must NOT use fallback, so k2 is not a hint→adoption hit.
+	addSearch("srch_unlinked", "sA", "", -2*time.Hour+10*time.Minute)
+	addAdopted("srch_unlinked", "k2", -2*time.Hour+10*time.Minute)
+	// Wrong-session search claiming hint_fallback is ignored for exact links.
+	addSearch("srch_wrong_session", "sC", "hint_fallback", -time.Hour+5*time.Minute)
+	addAdopted("srch_wrong_session", "k3", -time.Hour+5*time.Minute)
+	// No exact link for hint_fallback: same-session search 10 minutes later is
+	// attributed by the 30-minute fallback (search + adoption).
+	addSearch("srch_fallback", "sA", "", -time.Hour+10*time.Minute)
+	addAdopted("srch_fallback", "k3", -time.Hour+10*time.Minute)
+
+	wh, err := st.WikiHintStats(ctx, since, DefaultHintSearchLookahead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wh.HintEvents != 3 || wh.HintedTurns != 3 || wh.HintExposureCount != 4 {
+		t.Fatalf("exposure counts = %+v", wh)
+	}
+	if wh.HintIDLinkedSearches != 1 {
+		t.Fatalf("hint_id linked searches = %d, want 1", wh.HintIDLinkedSearches)
+	}
+	if wh.ExactAttributedTurns != 1 || wh.ApproxFallbackTurns != 2 {
+		t.Fatalf("attribution turns exact=%d approx=%d, want 1/2", wh.ExactAttributedTurns, wh.ApproxFallbackTurns)
+	}
+	if wh.AttributionMode != "mixed" {
+		t.Fatalf("attribution mode = %q, want mixed", wh.AttributionMode)
+	}
+	if wh.HintedTurnsWithSearch != 2 {
+		t.Fatalf("hinted turns with search = %d, want 2 (t1 exact, t2 fallback)", wh.HintedTurnsWithSearch)
+	}
+	// k1 exact adoption + k3 fallback adoption; k2 is not attributed through the
+	// unlinked same-session search because hint_exact has an exact chain.
+	if wh.HintAdoptedExposures != 2 {
+		t.Fatalf("hint adopted exposures = %d, want 2 (k1 exact, k3 fallback)", wh.HintAdoptedExposures)
+	}
+	if wh.AdoptedKnowledge != 3 {
+		t.Fatalf("adopted knowledge = %d, want 3 (k1,k2,k3)", wh.AdoptedKnowledge)
+	}
+	if wh.ActiveKnowledge != 4 {
+		t.Fatalf("active knowledge = %d, want 4", wh.ActiveKnowledge)
+	}
+}
+
+func TestWikiHintStatsExactMode(t *testing.T) {
+	ctx := context.Background()
+	st := openStatsTestStore(t)
+	base := time.Now().UTC()
+	at := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339Nano) }
+	since := base.AddDate(0, 0, -30).Format(time.RFC3339)
+	k := domain.Knowledge{ID: "k1", NodeID: "k1", Title: "k1", Summary: "summary", ProjectID: "p1", KnowledgeDomain: "d1", ACLPolicyID: "acl", Status: "active", Confidence: 0.9, SourceType: "manual", Version: 1, CreatedAt: at(-time.Hour), UpdatedAt: at(-time.Hour)}
+	if err := st.SaveKnowledgeBundle(ctx, k, nil, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertWikiHintEvent(ctx, domain.WikiHintEvent{ID: "hint_only", SessionID: "s1", TurnID: "t1", Hints: hintJSON(t, "k1"), HintCount: 1, CreatedAt: at(-2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertSearchEvent(ctx, domain.SearchEvent{ID: "srch_linked", SessionID: "s1", HintID: "hint_only", ResultCount: 1, Results: "[]", CreatedAt: at(-90 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	wh, err := st.WikiHintStats(ctx, since, DefaultHintSearchLookahead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wh.ExactAttributedTurns != 1 || wh.ApproxFallbackTurns != 0 || wh.AttributionMode != "exact" {
+		t.Fatalf("exact attribution = exact %d approx %d mode %q, want 1/0/exact", wh.ExactAttributedTurns, wh.ApproxFallbackTurns, wh.AttributionMode)
+	}
+	if wh.HintedTurnsWithSearch != 1 || wh.HintIDLinkedSearches != 1 {
+		t.Fatalf("exact search counts = turns %d linked %d, want 1/1", wh.HintedTurnsWithSearch, wh.HintIDLinkedSearches)
+	}
 }

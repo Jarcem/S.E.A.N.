@@ -7,8 +7,19 @@ import (
 	"time"
 )
 
+// Agent HTTP rate limits: dedicated fixed-window per-IP budgets (E4291/429)
+// for the agent search, recall and wiki-hint entrypoints. They are independent
+// per endpoint, and /api/agent/selftest and /api/agent/turn are deliberately
+// not rate-limited. Documented here as the single source of truth.
+const (
+	AgentSearchRateLimitPerMinute   = 120
+	AgentRecallRateLimitPerMinute   = 120
+	AgentWikiHintRateLimitPerMinute = 240
+	AgentRateLimitWindow            = time.Minute
+)
+
 // ipLimiter is a minimal fixed-window per-IP rate limiter used to protect the
-// most sensitive endpoints (login and import).
+// most sensitive endpoints (login and import) and the agent HTTP entrypoints.
 type ipLimiter struct {
 	mu     sync.Mutex
 	max    int

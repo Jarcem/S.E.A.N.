@@ -178,6 +178,18 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	if opts.TopK > 50 {
 		opts.TopK = 50
 	}
+	opts.HintID = strings.TrimSpace(opts.HintID)
+	opts.EntrySource = strings.TrimSpace(opts.EntrySource)
+	opts.ContractVersion = strings.TrimSpace(opts.ContractVersion)
+	if opts.ContractVersion == "" {
+		opts.ContractVersion = "1"
+	}
+	// An optional hint_id must reference an existing hint event and (when the
+	// hint recorded a session) the same session; it never gates searches that
+	// omit hint_id.
+	if err := s.validateSearchHint(ctx, opts.HintID, opts.SessionID); err != nil {
+		return nil, err
+	}
 	// Online A/B: when an experiment is active, the server deterministically
 	// assigns the arm and overrides activation_enabled; callers cannot self-select.
 	if exp, err := s.LoadSearchExperiment(ctx); err == nil {

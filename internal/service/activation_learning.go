@@ -59,7 +59,7 @@ func hebbianPairKey(src, dst string) string { return src + "\x1f" + dst }
 // versioned snapshot. It is scheduled periodically by the scheduler.
 func (s *Service) RunActivationMaintenance(ctx context.Context) (map[string]int, error) {
 	now := time.Now().UTC()
-	summary := map[string]int{"learned": 0, "decayed": 0, "traces_pruned": 0}
+	summary := map[string]int{"learned": 0, "decayed": 0, "traces_pruned": 0, "explicit_links_pruned": 0}
 	pending, err := s.St.ListPendingActivationCooccurrences(ctx, 500)
 	if err != nil {
 		return summary, err
@@ -151,6 +151,14 @@ func (s *Service) RunActivationMaintenance(ctx context.Context) (map[string]int,
 	cutoffTrace := now.Add(-activationTraceTTL).Format(time.RFC3339Nano)
 	if n, err := s.St.DeleteActivationTracesBefore(ctx, cutoffTrace); err == nil {
 		summary["traces_pruned"] = int(n)
+	}
+	// SNN-V2 legacy repair: explicitly linked edges written before the caps
+	// were enforced are pruned across the whole graph so the health check can
+	// return to zero violations without manual intervention.
+	if n, err := s.PruneLegacyExplicitLinkCaps(ctx); err != nil {
+		return summary, err
+	} else {
+		summary["explicit_links_pruned"] = n
 	}
 	return summary, nil
 }

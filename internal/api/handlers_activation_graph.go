@@ -97,10 +97,22 @@ func (s *Server) handleListKnowledgeLinks(w http.ResponseWriter, r *http.Request
 // --- SNN-V2 graph health / A/B precheck -------------------------------------
 
 func (s *Server) handleActivationGraphHealth(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	pruned := 0
+	// POST runs the legacy explicit-link cap prune first so maintenance can be
+	// triggered from graph-health; GET remains a read-only report.
+	if r.Method == http.MethodPost {
+		n, err := s.Svc.PruneLegacyExplicitLinkCaps(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		pruned = n
+	}
 	report, err := s.Svc.ActivationGraphHealth(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	report.PrunedExplicitLinks = pruned
 	writeJSON(w, 200, report)
 }

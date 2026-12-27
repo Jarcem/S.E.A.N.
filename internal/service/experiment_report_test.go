@@ -119,8 +119,20 @@ func TestExperimentReportMetricsWarningsAndBoostrapDeterminism(t *testing.T) {
 	if rep.SampleSufficiency.MinFeedbackSearchesPerArm != 50 || rep.SampleSufficiency.OnSufficient || rep.SampleSufficiency.OffSufficient || rep.SampleSufficiency.Sufficient {
 		t.Fatalf("sample sufficiency = %+v", rep.SampleSufficiency)
 	}
-	if len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "insufficient_sample") || strings.Contains(strings.Join(rep.Warnings, ""), "no_exposure") {
+	joinedWarnings := strings.Join(rep.Warnings, " | ")
+	if len(rep.Warnings) != 2 || !strings.Contains(joinedWarnings, "insufficient_sample") || !strings.Contains(joinedWarnings, "duration_insufficient") || strings.Contains(joinedWarnings, "no_exposure") {
 		t.Fatalf("warnings = %v", rep.Warnings)
+	}
+	// No config is stored for exp, all events are hash-assigned and there is no
+	// configured scope, so randomization/scope validation must not warn.
+	if !rep.RandomizationValid || rep.OutOfScopeCount != 0 || rep.ScopeValid != true || rep.ConfigFound {
+		t.Fatalf("validation flags = randomization=%v out_of_scope=%d scope_valid=%v config_found=%v", rep.RandomizationValid, rep.OutOfScopeCount, rep.ScopeValid, rep.ConfigFound)
+	}
+	if rep.DurationSufficient || rep.DurationDays >= 0.01 || rep.MinDurationDays != 14 || rep.FirstEventAt == "" || rep.LastEventAt == "" {
+		t.Fatalf("duration = days=%v sufficient=%v min=%d first=%q last=%q, want observed short duration", rep.DurationDays, rep.DurationSufficient, rep.MinDurationDays, rep.FirstEventAt, rep.LastEventAt)
+	}
+	if !rep.Arms["on"].RandomizationValid || rep.Arms["on"].AssignmentSourceCounts["hash"] != 4 || rep.Arms["on"].AssignmentSourceCounts["manual"] != 0 {
+		t.Fatalf("on assignment validation = %+v counts=%v", rep.Arms["on"], rep.Arms["on"].AssignmentSourceCounts)
 	}
 
 	// Deterministic CI across repeated calls.
@@ -186,6 +198,16 @@ func TestExperimentReportSufficientSampleAndDeterministicCI(t *testing.T) {
 	ctx := context.Background()
 	s, st, _ := testService(t)
 	exp := "exp-suff"
+	// Configure a >=14-day experiment window so the duration validation is
+	// sufficient and the only potential warnings remain sample/exposure.
+	now := time.Now().UTC()
+	if _, err := s.SaveSearchExperiment(ctx, SearchExperiment{
+		ID: exp, Enabled: false, Ratio: 0.5, Salt: "s",
+		StartAt: now.Add(-30 * 24 * time.Hour).Format(time.RFC3339),
+		EndAt:   now.Format(time.RFC3339),
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
 	// 50 feedback searches per arm; on arm all adopted, off arm all unused.
 	for i := 0; i < 10; i++ {
 		for j := 0; j < 5; j++ {
@@ -208,6 +230,9 @@ func TestExperimentReportSufficientSampleAndDeterministicCI(t *testing.T) {
 	}
 	if len(rep.Warnings) != 0 {
 		t.Fatalf("warnings = %v, want none", rep.Warnings)
+	}
+	if !rep.ConfigFound || !rep.DurationSufficient || math.Abs(rep.DurationDays-30) > 1e-9 || rep.DurationStartAt == "" || rep.DurationEndAt == "" {
+		t.Fatalf("configured duration = found=%v days=%v sufficient=%v start=%q end=%q", rep.ConfigFound, rep.DurationDays, rep.DurationSufficient, rep.DurationStartAt, rep.DurationEndAt)
 	}
 	if rep.IncrementalAdoptionLift == nil || *rep.IncrementalAdoptionLift != 1 {
 		t.Fatalf("lift = %v, want 1", rep.IncrementalAdoptionLift)
@@ -240,8 +265,12 @@ func TestExperimentReportValidationAndClamping(t *testing.T) {
 	if rep.WindowDays != 365 {
 		t.Fatalf("days 999 -> %d, want 365", rep.WindowDays)
 	}
-	if len(rep.Warnings) != 2 || !strings.Contains(strings.Join(rep.Warnings, " "), "no_exposure") || !strings.Contains(strings.Join(rep.Warnings, " "), "insufficient_sample") {
+	joinedEmpty := strings.Join(rep.Warnings, " ")
+	if len(rep.Warnings) != 3 || !strings.Contains(joinedEmpty, "no_exposure") || !strings.Contains(joinedEmpty, "insufficient_sample") || !strings.Contains(joinedEmpty, "duration_insufficient") {
 		t.Fatalf("empty experiment warnings = %v", rep.Warnings)
+	}
+	if rep.ConfigFound || rep.OutOfScopeCount != 0 || !rep.RandomizationValid || rep.DurationSufficient {
+		t.Fatalf("empty experiment validation flags = %+v", rep)
 	}
 }
 
@@ -258,5 +287,184 @@ func TestExperimentClusterBootstrapEdgeCases(t *testing.T) {
 	}
 	if lo1 != 1 || hi1 != 1 {
 		t.Fatalf("all-adopted vs none CI = [%v,%v], want [1,1]", lo1, hi1)
+	}
+}
+
+// addExperimentValidationSearch inserts one search_event with explicit
+// validation inputs. createdAt is RFC3339Nano.
+func addExperimentValidationSearch(t *testing.T, st *store.Store, id, expID, arm, source, project, domainName, createdAt string) {
+	t.Helper()
+	if createdAt == "" {
+		createdAt = domain.Now()
+	}
+	if err := st.InsertSearchEvent(context.Background(), domain.SearchEvent{
+		ID: id, SessionID: "sess-" + id, APIKeyID: "key", ExperimentID: expID, ExperimentArm: arm,
+		AssignmentSource: source, ProjectID: project, KnowledgeDomain: domainName,
+		ActivationEnabled: arm == "on", ResultCount: 1, ActivationOnlyCount: 0,
+		Results: "[]", CreatedAt: createdAt,
+	}); err != nil {
+		t.Fatalf("insert validation search %s: %v", id, err)
+	}
+}
+
+func TestExperimentReportValidationAssignmentScopeAndDuration(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := testService(t)
+	exp := "exp-validate"
+	now := time.Now().UTC()
+	if _, err := s.SaveSearchExperiment(ctx, SearchExperiment{
+		ID: exp, Enabled: false, Ratio: 0.5, Salt: "s",
+		ScopeType: "project", ScopeID: "proj-a",
+		StartAt: now.Add(-20 * 24 * time.Hour).Format(time.RFC3339),
+		EndAt:   now.Format(time.RFC3339),
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// on arm: 2 hash events, one in scope and one outside configured scope.
+	addExperimentValidationSearch(t, st, "on-hash-in", exp, "on", "hash", "proj-a", "delivery", now.Add(-48*time.Hour).Format(time.RFC3339Nano))
+	addExperimentValidationSearch(t, st, "on-hash-out", exp, "on", "hash", "proj-b", "delivery", now.Add(-24*time.Hour).Format(time.RFC3339Nano))
+	// off arm: one manual assignment and one missing assignment.
+	addExperimentValidationSearch(t, st, "off-manual", exp, "off", "manual", "proj-a", "delivery", now.Add(-36*time.Hour).Format(time.RFC3339Nano))
+	addExperimentValidationSearch(t, st, "off-empty", exp, "off", "", "proj-a", "delivery", now.Add(-12*time.Hour).Format(time.RFC3339Nano))
+
+	rep, err := s.ExperimentReport(ctx, exp, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.ConfigFound || rep.ConfiguredScopeType != "project" || rep.ConfiguredScopeID != "proj-a" || rep.ConfiguredStartAt == "" || rep.ConfiguredEndAt == "" {
+		t.Fatalf("configured fields = found=%v scope=%q/%q start=%q end=%q", rep.ConfigFound, rep.ConfiguredScopeType, rep.ConfiguredScopeID, rep.ConfiguredStartAt, rep.ConfiguredEndAt)
+	}
+	onCounts := rep.Arms["on"].AssignmentSourceCounts
+	if onCounts["hash"] != 2 || onCounts["manual"] != 0 || onCounts["eval"] != 0 || onCounts["empty"] != 0 || !rep.Arms["on"].RandomizationValid {
+		t.Fatalf("on assignment counts = %v random=%v", onCounts, rep.Arms["on"].RandomizationValid)
+	}
+	offCounts := rep.Arms["off"].AssignmentSourceCounts
+	if offCounts["hash"] != 0 || offCounts["manual"] != 1 || offCounts["empty"] != 1 || rep.Arms["off"].RandomizationValid {
+		t.Fatalf("off assignment counts = %v random=%v", offCounts, rep.Arms["off"].RandomizationValid)
+	}
+	if rep.RandomizationValid {
+		t.Fatal("report randomization_valid = true, want false for manual/empty assignments")
+	}
+	if rep.OutOfScopeCount != 1 || rep.OutOfScope != 1 || rep.ScopeValid {
+		t.Fatalf("out of scope = count %d alias %d scope_valid %v, want 1/1/false", rep.OutOfScopeCount, rep.OutOfScope, rep.ScopeValid)
+	}
+	if math.Abs(rep.DurationDays-20) > 1e-9 || !rep.DurationSufficient || rep.MinDurationDays != 14 {
+		t.Fatalf("configured duration = days=%v sufficient=%v min=%d, want 20/true/14", rep.DurationDays, rep.DurationSufficient, rep.MinDurationDays)
+	}
+	joined := strings.Join(rep.Warnings, " | ")
+	if !strings.Contains(joined, "non_random_assignment") || !strings.Contains(joined, "scope_mismatch") {
+		t.Fatalf("warnings = %v, want non_random_assignment and scope_mismatch", rep.Warnings)
+	}
+	if strings.Contains(joined, "duration_insufficient") {
+		t.Fatalf("configured 20-day duration should be sufficient: %v", rep.Warnings)
+	}
+}
+
+func TestExperimentReportValidationShortObservedDuration(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := testService(t)
+	exp := "exp-short"
+	now := time.Now().UTC()
+	// No config: duration falls back to observed first/last events (1 day).
+	addExperimentValidationSearch(t, st, "on-1", exp, "on", "hash", "p", "d", now.Add(-48*time.Hour).Format(time.RFC3339Nano))
+	addExperimentValidationSearch(t, st, "off-1", exp, "off", "hash", "p", "d", now.Add(-24*time.Hour).Format(time.RFC3339Nano))
+	rep, err := s.ExperimentReport(ctx, exp, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ConfigFound {
+		t.Fatal("config_found = true without a configured experiment")
+	}
+	if math.Abs(rep.DurationDays-1) > 1e-9 || rep.DurationSufficient || rep.FirstEventAt == "" || rep.LastEventAt == "" {
+		t.Fatalf("observed duration = days=%v sufficient=%v first=%q last=%q, want 1/false", rep.DurationDays, rep.DurationSufficient, rep.FirstEventAt, rep.LastEventAt)
+	}
+	if !strings.Contains(strings.Join(rep.Warnings, " | "), "duration_insufficient") {
+		t.Fatalf("warnings = %v, want duration_insufficient", rep.Warnings)
+	}
+	if !rep.RandomizationValid || rep.OutOfScopeCount != 0 || !rep.ScopeValid {
+		t.Fatalf("validation flags = randomization=%v out_of_scope=%d scope_valid=%v", rep.RandomizationValid, rep.OutOfScopeCount, rep.ScopeValid)
+	}
+}
+
+func TestExperimentReportValidationConfiguredEndOnlyAndOtherConfig(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := testService(t)
+	exp := "exp-endonly"
+	now := time.Now().UTC()
+	// Only EndAt is configured: duration start comes from observed first event.
+	if _, err := s.SaveSearchExperiment(ctx, SearchExperiment{
+		ID: exp, Enabled: false, Ratio: 0.5, Salt: "s",
+		EndAt: now.Format(time.RFC3339),
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	addExperimentValidationSearch(t, st, "on-long", exp, "on", "hash", "p", "d", now.Add(-16*24*time.Hour).Format(time.RFC3339Nano))
+	addExperimentValidationSearch(t, st, "off-long", exp, "off", "hash", "p", "d", now.Add(-2*24*time.Hour).Format(time.RFC3339Nano))
+	rep, err := s.ExperimentReport(ctx, exp, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.ConfigFound || rep.ConfiguredStartAt != "" || rep.ConfiguredEndAt == "" {
+		t.Fatalf("configured fields = found=%v start=%q end=%q", rep.ConfigFound, rep.ConfiguredStartAt, rep.ConfiguredEndAt)
+	}
+	if rep.DurationDays < 15.9 || !rep.DurationSufficient || rep.FirstEventAt == "" {
+		t.Fatalf("end-only duration = days=%v sufficient=%v first=%q", rep.DurationDays, rep.DurationSufficient, rep.FirstEventAt)
+	}
+	if strings.Contains(strings.Join(rep.Warnings, " | "), "duration_insufficient") {
+		t.Fatalf("warnings = %v, want no duration warning", rep.Warnings)
+	}
+
+	// A stored config for another experiment must not leak its window/scope
+	// into this report.
+	other := "exp-other-config"
+	if _, err := s.SaveSearchExperiment(ctx, SearchExperiment{
+		ID: other, Enabled: false, Ratio: 0.5, Salt: "s",
+		ScopeType: "project", ScopeID: "proj-a",
+		StartAt: now.Add(-30 * 24 * time.Hour).Format(time.RFC3339),
+		EndAt:   now.Format(time.RFC3339),
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	addExperimentValidationSearch(t, st, "other-1", "exp-foreign", "on", "hash", "proj-z", "d", now.Add(-time.Hour).Format(time.RFC3339Nano))
+	repForeign, err := s.ExperimentReport(ctx, "exp-foreign", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repForeign.ConfigFound || repForeign.ConfiguredScopeID != "" || repForeign.DurationSufficient || !strings.Contains(strings.Join(repForeign.Warnings, " | "), "duration_insufficient") {
+		t.Fatalf("foreign config leaked: %+v", repForeign)
+	}
+}
+
+func TestExperimentReportValidationEvalAssignmentAndScopeDomain(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := testService(t)
+	exp := "exp-eval-domain"
+	now := time.Now().UTC()
+	if _, err := s.SaveSearchExperiment(ctx, SearchExperiment{
+		ID: exp, Enabled: false, Ratio: 0.5, Salt: "s",
+		ScopeType: "knowledge_domain", ScopeID: "delivery",
+		StartAt: now.Add(-15 * 24 * time.Hour).Format(time.RFC3339),
+		EndAt:   now.Format(time.RFC3339),
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	addExperimentValidationSearch(t, st, "on-eval", exp, "on", "eval", "p", "delivery", now.Add(-time.Hour).Format(time.RFC3339Nano))
+	addExperimentValidationSearch(t, st, "off-domain-out", exp, "off", "hash", "p", "other-domain", now.Add(-time.Hour).Format(time.RFC3339Nano))
+	rep, err := s.ExperimentReport(ctx, exp, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Arms["on"].AssignmentSourceCounts["eval"] != 1 || rep.RandomizationValid {
+		t.Fatalf("eval assignment = %v random=%v", rep.Arms["on"].AssignmentSourceCounts, rep.RandomizationValid)
+	}
+	if rep.OutOfScopeCount != 1 || rep.ScopeValid {
+		t.Fatalf("domain scope mismatch = %d valid=%v, want 1/false", rep.OutOfScopeCount, rep.ScopeValid)
+	}
+	if math.Abs(rep.DurationDays-15) > 1e-9 || !rep.DurationSufficient {
+		t.Fatalf("duration = %v sufficient=%v, want 15/true", rep.DurationDays, rep.DurationSufficient)
+	}
+	joined := strings.Join(rep.Warnings, " | ")
+	if !strings.Contains(joined, "non_random_assignment") || !strings.Contains(joined, "scope_mismatch") || strings.Contains(joined, "duration_insufficient") {
+		t.Fatalf("warnings = %v", rep.Warnings)
 	}
 }

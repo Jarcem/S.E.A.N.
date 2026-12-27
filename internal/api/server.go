@@ -271,10 +271,12 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))
 	s.Mux.HandleFunc("POST /api/search/feedback", s.authHandler(s.handleSearchFeedback))
 	s.Mux.HandleFunc("GET /api/agent/guide", s.handleAgentGuide)
-	s.Mux.HandleFunc("POST /api/agent/search", s.authHandler(s.handleAgentSearch))
-	s.Mux.HandleFunc("POST /api/agent/recall", s.authHandler(s.handleAgentRecall))
+	// Agent HTTP entrypoints: dedicated per-IP fixed-window limits on search,
+	// recall and wiki-hint (E4291/429). Selftest and turn are not rate-limited.
+	s.Mux.HandleFunc("POST /api/agent/search", rateLimit(AgentSearchRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleAgentSearch)))
+	s.Mux.HandleFunc("POST /api/agent/recall", rateLimit(AgentRecallRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleAgentRecall)))
 	s.Mux.HandleFunc("POST /api/agent/selftest", s.authHandler(s.handleAgentSelftest))
-	s.Mux.HandleFunc("POST /api/agent/wiki-hint", s.authHandler(s.handleWikiHint))
+	s.Mux.HandleFunc("POST /api/agent/wiki-hint", rateLimit(AgentWikiHintRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleWikiHint)))
 	s.Mux.HandleFunc("POST /api/agent/turn", s.authHandler(s.handleAgentTurn))
 	s.Mux.HandleFunc("GET /api/admin/experiments/report", s.adminHandler(adminKnowledgeReadScope, s.handleExperimentReport))
 	s.registerMCP()

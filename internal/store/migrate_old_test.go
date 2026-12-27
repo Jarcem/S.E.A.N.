@@ -29,8 +29,10 @@ func TestMigrateUpgradesOldSearchEventSchema(t *testing.T) {
 		t.Fatalf("upgrade migration failed: %v", err)
 	}
 	defer st.Close()
-	ok, err := st.hasColumn(context.Background(), "search_event", "experiment_id")
-	if err != nil || !ok {
-		t.Fatalf("experiment_id column missing after migration: ok=%v err=%v", ok, err)
+	for _, col := range []string{"experiment_id", "hint_id", "contract_version", "entry_source"} {
+		ok, err := st.hasColumn(context.Background(), "search_event", col)
+		if err != nil || !ok {
+			t.Fatalf("%s column missing after migration: ok=%v err=%v", col, ok, err)
+		}
 	}
 }

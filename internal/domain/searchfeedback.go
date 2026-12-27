@@ -20,6 +20,9 @@ type SearchEvent struct {
 	ExperimentID        string
 	ExperimentArm       string
 	AssignmentSource    string
+	HintID              string
+	ContractVersion     string
+	EntrySource         string
 	ActivationEnabled   bool
 	ResultCount         int
 	ActivationOnlyCount int

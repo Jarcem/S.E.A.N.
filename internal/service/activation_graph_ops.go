@@ -255,6 +255,41 @@ func (s *Service) reconcileExplicitNeighborCaps(ctx context.Context, scope map[s
 	return deleted, nil
 }
 
+// PruneLegacyExplicitLinkCaps scans the whole activation graph for legacy
+// explicit_link edges that exceed the locked per-source or per-node caps and
+// deletes them with audit (activation_explicit_link_cap_pruned), invalidating
+// the activation cache when anything is removed. It uses the same
+// reconcileExplicitEdges rules as write-path reconciliation, including
+// symmetric reverse-edge removal, so repeated runs are deterministic and
+// idempotent. Non-explicit edge types and knowledge/ACL rows are never touched.
+// It returns the number of explicit_link rows deleted.
+func (s *Service) PruneLegacyExplicitLinkCaps(ctx context.Context) (int, error) {
+	all, err := s.St.ListActivationEdges(ctx)
+	if err != nil {
+		return 0, err
+	}
+	scope := map[string]bool{}
+	for _, e := range all {
+		if e.EdgeType != "explicit_link" {
+			continue
+		}
+		if e.SrcID != "" {
+			scope[e.SrcID] = true
+		}
+		if e.DstID != "" {
+			scope[e.DstID] = true
+		}
+	}
+	if len(scope) == 0 {
+		return 0, nil
+	}
+	deleted, err := s.reconcileExplicitNeighborCaps(ctx, scope)
+	if err != nil {
+		return len(deleted), err
+	}
+	return len(deleted), nil
+}
+
 type knowledgePageRange struct {
 	HasPages bool
 	MinPage  int

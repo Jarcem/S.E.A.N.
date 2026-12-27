@@ -24,6 +24,35 @@ type WikiHintInput struct {
 	Limit           int    `json:"limit,omitempty"`
 }
 
+// Errors returned when an optional search hint_id is invalid. Transport
+// handlers map them to a 400 validation error (MCP returns a tool error).
+var (
+	ErrHintNotFound        = errors.New("hint_id not found")
+	ErrHintSessionMismatch = errors.New("hint_id does not belong to the search session")
+)
+
+// validateSearchHint verifies an optional hint_id supplied with a search. A
+// hint must exist in wiki_hint_event; when the hint event records a session_id,
+// the search session must match it. Searches without a hint_id skip validation.
+func (s *Service) validateSearchHint(ctx context.Context, hintID, sessionID string) error {
+	hintID = strings.TrimSpace(hintID)
+	if hintID == "" {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	ev, err := s.St.GetWikiHintEvent(ctx, hintID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("%w: %s", ErrHintNotFound, hintID)
+		}
+		return err
+	}
+	if ev.SessionID != "" && ev.SessionID != sessionID {
+		return fmt.Errorf("%w: hint session does not match search session", ErrHintSessionMismatch)
+	}
+	return nil
+}
+
 // WikiHintResult is the response of a wiki-hint request.
 type WikiHintResult struct {
 	HintID   string                `json:"hint_id"`

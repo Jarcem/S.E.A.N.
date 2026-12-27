@@ -84,6 +84,7 @@ type ActivationGraphHealth struct {
 	ExplicitSourceCapViolationNodes       []GraphCapViolation       `json:"explicit_source_cap_violation_nodes"`
 	ABPrecheck                            ActivationGraphABPrecheck `json:"ab_precheck"`
 	FeedbackLearning                      ActivationFeedbackConfig  `json:"feedback_learning"`
+	PrunedExplicitLinks                   int                       `json:"pruned_explicit_links"`
 	Ready                                 bool                      `json:"ready"`
 	Warning                               string                    `json:"warning"`
 	Warnings                              []string                  `json:"warnings"`

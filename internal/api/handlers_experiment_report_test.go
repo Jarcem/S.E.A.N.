@@ -133,8 +133,12 @@ func TestExperimentReportEndpoint(t *testing.T) {
 	if rep.SampleSufficiency.MinFeedbackSearchesPerArm != 50 || rep.SampleSufficiency.Sufficient {
 		t.Fatalf("sample sufficiency = %+v", rep.SampleSufficiency)
 	}
-	if len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "insufficient_sample") {
+	joinedWarnings := strings.Join(rep.Warnings, " | ")
+	if len(rep.Warnings) != 2 || !strings.Contains(joinedWarnings, "insufficient_sample") || !strings.Contains(joinedWarnings, "duration_insufficient") {
 		t.Fatalf("warnings = %v", rep.Warnings)
+	}
+	if !rep.RandomizationValid || rep.OutOfScopeCount != 0 || rep.DurationSufficient {
+		t.Fatalf("validation flags = randomization=%v out_of_scope=%d duration_sufficient=%v", rep.RandomizationValid, rep.OutOfScopeCount, rep.DurationSufficient)
 	}
 
 	// Unknown experiment: empty arms, null rates, both warnings, HTTP 200.
@@ -153,7 +157,7 @@ func TestExperimentReportEndpoint(t *testing.T) {
 		t.Fatalf("empty experiment lift = %v ci=%+v", emptyRep.IncrementalAdoptionLift, emptyRep.IncrementalAdoptionLiftCI95)
 	}
 	joined := strings.Join(emptyRep.Warnings, " | ")
-	if !strings.Contains(joined, "no_exposure") || !strings.Contains(joined, "insufficient_sample") {
+	if !strings.Contains(joined, "no_exposure") || !strings.Contains(joined, "insufficient_sample") || !strings.Contains(joined, "duration_insufficient") {
 		t.Fatalf("empty experiment warnings = %v", emptyRep.Warnings)
 	}
 

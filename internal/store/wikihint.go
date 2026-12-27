@@ -35,6 +35,21 @@ func (s *Store) InsertWikiHintEvent(ctx context.Context, ev domain.WikiHintEvent
 	return err
 }
 
+// GetWikiHintEvent loads one hint event by id. It is used to validate an
+// optional search hint_id before a search is served.
+func (s *Store) GetWikiHintEvent(ctx context.Context, id string) (domain.WikiHintEvent, error) {
+	var ev domain.WikiHintEvent
+	err := s.queryRow(ctx, "SELECT id,session_id,turn_id,platform,query,hints,hint_count,created_at FROM wiki_hint_event WHERE id = ?", id).
+		Scan(&ev.ID, &ev.SessionID, &ev.TurnID, &ev.Platform, &ev.Query, &ev.Hints, &ev.HintCount, &ev.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ev, ErrNotFound
+	}
+	if err != nil {
+		return ev, err
+	}
+	return ev, nil
+}
+
 // GetWikiHintEventBySessionTurn returns an existing hint event for idempotent
 // replay of the same (session_id, turn_id) request.
 func (s *Store) GetWikiHintEventBySessionTurn(ctx context.Context, sessionID, turnID string) (domain.WikiHintEvent, error) {

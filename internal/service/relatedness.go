@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"strings"
 
 	"github.com/Jarcem/S.E.A.N/internal/search"
 )
@@ -56,4 +58,64 @@ func (s *Service) activationRelatedness(ctx context.Context, candidateVec []floa
 		score = 1
 	}
 	return score, nil
+}
+
+// snnRelatednessMetric is the raw SNN relatedness score histogram. The HTTP
+// metrics registry prefixes it with "sean_" (sean_snn_relatedness_score).
+const snnRelatednessMetric = "snn_relatedness_score"
+
+// taxonomyRelatedness is the weighted relatedness context passed to taxonomy
+// classification: the raw SNN score, the configured weighted score, the weight
+// and the activation weight version that produced the score.
+type taxonomyRelatedness struct {
+	Raw      float64
+	Weighted float64
+	Weight   float64
+	Version  int
+}
+
+// computeTaxonomyRelatedness computes the SNN relatedness score when
+// snn_relatedness_enabled is set, applies snn_relatedness_weight and records
+// the raw score in sean_snn_relatedness_score. Weight 0 therefore sends a zero
+// weighted score to the classifier while still allowing observability of the
+// computed raw score. Disabled or failed computation yields zeros and no
+// histogram observation.
+func (s *Service) computeTaxonomyRelatedness(ctx context.Context, cfg TaxonomyReplanConfig, candidateVec []float64, aclID, knowledgeDomain string) taxonomyRelatedness {
+	rel := taxonomyRelatedness{Weight: cfg.SNNRelatednessWeight, Version: s.activationWeightVersion(ctx)}
+	if !cfg.SNNRelatednessEnabled || len(candidateVec) == 0 {
+		return rel
+	}
+	raw, err := s.activationRelatedness(ctx, candidateVec, aclID, knowledgeDomain)
+	if err != nil {
+		return rel
+	}
+	if math.IsNaN(raw) || math.IsInf(raw, 0) || raw < 0 {
+		raw = 0
+	}
+	if raw > 1 {
+		raw = 1
+	}
+	rel.Raw = raw
+	rel.Weighted = raw * rel.Weight
+	if s.Metrics != nil {
+		s.Metrics.ObserveHistogram(snnRelatednessMetric, map[string]string{}, raw)
+	}
+	return rel
+}
+
+// relatednessAnnotation formats the weight/raw/weighted/version audit trail
+// recorded in classification reasons and audits.
+func relatednessAnnotation(rel taxonomyRelatedness) string {
+	return fmt.Sprintf("snn_relatedness raw=%.4f weighted=%.4f weight=%.4f version=%d", rel.Raw, rel.Weighted, rel.Weight, rel.Version)
+}
+
+// withRelatednessAnnotation appends the relatedness audit trail to a
+// classification reason without dropping the LLM's own reason text.
+func withRelatednessAnnotation(reason string, rel taxonomyRelatedness) string {
+	reason = strings.TrimSpace(reason)
+	note := relatednessAnnotation(rel)
+	if reason == "" {
+		return note
+	}
+	return reason + " | " + note
 }

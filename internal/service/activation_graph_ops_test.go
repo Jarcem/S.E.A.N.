@@ -750,3 +750,220 @@ func TestActivationGraphHealthReportsCapViolations(t *testing.T) {
 		t.Fatal("cap violations must block A/B ready")
 	}
 }
+
+func TestPruneLegacyExplicitLinkCapsDeterministicIdempotent(t *testing.T) {
+	ctx := context.Background()
+	s, st, acl := testService(t)
+	ts := domain.Now()
+	const otherACL = "acl-other-legacy"
+
+	// hub_total: 21 explicit edges from one node with a legacy source (no
+	// per-source cap) -> total neighbour cap 20 prunes exactly the highest
+	// neighbour id (n20) with equal weights.
+	seedGraphKnowledge(t, s, "hub_total", acl, "", "active", nil, "hub total")
+	for i := 0; i < 21; i++ {
+		id := fmt.Sprintf("n%02d", i)
+		seedGraphKnowledge(t, s, id, acl, "", "active", nil, "neighbor")
+		if err := st.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: "hub_total", DstID: id, EdgeType: "explicit_link", Weight: 0.8, Source: "legacy", UpdatedAt: ts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// hub_source: 4 similarity explicit edges -> similarity source cap 3 prunes s03.
+	seedGraphKnowledge(t, s, "hub_source", acl, "", "active", nil, "hub source")
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("s%02d", i)
+		seedGraphKnowledge(t, s, id, acl, "", "active", nil, "similarity neighbor")
+		if err := st.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: "hub_source", DstID: id, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: ts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// within: two explicit edges within every cap -> untouched.
+	seedGraphKnowledge(t, s, "within_hub", acl, "", "active", nil, "within")
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("w%02d", i)
+		seedGraphKnowledge(t, s, id, acl, "", "active", nil, "within neighbor")
+		if err := st.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: "within_hub", DstID: id, EdgeType: "explicit_link", Weight: 0.8, Source: "similarity", UpdatedAt: ts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Other ACL hub: global prune still repairs over-cap legacy edges, but
+	// knowledge rows keep their ACL ownership.
+	seedGraphKnowledge(t, s, "acl_other_hub", otherACL, "", "active", nil, "other acl hub")
+	for i := 0; i < 21; i++ {
+		id := fmt.Sprintf("o%02d", i)
+		seedGraphKnowledge(t, s, id, otherACL, "", "active", nil, "other acl neighbor")
+		if err := st.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: "acl_other_hub", DstID: id, EdgeType: "explicit_link", Weight: 0.8, Source: "legacy", UpdatedAt: ts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Non-explicit edge types must be untouched even when attached to nodes
+	// whose explicit edges are pruned.
+	for _, e := range []domain.ActivationEdge{
+		{SrcID: "hub_total", DstID: "n20", EdgeType: "implicit_cooccur", Weight: 0.5, Source: "hebbian", UpdatedAt: ts},
+		{SrcID: "n20", DstID: "hub_total", EdgeType: "implicit_cooccur", Weight: 0.5, Source: "hebbian", UpdatedAt: ts},
+		{SrcID: "hub_total", DstID: "n19", EdgeType: "feedback_cooccur", Weight: 0.4, Source: "feedback", UpdatedAt: ts},
+	} {
+		if err := st.UpsertActivationEdge(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	beforeKnowledge, err := st.ListAllKnowledge(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versionBefore := s.activationWeightVersion(ctx)
+	if versionBefore != 0 {
+		t.Fatalf("initial activation weight version = %d, want 0", versionBefore)
+	}
+
+	pruned, err := s.PruneLegacyExplicitLinkCaps(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 3 {
+		t.Fatalf("pruned = %d, want 3 (hub_total n20, hub_source s03, acl_other_hub o20)", pruned)
+	}
+	// Deterministic removals: the largest equal-weight neighbour id of each hub.
+	for _, tc := range []struct {
+		hub        string
+		want       int
+		missingDst string
+		keptDst    string
+	}{
+		{"hub_total", 20, "n20", "n00"},
+		{"hub_source", 3, "s03", "s00"},
+		{"within_hub", 2, "", "w00"},
+		{"acl_other_hub", 20, "o20", "o00"},
+	} {
+		out := explicitEdgesFor(t, s, tc.hub)
+		if len(out) != tc.want {
+			t.Fatalf("%s explicit edges = %d, want %d", tc.hub, len(out), tc.want)
+		}
+		hasMissing, hasKept := false, false
+		for _, e := range out {
+			if e.DstID == tc.missingDst {
+				hasMissing = true
+			}
+			if e.DstID == tc.keptDst {
+				hasKept = true
+			}
+		}
+		if tc.missingDst != "" && hasMissing {
+			t.Fatalf("%s still contains pruned edge to %s", tc.hub, tc.missingDst)
+		}
+		if !hasKept {
+			t.Fatalf("%s lost kept edge to %s", tc.hub, tc.keptDst)
+		}
+	}
+	// Non-explicit edges remain exactly as seeded.
+	edgesAfter, err := st.ListActivationEdges(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTypeCounts := map[string]int{}
+	for _, e := range edgesAfter {
+		if e.EdgeType != "explicit_link" {
+			otherTypeCounts[e.EdgeType]++
+		}
+	}
+	if otherTypeCounts["implicit_cooccur"] != 2 || otherTypeCounts["feedback_cooccur"] != 1 {
+		t.Fatalf("non-explicit edges after prune = %v, want implicit=2 feedback=1", otherTypeCounts)
+	}
+	// Audit rows: one activation_explicit_link_cap_pruned per deleted edge.
+	audits := auditsWithAction(t, s, "activation_explicit_link_cap_pruned")
+	if len(audits) != 3 {
+		t.Fatalf("cap prune audits = %d, want 3", len(audits))
+	}
+	auditIDs := map[string]bool{}
+	for _, a := range audits {
+		auditIDs[a.ResourceID] = true
+	}
+	for _, want := range []string{"hub_total->n20", "hub_source->s03", "acl_other_hub->o20"} {
+		if !auditIDs[want] {
+			t.Fatalf("missing cap prune audit for %s: %v", want, auditIDs)
+		}
+	}
+	// Cache invalidation advances the activation weight version.
+	versionAfter := s.activationWeightVersion(ctx)
+	if versionAfter <= versionBefore {
+		t.Fatalf("activation weight version = %d after prune, want > %d", versionAfter, versionBefore)
+	}
+	// Knowledge rows and ACL ownership are untouched.
+	afterKnowledge, err := st.ListAllKnowledge(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterKnowledge) != len(beforeKnowledge) {
+		t.Fatalf("knowledge rows = %d after prune, want %d", len(afterKnowledge), len(beforeKnowledge))
+	}
+	otherHub, err := st.GetKnowledge(ctx, "acl_other_hub")
+	if err != nil || otherHub.ACLPolicyID != otherACL {
+		t.Fatalf("other ACL knowledge changed: %+v err=%v", otherHub, err)
+	}
+
+	// Idempotent: a second run deletes nothing, writes no audit and does not
+	// advance the version again.
+	prunedAgain, err := s.PruneLegacyExplicitLinkCaps(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prunedAgain != 0 {
+		t.Fatalf("second prune = %d, want 0", prunedAgain)
+	}
+	if got := len(auditsWithAction(t, s, "activation_explicit_link_cap_pruned")); got != 3 {
+		t.Fatalf("audits after second prune = %d, want 3", got)
+	}
+	if v := s.activationWeightVersion(ctx); v != versionAfter {
+		t.Fatalf("weight version changed on idempotent prune: %d -> %d", versionAfter, v)
+	}
+	if got := len(explicitEdgesFor(t, s, "hub_total")); got != 20 {
+		t.Fatalf("hub_total explicit edges after second prune = %d, want 20", got)
+	}
+}
+
+func TestRunActivationMaintenancePrunesLegacyExplicitLinkCaps(t *testing.T) {
+	ctx := context.Background()
+	s, st, acl := testService(t)
+	ts := domain.Now()
+	seedGraphKnowledge(t, s, "maint_hub", acl, "", "active", nil, "maintenance hub")
+	for i := 0; i < 21; i++ {
+		id := fmt.Sprintf("mn%02d", i)
+		seedGraphKnowledge(t, s, id, acl, "", "active", nil, "maintenance neighbor")
+		if err := st.UpsertActivationEdge(ctx, domain.ActivationEdge{SrcID: "maint_hub", DstID: id, EdgeType: "explicit_link", Weight: 0.8, Source: "legacy", UpdatedAt: ts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Sanity: the legacy graph is over cap before maintenance.
+	health, err := s.ActivationGraphHealth(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if health.ExplicitNeighborCapViolations != 1 {
+		t.Fatalf("pre-maintenance cap violations = %d, want 1", health.ExplicitNeighborCapViolations)
+	}
+	summary, err := s.RunActivationMaintenance(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary["explicit_links_pruned"] != 1 {
+		t.Fatalf("maintenance summary = %v, want explicit_links_pruned=1", summary)
+	}
+	if got := len(explicitEdgesFor(t, s, "maint_hub")); got != 20 {
+		t.Fatalf("explicit edges after maintenance = %d, want 20", got)
+	}
+	health, err = s.ActivationGraphHealth(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if health.ExplicitNeighborCapViolations != 0 || health.ExplicitSourceCapViolations != 0 {
+		t.Fatalf("post-maintenance violations = %d/%d, want 0/0", health.ExplicitNeighborCapViolations, health.ExplicitSourceCapViolations)
+	}
+	summary2, err := s.RunActivationMaintenance(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary2["explicit_links_pruned"] != 0 {
+		t.Fatalf("second maintenance prune = %d, want 0", summary2["explicit_links_pruned"])
+	}
+}

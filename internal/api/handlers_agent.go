@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -28,6 +29,8 @@ type agentSearchRequest struct {
 	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
 	PostID            string `json:"post_id,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
+	HintID            string `json:"hint_id,omitempty"`
+	ContractVersion   string `json:"contract_version,omitempty"`
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
@@ -39,6 +42,8 @@ type agentSearchRequest struct {
 type agentRecallRequest struct {
 	UserMessage     string `json:"user_message"`
 	SessionID       string `json:"session_id,omitempty"`
+	HintID          string `json:"hint_id,omitempty"`
+	ContractVersion string `json:"contract_version,omitempty"`
 	ProjectID       string `json:"project_id,omitempty"`
 	KnowledgeDomain string `json:"knowledge_domain,omitempty"`
 	TopK            int    `json:"top_k,omitempty"`
@@ -90,6 +95,16 @@ func agentTraceHeaderEnabled(r *http.Request) *bool {
 	return nil
 }
 
+// agentBadRequestError maps service validation errors to a 400 response. It
+// returns false for errors that should keep the generic error mapping.
+func agentBadRequestError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, service.ErrHintNotFound) || errors.Is(err, service.ErrHintSessionMismatch) {
+		writeError(w, badRequest(err.Error()))
+		return true
+	}
+	return false
+}
+
 // canAgentSearch is the HTTP counterpart of the search_knowledge MCP tool
 // authorization. It intentionally checks the same tool name so scope-limited
 // keys behave identically over MCP and HTTP (a search_knowledge / search /
@@ -127,11 +142,18 @@ func (s *Server) handleAgentSearch(w http.ResponseWriter, r *http.Request, p aut
 	if traceEnabled == nil {
 		traceEnabled = agentTraceHeaderEnabled(r)
 	}
+	contractVersion := strings.TrimSpace(in.ContractVersion)
+	if contractVersion == "" {
+		contractVersion = agentUsageContractVersion
+	}
 	opts := service.SearchOptions{
 		ProjectID:         in.ProjectID,
 		KnowledgeDomain:   in.KnowledgeDomain,
 		PostID:            in.PostID,
 		SessionID:         agentSessionID(in.SessionID, r),
+		HintID:            in.HintID,
+		ContractVersion:   contractVersion,
+		EntrySource:       "http",
 		APIKeyID:          p.ID,
 		TopK:              in.TopK,
 		IncludeEvidence:   in.IncludeEvidence,
@@ -140,6 +162,9 @@ func (s *Server) handleAgentSearch(w http.ResponseWriter, r *http.Request, p aut
 	}
 	out, err := s.Svc.SearchKnowledge(r.Context(), query, opts, s.allowedACLIDs(p))
 	if err != nil {
+		if agentBadRequestError(w, err) {
+			return
+		}
 		if strings.Contains(strings.ToLower(err.Error()), "query is required") {
 			writeError(w, badRequest(err.Error()))
 			return
@@ -174,16 +199,26 @@ func (s *Server) handleAgentRecall(w http.ResponseWriter, r *http.Request, p aut
 		writeError(w, badRequest("user_message is required"))
 		return
 	}
+	contractVersion := strings.TrimSpace(in.ContractVersion)
+	if contractVersion == "" {
+		contractVersion = agentUsageContractVersion
+	}
 	opts := service.SearchOptions{
 		ProjectID:       in.ProjectID,
 		KnowledgeDomain: in.KnowledgeDomain,
 		SessionID:       agentSessionID(in.SessionID, r),
+		HintID:          in.HintID,
+		ContractVersion: contractVersion,
+		EntrySource:     "recall",
 		APIKeyID:        p.ID,
 		TopK:            in.TopK,
 		IncludeEvidence: in.IncludeEvidence,
 	}
 	out, err := s.Svc.SearchKnowledge(r.Context(), userMessage, opts, s.allowedACLIDs(p))
 	if err != nil {
+		if agentBadRequestError(w, err) {
+			return
+		}
 		if strings.Contains(strings.ToLower(err.Error()), "query is required") {
 			writeError(w, badRequest(err.Error()))
 			return

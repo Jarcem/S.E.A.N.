@@ -121,3 +121,61 @@ func TestExperimentReportDataEmptyExperiment(t *testing.T) {
 		}
 	}
 }
+
+func TestExperimentReportDataValidationInputs(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	now := time.Now().UTC()
+	first := now.Add(-2 * 24 * time.Hour).Format(time.RFC3339Nano)
+	last := now.Add(-1 * time.Hour).Format(time.RFC3339Nano)
+	insert := func(id, expID, arm, source, project, domainName, createdAt string) {
+		t.Helper()
+		if err := s.InsertSearchEvent(ctx, domain.SearchEvent{
+			ID: id, SessionID: "s-" + id, APIKeyID: "key", ExperimentID: expID, ExperimentArm: arm,
+			AssignmentSource: source, ProjectID: project, KnowledgeDomain: domainName,
+			ResultCount: 1, Results: "[]", CreatedAt: createdAt,
+		}); err != nil {
+			t.Fatalf("insert event %s: %v", id, err)
+		}
+	}
+	insert("on-first", "exp-val", "on", "hash", "proj-a", "delivery", first)
+	insert("on-manual", "exp-val", "on", "manual", "proj-b", "delivery", last)
+	insert("off-empty", "exp-val", "off", "", "proj-a", "other-domain", last)
+	insert("other-exp", "exp-other", "on", "eval", "proj-z", "other-domain", first) // ignored
+
+	since := now.Add(-30 * 24 * time.Hour).Format(time.RFC3339Nano)
+	got, err := s.ExperimentReportData(ctx, "exp-val", since, ExperimentScope{Type: "project", ID: "proj-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := got["on"]
+	if on.AssignmentSources["hash"] != 1 || on.AssignmentSources["manual"] != 1 || on.AssignmentSources["empty"] != 0 || on.AssignmentSources["eval"] != 0 {
+		t.Fatalf("on assignment sources = %v", on.AssignmentSources)
+	}
+	if on.OutOfScope != 1 {
+		t.Fatalf("on out_of_scope = %d, want 1 (manual event in proj-b)", on.OutOfScope)
+	}
+	if on.FirstEventAt != first || on.LastEventAt != last {
+		t.Fatalf("on event range = %q..%q, want %q..%q", on.FirstEventAt, on.LastEventAt, first, last)
+	}
+	off := got["off"]
+	if off.AssignmentSources["empty"] != 1 || off.OutOfScope != 0 {
+		t.Fatalf("off validation = sources=%v out_of_scope=%d", off.AssignmentSources, off.OutOfScope)
+	}
+	// Domain scope counts knowledge_domain mismatches, not project mismatches.
+	gotDomain, err := s.ExperimentReportData(ctx, "exp-val", since, ExperimentScope{Type: "knowledge_domain", ID: "delivery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDomain["on"].OutOfScope != 0 || gotDomain["off"].OutOfScope != 1 {
+		t.Fatalf("domain scope mismatch = on:%d off:%d, want 0/1", gotDomain["on"].OutOfScope, gotDomain["off"].OutOfScope)
+	}
+	// Empty scope keeps every event in scope.
+	gotNoScope, err := s.ExperimentReportData(ctx, "exp-val", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotNoScope["on"].OutOfScope != 0 || gotNoScope["off"].OutOfScope != 0 {
+		t.Fatalf("no-scope out_of_scope = %d/%d, want 0/0", gotNoScope["on"].OutOfScope, gotNoScope["off"].OutOfScope)
+	}
+}

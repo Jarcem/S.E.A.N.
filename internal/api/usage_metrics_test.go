@@ -335,3 +335,63 @@ func TestMonitorUsageWikiHintPayload(t *testing.T) {
 		t.Fatalf("usage.wiki_hint.attribution = %v, want explicit approximation note", wh["attribution"])
 	}
 }
+
+func TestMonitorUsageWikiHintExactAttributionPayload(t *testing.T) {
+	srv, st, _, adminKey := testAPIServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	ctx := context.Background()
+	base := time.Now().UTC()
+	at := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339Nano) }
+
+	k := domain.Knowledge{
+		ID: "k_exact", NodeID: "k_exact", Title: "exact", Summary: "summary exact",
+		ProjectID: "p1", KnowledgeDomain: "d1", ACLPolicyID: "acl_default",
+		Status: "active", Confidence: 0.9, SourceType: "manual", Version: 1,
+		CreatedAt: at(-72 * time.Hour), UpdatedAt: at(-72 * time.Hour),
+	}
+	if err := st.SaveKnowledgeBundle(ctx, k, nil, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []domain.WikiHintEvent{
+		{ID: "hint_exact", SessionID: "sA", TurnID: "t1", Platform: "dsh", Query: "q", Hints: `[{"knowledge_id":"k_exact"}]`, HintCount: 1, CreatedAt: at(-2 * time.Hour)},
+		{ID: "hint_fallback", SessionID: "sB", TurnID: "t2", Platform: "dsh", Query: "q", Hints: `[{"knowledge_id":"k_exact"}]`, HintCount: 1, CreatedAt: at(-time.Hour)},
+	} {
+		if err := st.InsertWikiHintEvent(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []domain.SearchEvent{
+		{ID: "srch_exact", SessionID: "sA", APIKeyID: "key", HintID: "hint_exact", ContractVersion: "1", EntrySource: "http", ResultCount: 1, Results: `[{"knowledge_id":"k_exact"}]`, CreatedAt: at(-2*time.Hour + 5*time.Minute)},
+		{ID: "srch_fallback", SessionID: "sB", APIKeyID: "key", ContractVersion: "1", EntrySource: "http", ResultCount: 1, Results: `[{"knowledge_id":"k_exact"}]`, CreatedAt: at(-time.Hour + 5*time.Minute)},
+	} {
+		if err := st.InsertSearchEvent(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"srch_exact", "srch_fallback"} {
+		tsAt := domain.Now()
+		if err := st.ReplaceSearchFeedback(ctx, id, []domain.SearchFeedback{{
+			SearchID: id, KnowledgeID: "k_exact", Verdict: "adopted", TaskOutcome: "success",
+			Actor: "a", CreatedAt: tsAt, UpdatedAt: tsAt,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, wh := monitorUsage(t, ts.URL, adminKey)
+	requireNumber(t, "usage.wiki_hint.hint_id_linked_searches", wh["hint_id_linked_searches"], 1)
+	requireNumber(t, "usage.wiki_hint.exact_attributed_turns", wh["exact_attributed_turns"], 1)
+	requireNumber(t, "usage.wiki_hint.approx_fallback_turns", wh["approx_fallback_turns"], 1)
+	if got, _ := wh["attribution_mode"].(string); got != "mixed" {
+		t.Fatalf("attribution_mode = %v, want mixed", wh["attribution_mode"])
+	}
+	requireNumber(t, "usage.wiki_hint.hinted_turns_with_search", wh["hinted_turns_with_search"], 2)
+	requireNumber(t, "usage.wiki_hint.hint_adopted_exposures", wh["hint_adopted_exposures"], 2)
+	requireNumber(t, "usage.wiki_hint.hint_to_search_rate", wh["hint_to_search_rate"], 1.0)
+	requireNumber(t, "usage.wiki_hint.hint_to_adoption_rate", wh["hint_to_adoption_rate"], 1.0)
+	attr, _ := wh["attribution"].(string)
+	if !strings.Contains(strings.ToLower(attr), "exact") || !strings.Contains(strings.ToLower(attr), "approximate") {
+		t.Fatalf("attribution = %q, want exact-first + approximate fallback note", attr)
+	}
+}

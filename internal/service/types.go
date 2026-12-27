@@ -9,6 +9,9 @@ type SearchOptions struct {
 	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
 	PostID            string `json:"post_id,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
+	HintID            string `json:"hint_id,omitempty"`
+	ContractVersion   string `json:"contract_version,omitempty"`
+	EntrySource       string `json:"-"`
 	APIKeyID          string `json:"-"`
 	ExperimentID      string `json:"-"`
 	ExperimentArm     string `json:"-"`

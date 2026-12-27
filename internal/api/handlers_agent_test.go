@@ -726,3 +726,130 @@ func agentHasKnowledge(items []service.SearchItem, id string) bool {
 	}
 	return false
 }
+
+func TestAgentSearchHintIDTraceFieldsAndRejection(t *testing.T) {
+	f := newACLIsolationFixture(t)
+	ctx := context.Background()
+	query := "hint attribution trace record"
+	f.seedKnowledge(t, "kn_hint_trace", f.aclA, "Hint trace record", query+" hintonlytoken")
+
+	// Issue a real Wiki-Hint event and capture its hint_id.
+	resp, body := agentPostJSON(t, f.ts.URL+"/api/agent/wiki-hint", f.keyA, nil, map[string]any{
+		"query": query, "session_id": "sess-hint", "turn_id": "turn-1", "platform": "dsh",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("wiki-hint = %d: %s", resp.StatusCode, body)
+	}
+	var hintOut struct {
+		HintID string `json:"hint_id"`
+	}
+	if err := json.Unmarshal(body, &hintOut); err != nil || hintOut.HintID == "" {
+		t.Fatalf("decode wiki-hint: %v (%s)", err, body)
+	}
+
+	// HTTP search with an exact hint_id: default contract_version=1 and
+	// server-set entry_source=http are persisted with the search_event.
+	resp, body = agentPostJSON(t, f.ts.URL+"/api/agent/search", f.keyA, nil, map[string]any{
+		"query": query, "session_id": "sess-hint", "hint_id": hintOut.HintID,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("hint-linked search = %d: %s", resp.StatusCode, body)
+	}
+	httpOut := agentDecodeSearch(t, body)
+	ev, err := f.st.GetSearchEvent(ctx, httpOut.SearchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.HintID != hintOut.HintID || ev.ContractVersion != "1" || ev.EntrySource != "http" || ev.SessionID != "sess-hint" {
+		t.Fatalf("http search_event trace = %+v", ev)
+	}
+
+	// Explicit contract_version is echoed into search_event and entry_source is
+	// still server-set (never taken from the request body).
+	resp, body = agentPostJSON(t, f.ts.URL+"/api/agent/search", f.keyA, nil, map[string]any{
+		"query": query, "session_id": "sess-hint", "hint_id": hintOut.HintID,
+		"contract_version": "2", "entry_source": "forged",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("explicit contract_version search = %d: %s", resp.StatusCode, body)
+	}
+	ev2, err := f.st.GetSearchEvent(ctx, agentDecodeSearch(t, body).SearchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev2.ContractVersion != "2" || ev2.EntrySource != "http" || ev2.HintID != hintOut.HintID {
+		t.Fatalf("explicit trace = contract=%q entry=%q hint=%q", ev2.ContractVersion, ev2.EntrySource, ev2.HintID)
+	}
+
+	// Recall accepts hint_id too and records entry_source=recall with default
+	// contract_version=1.
+	resp, body = agentPostJSON(t, f.ts.URL+"/api/agent/recall", f.keyA, nil, map[string]any{
+		"user_message": query, "session_id": "sess-hint", "hint_id": hintOut.HintID,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("hint-linked recall = %d: %s", resp.StatusCode, body)
+	}
+	ev3, err := f.st.GetSearchEvent(ctx, agentDecodeSearch(t, body).SearchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev3.HintID != hintOut.HintID || ev3.ContractVersion != "1" || ev3.EntrySource != "recall" {
+		t.Fatalf("recall search_event trace = %+v", ev3)
+	}
+
+	// MCP search_knowledge accepts hint_id and defaults entry_source=mcp,
+	// contract_version=1.
+	mcpOut := agentMCPSearchResponse(t, f.ts, f.keyA, map[string]any{
+		"query": query, "session_id": "sess-hint", "hint_id": hintOut.HintID,
+	})
+	evMCP, err := f.st.GetSearchEvent(ctx, mcpOut.SearchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evMCP.HintID != hintOut.HintID || evMCP.ContractVersion != "1" || evMCP.EntrySource != "mcp" {
+		t.Fatalf("mcp search_event trace = %+v", evMCP)
+	}
+
+	// Mismatched session hint_id is rejected with 400 on search and recall.
+	for _, tc := range []struct {
+		name string
+		path string
+		body map[string]any
+	}{
+		{"search", "/api/agent/search", map[string]any{"query": query, "session_id": "sess-other", "hint_id": hintOut.HintID}},
+		{"recall", "/api/agent/recall", map[string]any{"user_message": query, "session_id": "sess-other", "hint_id": hintOut.HintID}},
+		{"search no session", "/api/agent/search", map[string]any{"query": query, "hint_id": hintOut.HintID}},
+	} {
+		resp, body := agentPostJSON(t, f.ts.URL+tc.path, f.keyA, nil, tc.body)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "E4001") || !strings.Contains(string(body), "hint_id") {
+			t.Fatalf("mismatched hint_id %s = %d: %s, want 400 E4001", tc.name, resp.StatusCode, body)
+		}
+	}
+
+	// Unknown hint_id is also a 400 validation error and writes no event.
+	before := agentCountTable(t, f.st, "search_event")
+	resp, body = agentPostJSON(t, f.ts.URL+"/api/agent/search", f.keyA, nil, map[string]any{
+		"query": query, "session_id": "sess-hint", "hint_id": "hint_does_not_exist",
+	})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "E4001") {
+		t.Fatalf("unknown hint_id search = %d: %s, want 400 E4001", resp.StatusCode, body)
+	}
+	if after := agentCountTable(t, f.st, "search_event"); after != before {
+		t.Fatalf("rejected hint_id wrote search_event: before=%d after=%d", before, after)
+	}
+
+	// Searches without hint_id remain unaffected.
+	resp, body = agentPostJSON(t, f.ts.URL+"/api/agent/search", f.keyA, nil, map[string]any{
+		"query": query, "session_id": "sess-plain",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("plain search = %d: %s", resp.StatusCode, body)
+	}
+	evPlain, err := f.st.GetSearchEvent(ctx, agentDecodeSearch(t, body).SearchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evPlain.HintID != "" || evPlain.ContractVersion != "1" || evPlain.EntrySource != "http" {
+		t.Fatalf("plain search_event trace = %+v", evPlain)
+	}
+}

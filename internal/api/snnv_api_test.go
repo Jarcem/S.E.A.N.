@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"testing"
@@ -367,5 +368,66 @@ func TestGraphHealthABPrecheckExposureRateAPI(t *testing.T) {
 	resp, body = adminScopedRequest(t, http.DefaultClient, "GET", f.ts.URL+"/api/admin/activation/graph-health", "", nil)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated graph-health = %d: %s, want 401", resp.StatusCode, body)
+	}
+}
+
+func TestActivationGraphHealthPostPrunesLegacyExplicitLinks(t *testing.T) {
+	f := newACLIsolationFixture(t)
+	ctx := context.Background()
+	now := domain.Now()
+	f.seedKnowledge(t, "legacy_hub", f.aclA, "Legacy hub", "legacy hub content")
+	for i := 0; i < 21; i++ {
+		id := fmt.Sprintf("legacy_n%02d", i)
+		f.seedKnowledge(t, id, f.aclA, "Legacy neighbor", "legacy neighbor content")
+		if err := f.st.UpsertActivationEdge(ctx, domain.ActivationEdge{
+			SrcID: "legacy_hub", DstID: id, EdgeType: "explicit_link", Weight: 0.8, Source: "legacy", UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// GET is read-only: it reports the violation without pruning.
+	resp, body := adminScopedRequest(t, http.DefaultClient, "GET", f.ts.URL+"/api/admin/activation/graph-health", f.adminKey, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET graph-health = %d: %s", resp.StatusCode, body)
+	}
+	var getReport service.ActivationGraphHealth
+	if err := json.Unmarshal(body, &getReport); err != nil {
+		t.Fatalf("decode GET graph-health: %v (%s)", err, body)
+	}
+	if getReport.ExplicitNeighborCapViolations != 1 || getReport.PrunedExplicitLinks != 0 {
+		t.Fatalf("GET graph-health = violations %d pruned %d, want 1/0", getReport.ExplicitNeighborCapViolations, getReport.PrunedExplicitLinks)
+	}
+	var edgeCount int
+	if err := f.st.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM activation_edge WHERE edge_type = 'explicit_link'").Scan(&edgeCount); err != nil {
+		t.Fatal(err)
+	}
+	if edgeCount != 21 {
+		t.Fatalf("GET graph-health mutated explicit edges: %d, want 21", edgeCount)
+	}
+
+	// POST runs the prune first and returns the summary count; the health
+	// report reflects the repaired graph.
+	resp, body = adminScopedRequest(t, http.DefaultClient, "POST", f.ts.URL+"/api/admin/activation/graph-health", f.adminKey, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST graph-health = %d: %s", resp.StatusCode, body)
+	}
+	var postReport service.ActivationGraphHealth
+	if err := json.Unmarshal(body, &postReport); err != nil {
+		t.Fatalf("decode POST graph-health: %v (%s)", err, body)
+	}
+	if postReport.PrunedExplicitLinks != 1 || postReport.ExplicitNeighborCapViolations != 0 || postReport.ExplicitSourceCapViolations != 0 {
+		t.Fatalf("POST graph-health = pruned %d violations %d/%d, want 1/0/0", postReport.PrunedExplicitLinks, postReport.ExplicitNeighborCapViolations, postReport.ExplicitSourceCapViolations)
+	}
+	// Idempotent POST: nothing left to prune.
+	resp, body = adminScopedRequest(t, http.DefaultClient, "POST", f.ts.URL+"/api/admin/activation/graph-health", f.adminKey, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("second POST graph-health = %d: %s", resp.StatusCode, body)
+	}
+	var again service.ActivationGraphHealth
+	if err := json.Unmarshal(body, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.PrunedExplicitLinks != 0 || again.ExplicitNeighborCapViolations != 0 {
+		t.Fatalf("second POST graph-health = pruned %d violations %d, want 0/0", again.PrunedExplicitLinks, again.ExplicitNeighborCapViolations)
 	}
 }

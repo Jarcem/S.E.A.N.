@@ -9,10 +9,11 @@ import (
 	"github.com/Jarcem/S.E.A.N/internal/domain"
 )
 
-// DefaultHintSearchLookahead is the window used to attribute a search_event to
-// an earlier Wiki-Hint in the same session. search_event does not yet carry
-// hint_id, so hint→search is necessarily an approximation (same session,
-// search at/after the hint event and within this lookahead).
+// DefaultHintSearchLookahead is the fallback window used to attribute a
+// search_event to an earlier Wiki-Hint in the same session when the hint event
+// has no exact hint_id link. Exact attribution uses search_event.hint_id ->
+// wiki_hint_event.id (and then search_feedback for adoption); the lookahead is
+// only an approximation for legacy/unlinked hint events.
 const DefaultHintSearchLookahead = 30 * time.Minute
 
 type hintTurnKey struct {
@@ -20,10 +21,27 @@ type hintTurnKey struct {
 	turnID    string
 }
 
+type hintEventRow struct {
+	ID        string
+	At        time.Time
+	SessionID string
+	TurnID    string
+	Hints     string
+	HintCount int
+}
+
 type hintExposureRow struct {
 	at          time.Time
+	hintID      string
 	sessionID   string
 	knowledgeID string
+}
+
+type hintSearchRow struct {
+	ID        string
+	SessionID string
+	HintID    string
+	At        time.Time
 }
 
 // WikiHintStats aggregates the persistent Wiki-Hint metrics over rows created
@@ -32,10 +50,16 @@ type hintExposureRow struct {
 // Metrics and their raw denominators:
 //   - wiki_hint_turn_coverage = hinted turns / agent_turn rows
 //   - hint_exposure_count     = sum(hint_count)
-//   - hint_to_search_rate     = hinted turns with a same-session search in
-//     [hint time, hint time + lookahead] / hinted turns
-//   - hint_to_adoption_rate   = hint-exposed knowledge_ids later adopted in the
-//     same session / total exposures (sum hint_count)
+//   - hint_to_search_rate     = hinted turns attributed to a search / hinted turns.
+//     Attribution is exact-first: a hint event with one or more search_event rows
+//     carrying its hint_id (and a compatible session) is attributed through that
+//     link; only hint events with no exact link fall back to a same-session search
+//     in [hint time, hint time + lookahead].
+//   - hint_to_adoption_rate   = hint-exposed knowledge_ids adopted / total
+//     exposures (sum hint_count). Exact chain: hint_id -> linked search_event.id
+//     -> search_feedback verdict='adopted' for a knowledge id in the hint. Only
+//     hint events without any exact link fall back to the same-session adoption
+//     window.
 //   - knowledge_utilization_rate = distinct knowledge adopted via feedback in
 //     the window (non-excluded sessions) / active knowledge (status='active')
 //
@@ -48,6 +72,10 @@ func (s *Store) WikiHintStats(ctx context.Context, since string, lookahead time.
 		lookahead = DefaultHintSearchLookahead
 	}
 	out.SearchLookaheadMinutes = int(lookahead / time.Minute)
+	sinceAt, err := parseUsageTime(since)
+	if err != nil {
+		return out, fmt.Errorf("parse hint stats since %q: %w", since, err)
+	}
 
 	// Denominator: distinct reported turns in the window.
 	if err := s.queryRow(ctx,
@@ -56,19 +84,21 @@ func (s *Store) WikiHintStats(ctx context.Context, since string, lookahead time.
 		return out, fmt.Errorf("count agent turns: %w", err)
 	}
 
-	// Hint events: coverage, exposure and adoption candidates.
+	// Hint events. All rows are loaded so a search can resolve a hint_id link
+	// even when the hint itself is just outside the metrics window; only
+	// in-window, non-excluded hint events count toward coverage/exposures.
 	hintRows, err := s.query(ctx,
-		"SELECT session_id,turn_id,hints,hint_count,created_at FROM wiki_hint_event WHERE created_at >= ? AND "+
-			notExcludedSessionSQL("session_id")+" ORDER BY created_at, id", since)
+		"SELECT id,session_id,turn_id,hints,hint_count,created_at FROM wiki_hint_event ORDER BY created_at, id")
 	if err != nil {
 		return out, fmt.Errorf("list wiki hint events: %w", err)
 	}
-	hintTimes := map[hintTurnKey][]time.Time{}
+	allHintsByID := map[string]hintEventRow{}
+	hintTurns := map[hintTurnKey][]hintEventRow{}
 	var exposures []hintExposureRow
 	for hintRows.Next() {
-		var sessionID, turnID, hints, createdAt string
+		var id, sessionID, turnID, hints, createdAt string
 		var hintCount int
-		if err := hintRows.Scan(&sessionID, &turnID, &hints, &hintCount, &createdAt); err != nil {
+		if err := hintRows.Scan(&id, &sessionID, &turnID, &hints, &hintCount, &createdAt); err != nil {
 			hintRows.Close()
 			return out, fmt.Errorf("scan wiki hint event: %w", err)
 		}
@@ -77,11 +107,16 @@ func (s *Store) WikiHintStats(ctx context.Context, since string, lookahead time.
 			hintRows.Close()
 			return out, fmt.Errorf("parse wiki hint created_at %q: %w", createdAt, err)
 		}
+		row := hintEventRow{ID: id, At: hintAt, SessionID: sessionID, TurnID: turnID, Hints: hints, HintCount: hintCount}
+		allHintsByID[id] = row
+		if hintAt.Before(sinceAt) || isExcludedSession(sessionID) {
+			continue
+		}
 		out.HintEvents++
 		out.HintExposureCount += hintCount
 		if sessionID != "" && turnID != "" {
 			key := hintTurnKey{sessionID: sessionID, turnID: turnID}
-			hintTimes[key] = append(hintTimes[key], hintAt)
+			hintTurns[key] = append(hintTurns[key], row)
 		}
 		// A corrupt hints payload must not fail the whole dashboard; it still
 		// counts toward hint_count (exposure) but contributes no knowledge ids.
@@ -90,7 +125,7 @@ func (s *Store) WikiHintStats(ctx context.Context, since string, lookahead time.
 			if item.KnowledgeID == "" || sessionID == "" {
 				continue
 			}
-			exposures = append(exposures, hintExposureRow{at: hintAt, sessionID: sessionID, knowledgeID: item.KnowledgeID})
+			exposures = append(exposures, hintExposureRow{at: hintAt, hintID: id, sessionID: sessionID, knowledgeID: item.KnowledgeID})
 		}
 	}
 	if err := hintRows.Err(); err != nil {
@@ -98,35 +133,88 @@ func (s *Store) WikiHintStats(ctx context.Context, since string, lookahead time.
 		return out, fmt.Errorf("iterate wiki hint events: %w", err)
 	}
 	hintRows.Close()
-	out.HintedTurns = len(hintTimes)
+	out.HintedTurns = len(hintTurns)
 
-	// Same-session searches in the window, for hint→search attribution.
-	searchTimes, err := s.searchTimesBySession(ctx, since)
+	// Same-session searches in the window (fallback) plus exact hint_id links.
+	searches, err := s.searchEventsForHints(ctx, since)
 	if err != nil {
 		return out, err
 	}
-	for key, times := range hintTimes {
-		searches := searchTimes[key.sessionID]
-		hit := false
-		for _, hintAt := range times {
-			if hasEventInWindow(searches, hintAt, hintAt.Add(lookahead)) {
+	searchTimes := map[string][]time.Time{}
+	exactByHint := map[string][]hintSearchRow{}
+	for _, sr := range searches {
+		if sr.SessionID != "" {
+			searchTimes[sr.SessionID] = append(searchTimes[sr.SessionID], sr.At)
+		}
+		if sr.HintID == "" {
+			continue
+		}
+		hint, ok := allHintsByID[sr.HintID]
+		if !ok {
+			continue
+		}
+		if hint.SessionID != "" && hint.SessionID != sr.SessionID {
+			continue
+		}
+		exactByHint[sr.HintID] = append(exactByHint[sr.HintID], sr)
+		out.HintIDLinkedSearches++
+	}
+	for sessionID := range searchTimes {
+		sort.Slice(searchTimes[sessionID], func(i, j int) bool { return searchTimes[sessionID][i].Before(searchTimes[sessionID][j]) })
+	}
+
+	// Hint→search attribution. A hint event with an exact link uses only that
+	// link; the time-window fallback applies only when the hint has no link.
+	for key, hints := range hintTurns {
+		hit, hasExact := false, false
+		for _, h := range hints {
+			if len(exactByHint[h.ID]) > 0 {
+				hasExact = true
 				hit = true
-				break
+				continue
+			}
+			if hasEventInWindow(searchTimes[key.sessionID], h.At, h.At.Add(lookahead)) {
+				hit = true
 			}
 		}
 		if hit {
 			out.HintedTurnsWithSearch++
 		}
+		if hasExact {
+			out.ExactAttributedTurns++
+		} else {
+			out.ApproxFallbackTurns++
+		}
+	}
+	switch {
+	case out.HintedTurns == 0:
+		out.AttributionMode = "none"
+	case out.ExactAttributedTurns == 0:
+		out.AttributionMode = "approximate"
+	case out.ApproxFallbackTurns == 0:
+		out.AttributionMode = "exact"
+	default:
+		out.AttributionMode = "mixed"
 	}
 
 	// Adopted feedback in the window: utilization numerator plus adoption
-	// evidence for same-session hint exposures.
-	adoptedBySession, adoptedDistinct, err := s.adoptedFeedbackSince(ctx, since)
+	// evidence for hint exposures. Exact chain first (linked search ids), then
+	// same-session fallback only for hint events without any exact link.
+	adoptedBySession, adoptedBySearch, adoptedDistinct, err := s.adoptedFeedbackSince(ctx, since)
 	if err != nil {
 		return out, err
 	}
 	out.AdoptedKnowledge = len(adoptedDistinct)
 	for _, exp := range exposures {
+		if exact := exactByHint[exp.hintID]; len(exact) > 0 {
+			for _, sr := range exact {
+				if adoptedBySearch[sr.ID][exp.knowledgeID] {
+					out.HintAdoptedExposures++
+					break
+				}
+			}
+			continue
+		}
 		times := adoptedBySession[exp.sessionID][exp.knowledgeID]
 		if hasEventInWindow(times, exp.at, time.Time{}) {
 			out.HintAdoptedExposures++
@@ -139,62 +227,69 @@ func (s *Store) WikiHintStats(ctx context.Context, since string, lookahead time.
 	return out, nil
 }
 
-func (s *Store) searchTimesBySession(ctx context.Context, since string) (map[string][]time.Time, error) {
+// searchEventsForHints lists in-window, non-excluded search events with the
+// identifiers needed for exact hint attribution and same-session fallback.
+func (s *Store) searchEventsForHints(ctx context.Context, since string) ([]hintSearchRow, error) {
 	rows, err := s.query(ctx,
-		"SELECT session_id,created_at FROM search_event WHERE created_at >= ? AND session_id <> '' AND "+
-			notExcludedSessionSQL("session_id"), since)
+		"SELECT id,session_id,hint_id,created_at FROM search_event WHERE created_at >= ? AND "+
+			notExcludedSessionSQL("session_id")+" ORDER BY created_at, id", since)
 	if err != nil {
 		return nil, fmt.Errorf("list search events for hint metrics: %w", err)
 	}
 	defer rows.Close()
-	out := map[string][]time.Time{}
+	out := []hintSearchRow{}
 	for rows.Next() {
-		var sessionID, createdAt string
-		if err := rows.Scan(&sessionID, &createdAt); err != nil {
+		var sr hintSearchRow
+		var createdAt string
+		if err := rows.Scan(&sr.ID, &sr.SessionID, &sr.HintID, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan search event for hint metrics: %w", err)
 		}
 		t, err := parseUsageTime(createdAt)
 		if err != nil {
 			return nil, fmt.Errorf("parse search created_at %q: %w", createdAt, err)
 		}
-		out[sessionID] = append(out[sessionID], t)
+		sr.At = t
+		out = append(out, sr)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate search events for hint metrics: %w", err)
-	}
-	for sessionID := range out {
-		sort.Slice(out[sessionID], func(i, j int) bool { return out[sessionID][i].Before(out[sessionID][j]) })
 	}
 	return out, nil
 }
 
 // adoptedFeedbackSince returns adopted feedback grouped by session and
-// knowledge id, plus the distinct adopted knowledge set over all non-excluded
+// knowledge id (fallback attribution), by search id and knowledge id (exact
+// chain), plus the distinct adopted knowledge set over all non-excluded
 // sessions (including searches with an empty session_id, which still represent
 // a real adoption for knowledge_utilization_rate).
-func (s *Store) adoptedFeedbackSince(ctx context.Context, since string) (map[string]map[string][]time.Time, map[string]bool, error) {
+func (s *Store) adoptedFeedbackSince(ctx context.Context, since string) (map[string]map[string][]time.Time, map[string]map[string]bool, map[string]bool, error) {
 	rows, err := s.query(ctx,
-		"SELECT e.session_id,sf.knowledge_id,e.created_at FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id "+
+		"SELECT e.id,e.session_id,sf.knowledge_id,e.created_at FROM search_feedback sf JOIN search_event e ON e.id = sf.search_id "+
 			"WHERE sf.verdict = 'adopted' AND e.created_at >= ? AND "+notExcludedSessionSQL("e.session_id"), since)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list adopted feedback for hint metrics: %w", err)
+		return nil, nil, nil, fmt.Errorf("list adopted feedback for hint metrics: %w", err)
 	}
 	defer rows.Close()
 	bySession := map[string]map[string][]time.Time{}
+	bySearch := map[string]map[string]bool{}
 	distinct := map[string]bool{}
 	for rows.Next() {
-		var sessionID, knowledgeID, createdAt string
-		if err := rows.Scan(&sessionID, &knowledgeID, &createdAt); err != nil {
-			return nil, nil, fmt.Errorf("scan adopted feedback for hint metrics: %w", err)
+		var searchID, sessionID, knowledgeID, createdAt string
+		if err := rows.Scan(&searchID, &sessionID, &knowledgeID, &createdAt); err != nil {
+			return nil, nil, nil, fmt.Errorf("scan adopted feedback for hint metrics: %w", err)
 		}
 		if knowledgeID == "" {
 			continue
 		}
 		t, err := parseUsageTime(createdAt)
 		if err != nil {
-			return nil, nil, fmt.Errorf("parse adopted search created_at %q: %w", createdAt, err)
+			return nil, nil, nil, fmt.Errorf("parse adopted search created_at %q: %w", createdAt, err)
 		}
 		distinct[knowledgeID] = true
+		if bySearch[searchID] == nil {
+			bySearch[searchID] = map[string]bool{}
+		}
+		bySearch[searchID][knowledgeID] = true
 		if sessionID == "" {
 			continue
 		}
@@ -204,7 +299,7 @@ func (s *Store) adoptedFeedbackSince(ctx context.Context, since string) (map[str
 		bySession[sessionID][knowledgeID] = append(bySession[sessionID][knowledgeID], t)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("iterate adopted feedback for hint metrics: %w", err)
+		return nil, nil, nil, fmt.Errorf("iterate adopted feedback for hint metrics: %w", err)
 	}
 	for sessionID := range bySession {
 		for knowledgeID := range bySession[sessionID] {
@@ -212,7 +307,7 @@ func (s *Store) adoptedFeedbackSince(ctx context.Context, since string) (map[str
 			sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
 		}
 	}
-	return bySession, distinct, nil
+	return bySession, bySearch, distinct, nil
 }
 
 // hasEventInWindow reports whether any sorted event time falls in [from, to].

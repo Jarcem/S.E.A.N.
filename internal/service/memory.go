@@ -689,7 +689,8 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	if tcfg, err := s.LoadTaxonomyReplanConfig(ctx); err == nil && tcfg.LLMTaxonomyReplanEnabled && s.LLM != nil {
 		projects, domains, serr := s.taxonomySnapshot(ctx)
 		if serr == nil {
-			if r, cerr := s.classifyTaxonomy(ctx, title, summary, projectID, knDomain, projects, domains, 0); cerr == nil && r.Confidence >= tcfg.MinConfidence {
+			rel := s.computeTaxonomyRelatedness(ctx, tcfg, s.Embedder.Embed(summary), key.ACLPolicyID, knDomain)
+			if r, cerr := s.classifyTaxonomy(ctx, title, summary, projectID, knDomain, projects, domains, rel); cerr == nil && r.Confidence >= tcfg.MinConfidence {
 				p := strings.TrimSpace(r.ProjectID)
 				d := strings.TrimSpace(r.KnowledgeDomain)
 				if p == "" {
@@ -703,7 +704,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 					d = knDomain
 				}
 				projectID, knDomain = p, d
-				rec := domain.KnowledgeClassification{ID: domain.NewID("kcx"), KnowledgeID: kID, ProjectID: projectID, KnowledgeDomain: knDomain, Source: "llm", Confidence: r.Confidence, Reason: r.Reason, ChangedBy: "system:distill", CreatedAt: now}
+				rec := domain.KnowledgeClassification{ID: domain.NewID("kcx"), KnowledgeID: kID, ProjectID: projectID, KnowledgeDomain: knDomain, Source: "llm", Confidence: r.Confidence, Reason: withRelatednessAnnotation(r.Reason, rel), ChangedBy: "system:distill", CreatedAt: now}
 				classifyRec = &rec
 			}
 		}

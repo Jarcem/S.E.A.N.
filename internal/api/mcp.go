@@ -21,6 +21,8 @@ type mcpSearchKnowledgeArgs struct {
 	KnowledgeDomain   string `json:"knowledge_domain,omitempty"`
 	PostID            string `json:"post_id,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
+	HintID            string `json:"hint_id,omitempty"`
+	ContractVersion   string `json:"contract_version,omitempty"`
 	TopK              int    `json:"top_k,omitempty"`
 	IncludeEvidence   bool   `json:"include_evidence,omitempty"`
 	ActivationEnabled *bool  `json:"activation_enabled,omitempty"`
@@ -45,7 +47,11 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 				traceEnabled = &v
 			}
 		}
-		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, APIKeyID: p.ID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled, TraceEnabled: traceEnabled}, s.allowedACLIDs(p))
+		contractVersion := strings.TrimSpace(args.ContractVersion)
+		if contractVersion == "" {
+			contractVersion = agentUsageContractVersion
+		}
+		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, HintID: args.HintID, ContractVersion: contractVersion, EntrySource: "mcp", APIKeyID: p.ID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled, TraceEnabled: traceEnabled}, s.allowedACLIDs(p))
 		if err != nil {
 			s.Metrics.Inc("mcp_search_error_total")
 			return nil, nil, err

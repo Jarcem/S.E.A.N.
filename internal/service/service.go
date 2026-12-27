@@ -212,24 +212,59 @@ func hasStringValue(list []string, want string) bool {
 	return false
 }
 
+// searchGovernanceAllows reports whether k may be surfaced by search for the
+// caller's ACLs and optional project/domain scope. LanceDB worker hits are not
+// trusted: every returned knowledge item and every activation candidate (seed
+// or activation-only) is re-checked against the authoritative store record.
+// An empty ACL list matches nothing, non active|provisional status is rejected,
+// and a valid_to that is already past or cannot be parsed fails closed.
+func searchGovernanceAllows(k domain.Knowledge, aclIDs []string, projectID, knowledgeDomain string, now time.Time) bool {
+	if !hasStringValue(aclIDs, k.ACLPolicyID) {
+		return false
+	}
+	if k.Status != "active" && k.Status != "provisional" {
+		return false
+	}
+	if k.ValidTo != nil {
+		validTo, err := time.Parse(time.RFC3339Nano, *k.ValidTo)
+		if err != nil || !validTo.After(now) {
+			return false
+		}
+	}
+	if projectID != "" && k.ProjectID != projectID {
+		return false
+	}
+	if knowledgeDomain != "" && k.KnowledgeDomain != knowledgeDomain {
+		return false
+	}
+	return true
+}
+
 // activationAllowed returns the permission mask used for activation expansion.
 // Unlike the initial seed set it is not limited to LanceDB hits: an authorized
 // associated knowledge node may be surfaced by spreading activation even when
-// it was not returned by the lexical/vector top-K query.
-func (s *Service) activationAllowed(ctx context.Context, aclIDs []string) func(string) bool {
+// it was not returned by the lexical/vector top-K query. It applies the same
+// governance predicate as hit filtering so activation cannot bypass ACL,
+// status, validity, project, or domain scoping.
+func (s *Service) activationAllowed(ctx context.Context, aclIDs []string, projectID, knowledgeDomain string, now time.Time) func(string) bool {
 	cache := make(map[string]bool)
 	return func(id string) bool {
 		if v, ok := cache[id]; ok {
 			return v
 		}
 		k, err := s.St.GetKnowledge(ctx, id)
-		ok := err == nil && hasStringValue(aclIDs, k.ACLPolicyID) && (k.Status == "active" || k.Status == "provisional")
+		ok := err == nil && searchGovernanceAllows(k, aclIDs, projectID, knowledgeDomain, now)
 		cache[id] = ok
 		return ok
 	}
 }
 
 func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOptions, aclIDs []string) (*SearchResponse, error) {
+	if len(aclIDs) == 0 {
+		// Fail closed: an empty ACL set must never reach the worker's unfiltered
+		// query, nor rely on the worker to apply ACL filtering for us.
+		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+	}
 	vec := s.Embedder.Embed(query)
 	candK := opts.TopK
 	if candK < 20 {
@@ -264,6 +299,27 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	if len(order) == 0 {
 		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
 	}
+	// Rehydrate every candidate before it can be seeded or returned. The worker
+	// may return hits for knowledge that is out of scope, expired, rejected, or
+	// in another ACL; those candidates are dropped here so they never consume
+	// seed slots or appear in the final result set.
+	now := time.Now().UTC()
+	allowedOrder := make([]string, 0, len(order))
+	allowedKnowledge := make(map[string]domain.Knowledge, len(order))
+	for _, id := range order {
+		k, err := s.St.GetKnowledge(ctx, id)
+		if err != nil {
+			continue
+		}
+		if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, now) {
+			continue
+		}
+		allowedKnowledge[id] = k
+		allowedOrder = append(allowedOrder, id)
+	}
+	if len(allowedOrder) == 0 {
+		return &SearchResponse{Results: []SearchItem{}, Total: 0, HasMore: false}, nil
+	}
 	acfg, err := s.effectiveActivation(ctx, opts.ProjectID, opts.KnowledgeDomain)
 	if err != nil {
 		return nil, err
@@ -280,7 +336,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 	guardApplied := acfg.SelfReinforcementGuard && opts.SessionID != ""
 	lowFactor, lowThreshold := s.governanceForSearch(ctx)
 	openConflicts := s.openConflictSet(ctx)
-	allowedForActivation := s.activationAllowed(ctx, aclIDs)
+	allowedForActivation := s.activationAllowed(ctx, aclIDs, opts.ProjectID, opts.KnowledgeDomain, now)
 	act := map[string]float64{}
 	var seedIDs, litIDs []string
 	pathSteps := make([]activation.PathStep, 0)
@@ -290,13 +346,13 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 		if err != nil {
 			return nil, err
 		}
-		seeds := make([]activationSeed, 0, min(len(order), 20))
-		for i, id := range order {
+		seeds := make([]activationSeed, 0, min(len(allowedOrder), 20))
+		for i, id := range allowedOrder {
 			if i >= 20 {
 				break
 			}
 			if acfg.SelfReinforcementGuard && opts.SessionID != "" {
-				if kk, err := s.St.GetKnowledge(ctx, id); err == nil && kk.SourceSessionID != "" && kk.SourceSessionID == opts.SessionID {
+				if kk := allowedKnowledge[id]; kk.SourceSessionID != "" && kk.SourceSessionID == opts.SessionID {
 					continue
 				}
 			}
@@ -322,13 +378,10 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			s.Metrics.ObserveHistogram("activation_lit_nodes", map[string]string{}, float64(len(litIDs)))
 		}
 	}
-	items := make([]SearchItem, 0, len(order))
-	for _, kid := range order {
+	items := make([]SearchItem, 0, len(allowedOrder))
+	for _, kid := range allowedOrder {
 		h := best[kid]
-		k, err := s.St.GetKnowledge(ctx, kid)
-		if err != nil {
-			continue
-		}
+		k := allowedKnowledge[kid]
 		activationScore := act[kid]
 		score := s.MVP.SearchVector*h.VectorScore + s.MVP.SearchBM25*h.BM25Score + s.MVP.SearchActivation*activationScore
 		if k.Status == "provisional" {
@@ -358,7 +411,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			if err != nil {
 				continue
 			}
-			if !hasStringValue(aclIDs, k.ACLPolicyID) {
+			if !searchGovernanceAllows(k, aclIDs, opts.ProjectID, opts.KnowledgeDomain, now) {
 				continue
 			}
 			activationScore := act[id]
@@ -369,7 +422,7 @@ func (s *Service) searchLanceDB(ctx context.Context, query string, opts SearchOp
 			if score <= 0 {
 				continue
 			}
-			item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, ActivationScore: activationScore, ActivationOnly: true, SourceType: k.SourceType, Confidence: k.Confidence, LowConfidence: k.Confidence < lowThreshold, ConflictOpen: openConflicts[k.ID], ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
+			item := SearchItem{KnowledgeID: k.ID, NodeID: k.NodeID, Title: k.Title, Summary: k.Summary, Score: score, ActivationScore: activationScore, ActivationOnly: true, SourceType: k.SourceType, ProjectID: k.ProjectID, KnowledgeDomain: k.KnowledgeDomain, Confidence: k.Confidence, LowConfidence: k.Confidence < lowThreshold, ConflictOpen: openConflicts[k.ID], ACLPolicyID: k.ACLPolicyID, Status: k.Status, ValidTo: k.ValidTo, Evidence: []domainEvidence{}}
 			if opts.IncludeEvidence {
 				if ev, err := s.St.GetEvidenceForKnowledge(ctx, id); err == nil {
 					item.Evidence = ev

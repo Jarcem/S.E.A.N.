@@ -1,5 +1,10 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-28 · DSH 0.4 turn-hook compatibility / DSH 0.4 兼容
+
+- dsh-turn-hook: widen `engines.dsh` from `^0.3.0-rc.4` to `^0.4.0-rc.1` so the plugin loads on DSH 0.4.0-rc.1. The hook surfaces (`ctx.on("session/event")`, `ctx.on("session/disposed")`, event shapes, `ctx.logger`) are unchanged by the v0.3.0-rc.4 → v0.4.0-rc.1 upgrade guides.
+- dsh-turn-hook：将 `engines.dsh` 从 `^0.3.0-rc.4` 放宽为 `^0.4.0-rc.1`，使插件可在 DSH 0.4.0-rc.1 加载。hook 使用的接口（`ctx.on("session/event")`、`ctx.on("session/disposed")`、事件形状、`ctx.logger`）在 v0.3.0-rc.4 → v0.4.0-rc.1 升级指南中无变更。
+
 ## v1.1.0 — 2026-12-28 · M1.1 closure, SNN-V/AUC and operations hardening / M1.1 收口、SNN-V/AUC 与运维加固
 
 > 本版本汇总 2026-12-27 的 M1.1 收口、SNN-V、AUC、配置项补齐与无感自重启等工作；详细实现与剩余边界见 `README.md` / `README.zh-CN.md` 与 `RELEASE_NOTES_v1.1.0.md`。

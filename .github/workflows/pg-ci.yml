@@ -25,9 +25,9 @@ jobs:
       DB_BACKEND: postgres
       POSTGRES_DSN: postgres://sean:sean@localhost:5432/sean?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.22"
+          go-version-file: go.mod
       - name: Test PostgreSQL backend
         run: go test ./internal/store/ -run TestPostgresBackend -count=1

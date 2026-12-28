@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.0.2</strong> · <a href="RELEASE_NOTES_v1.0.2.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.0.2">下载</a></p>
+<p align="center"><strong>v1.1.0</strong> · <a href="RELEASE_NOTES_v1.1.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.1.0">下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回在被验证前不宣称价值，周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.1.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -84,14 +84,14 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2026-12-27 · 配置热重启：保存需重启的配置后无感自重启（Unreleased）
+### 2026-12-28 · 配置热重启：保存需重启的配置后无感自重启（v1.1.0）
 
 - **自动自重启** — 模型配置与存储配置（`POST /api/config/models`、`POST /api/config/storage`）保存后若与当前生效配置不同，服务端会在返回响应后自动触发重启，无需人工重启：先优雅排空 HTTP 请求、停止调度器与 Worker、写入 `auto_restart` 审计并持久化活跃管理会话，再以同一二进制执行进程替换。
 - **无感交接** — Unix 下通过继承监听 socket fd（`SEAN_LISTENER_FD`）保持端口持续可连接，新进程初始化期间连接在内核队列等待而非被拒绝；活跃管理会话以 0600 临时文件交接（随机 nonce 经环境变量传递，导入后删除），并在新数据库中校验 API Key 仍有效（切换数据库后旧会话会安全失效，需要重新登录）。进程 PID 保持不变（`syscall.Exec`），对容器 PID 1 友好；Windows 回退为拉起新进程后退出旧进程，可能存在短暂重连窗口。
 - **前端无感刷新** — 模型/存储配置保存响应新增 `auto_restart: true`；管理端显示“服务正在自动重启以生效…”，轮询 `/ready` 并在重启完成后自动重新读取配置，清除“待重启”标记；管理员无需手动刷新或重新登录（同一数据库场景）。
 - **边界** — 自重启会重置进程内指标与限流计数；Embedding 模型/维度变更仍需重建索引；切换数据库后端不会迁移数据；若保存的新存储配置无法启动，新进程会失败，旧进程已退出（与手动重启一致的风险）。
 
-### 2026-12-27 · M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch（Unreleased）
+### 2026-12-28 · M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch（v1.1.0）
 
 - **证据真实性链 + 多页结构边** — `evidence` 新增 `source_document_id` / `content_hash` / `verification` / `verified_at`。提案、蒸馏证据由服务端验证：内部 chunk/来源文档（Docling 分块；原始文件删除后仍可凭分块+证据链验证）或 `session:<sid>#turn-N` 的 turn digest；命中写 `verified_chunk` / `verified_source` / `verified_digest`，篡改/跨 ACL/内部引用缺失为 `mismatch`，仅外部自述为 `self_attested`。质量门要求至少一条已验证证据链，自述或伪造证据只进 `provisional` 复核，`confidence` 不能绕过验证。多页 Docling 文档按页生成多条知识（单页/嵌入式保持原行为），相邻页以 `structure` 边 0.6 实际产出，重导入清理旧边。
 - **R-08 统一 LLM 预算 / 断路器 + R-11 fail-safe** — 全部 LLM 调用（蒸馏、冲突裁决、Wiki-M、taxonomy）经统一 gateway；`daily_token_limit` 统计全部调用（失败/重试按用量或估算，缓存命中 0 token）；新增 `daily_llm_call_limit`、`project_daily_token_limits`、`domain_daily_token_limits` 与可选进程内缓存 `LLM_CACHE_TTL_SECONDS`；监控展示 attempts/failures/retries/estimated/cache/by_purpose。会话断路器扩展到 `propose_knowledge`（可选 `session_id`）与观察期晋升（`SourceSessionID`），超限或打开时保持 `provisional` + 复核工单。R-11：未传 `session_id` 时 fail-safe 仅返回 active 并标记 `self_reinforcement=degraded`（JSON + `X-SEAN-Self-Reinforcement` 头）；同会话排除自身未验证知识。失败/重试/冲突/Wiki/taxonomy 调用现在都计入预算。
@@ -103,7 +103,7 @@ v1.0.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **Web UI 配置项补齐** — 管理端新增：SNN 反馈学习（`activation_feedback` 全字段）、在线 A/B 实验（实验 ID/开关/比例/作用域/时间）、更新检查配置、API Key 页的动态角色绑定（role_binding 列表/新增/删除）、MVP 表单的 `llm_cache_ttl_seconds`；此前新增的 token/scope 预算、调用上限、断路器、Wiki-Hint、R-09 缺号策略、相关性与 Wiki-M 风险策略等配置均已在 Web UI 有对应表单。
 - **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 默认按本轮设置为 0.37，但仍待真实标注数据验证；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
 
-### 2026-12-27 · SNN-V 与 AUC：图学习、评测与使用率闭环（Unreleased）
+### 2026-12-28 · SNN-V 与 AUC：图学习、评测与使用率闭环（v1.1.0）
 
 - **SNN-V3 反馈→Hebbian** — 新增 `GET/POST /api/config/activation-feedback`（默认 `enabled=false`；30 天窗口、初始 0.2 / 步长 0.1 / 上限 0.9、负向系数 0.5、同 session 去重 30 天、每次 2–10 条 adopted）。开启后激活维护任务从当前 `search_feedback` 状态幂等重算 `feedback_cooccur` 对称边（success=1.0、partial=0.5；`adopted×rejected` 计入 `C_neg`；负向只降低反馈边、不改显式边），删除已无证据的反馈边并写审计；`implicit_cooccur` 与 `feedback_cooccur` 同对合并取较大权重，显式边独立保留。
 - **SNN-V2 边供给与图健康** — 新增人工关联 API（`POST/GET /api/admin/knowledge/{id}/links`、`DELETE …/links/{target}`）：仅管理员发布权限、同 ACL、对称 `manual` 显式边、单节点人工/总显式邻居上限与审计。导入后为同源文档 / 相邻页知识生成 `structure` 边（当前导入器每文档生成一条知识，结构边需多知识/文档才会实际生效）。`GET/POST /api/admin/activation/graph-health` 输出边/节点/孤立节点/度数分布、反馈边占比、显式邻居上限违规与 A/B 前置检查（`activation_only_exposure_rate ≥50%` 才 `ready`）。
@@ -915,7 +915,7 @@ S.E.A.N/
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据真实性链、置信度、敏感信息模式、高风险主题与有效期。提案必须至少有一条可验证证据链（内部 chunk/来源文档或 turn digest）；仅自述/篡改/跨 ACL 证据保持 `provisional`。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
-- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分已实现，v1.0.2 起默认开启（`snn_relatedness_weight` 默认 0.37；已有保存配置保持原值），待真实数据验证。
+- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分始于 v1.0.2，v1.1.0 起默认权重 0.37（已有保存配置保持原值），待真实数据验证。
 - 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）、人工关联边与多页导入的 `structure` 结构边（相邻页 0.6，单页/嵌入式维持原单条知识行为）。Wiki 互链、Ontology 等其余显式边来源仍属后续。
 - SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补（无精确链时回退同 session 30 分钟近似）。真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、AUC 两周实验与目标值尚未运行/验证；SNN relatedness 权重默认 0.37，仍待真实标注数据验证。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。

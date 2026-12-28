@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/Jarcem/S.E.A.N/internal/version"
 )
 
 func updateCheckServer(t *testing.T, tag string, status *int32) *httptest.Server {
@@ -74,13 +76,13 @@ func TestRunUpdateCheckStoresStatusAndAuditsOnce(t *testing.T) {
 func TestRunUpdateCheckUpToDate(t *testing.T) {
 	ctx := context.Background()
 	s, st, _ := testService(t)
-	srv := updateCheckServer(t, "v1.0.2", nil)
+	srv := updateCheckServer(t, "v"+version.Version, nil)
 	t.Setenv("SEAN_UPDATE_CHECK_URL", srv.URL)
 	res, err := s.RunUpdateCheck(ctx)
 	if err != nil {
 		t.Fatalf("RunUpdateCheck: %v", err)
 	}
-	if res.UpdateAvailable || res.Status != "ok" || res.LatestVersion != "1.0.2" {
+	if res.UpdateAvailable || res.Status != "ok" || res.LatestVersion != version.Version {
 		t.Fatalf("result = %+v", res)
 	}
 	events, _ := st.ListAudit(ctx, 100, 0)

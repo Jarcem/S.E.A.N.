@@ -1,42 +1,47 @@
 # Changelog / 变更日志
 
-## Unreleased — 2026-12-27 · Seamless self-restart for restart-required configuration / 需重启配置的无感自重启
+## v1.1.0 — 2026-12-28 · M1.1 closure, SNN-V/AUC and operations hardening / M1.1 收口、SNN-V/AUC 与运维加固
 
-### English
+> 本版本汇总 2026-12-27 的 M1.1 收口、SNN-V、AUC、配置项补齐与无感自重启等工作；详细实现与剩余边界见 `README.md` / `README.zh-CN.md` 与 `RELEASE_NOTES_v1.1.0.md`。
+> This release aggregates the 2026-12-27 M1.1 closure, SNN-V, AUC, Web UI configuration coverage and seamless self-restart work; see `README.md` / `README.zh-CN.md` and `RELEASE_NOTES_v1.1.0.md` for details and remaining boundaries.
+
+### Seamless self-restart for restart-required configuration / 需重启配置的无感自重启
+
+#### English
 
 - **Automatic self-restart**: saving model or storage configuration through `POST /api/config/models` / `POST /api/config/storage` now triggers a graceful automatic restart when the saved config differs from the active process. The response is sent first (and includes `auto_restart: true` plus the existing `restart_required`), then the HTTP server drains, the scheduler executor and Python worker stop, an `auto_restart` audit event is written, active admin sessions are handed off, the store closes, and the process image is replaced with the same executable and environment.
 - **Zero(ish)-downtime handoff**: on Unix the HTTP listener is duplicated with close-on-exec cleared and inherited via `SEAN_LISTENER_FD`, so the port stays bound and connections queue in the kernel while the nested process opens the store/worker instead of receiving connection refusals. `syscall.Exec` preserves the PID (container PID 1 friendly). The replacement removes `SEAN_LISTENER_FD` after adopting it. Windows falls back to spawning the replacement and exiting the old process (brief reconnect gap possible).
 - **Admin session preservation**: active unexpired sessions are serialized to a 0600 `.sean-restart-sessions-<nonce>.json` file in the data dir and the random nonce is passed through `SEAN_RESTART_HANDOFF`; the new process imports them, validates each API-key session against the newly opened database (keys missing/inactive are dropped; user sessions only need to be unexpired), and deletes the file. Stale handoff files older than 10 minutes are cleaned at startup. The admin UI shows “service is auto-restarting…”, polls `/ready` (minimum wait so it doesn't observe the old process), reloads the model/storage config, and clears the pending-restart badge without a manual reload or re-login when the same database is used.
 - **Behavior / limits**: config saves on an in-process API test server without a host restart hook behave as before (`restart_required` only); `-stdio` never restarts. Self-restart resets in-process metrics and rate limits; embedding model/dimension changes still need an index rebuild; DB backend switches still do not migrate data and may invalidate sessions whose keys are absent in the new DB; a storage config that cannot start will make the replacement exit (same risk as a manual restart).
 
-### 中文
+#### 中文
 
 - **自动自重启**：通过 `POST /api/config/models` / `POST /api/config/storage` 保存模型或存储配置时，若保存值与当前进程生效配置不同，服务会在返回响应后自动优雅重启。顺序为：先返回响应（含既有 `restart_required` 与新增 `auto_restart: true`），再排空 HTTP 连接、停止调度器与 Python Worker、写入 `auto_restart` 审计、交接活跃管理会话、关闭业务库，最后以同一可执行文件与环境替换进程。
 - **近乎无中断交接**：Unix 下复制 HTTP 监听 socket 并清除 close-on-exec，经 `SEAN_LISTENER_FD` 交给新进程，端口保持绑定，新进程初始化期间连接在内核队列等待而不会被拒绝；`syscall.Exec` 保持 PID 不变（对容器 PID 1 友好）。新进程接管后清除 `SEAN_LISTENER_FD`。Windows 回退为拉起新进程后退出旧进程，可能有短暂重连窗口。
 - **管理会话保持**：把未过期的活跃会话写入数据目录下 0600 的 `.sean-restart-sessions-<nonce>.json` 临时文件，随机 nonce 经 `SEAN_RESTART_HANDOFF` 传递；新进程导入后逐个校验 API Key 在新打开的数据库中仍存在且有效（缺失/失效则丢弃；user 会话仅校验未过期），随后删除文件。启动时清理超过 10 分钟的陈旧交接文件。管理端显示“服务正在自动重启…”，轮询 `/ready`（带最小等待避免读到旧进程），重启完成后自动重新读取模型/存储配置并清除“待重启”标记；同一数据库场景下无需手动刷新或重新登录。
 - **行为与边界**：在未设置宿主重启钩子的进程内 API 测试环境中，配置保存行为保持不变（仅返回 `restart_required`）；`-stdio` 不触发重启。自重启会重置进程内指标与限流计数；Embedding 模型/维度变更仍需重建索引；切换数据库后端仍不迁移数据，且新库中不存在对应 Key 的旧会话会失效；若保存的新存储配置无法启动，替换进程会退出（与手动重启风险相同）。
 
-## Unreleased — 2026-12-27 · SNN relatedness default 0.37 and GitHub Release update check / SNN 关联性默认 0.37 与 GitHub Release 更新检查
+### SNN relatedness default 0.37 and GitHub Release update check / SNN 关联性默认 0.37 与 GitHub Release 更新检查
 
-### English
+#### English
 
 - **SNN relatedness default weight**: `DefaultTaxonomyReplanConfig()` now sets `snn_relatedness_weight=0.37` (previously `0`). The weighted relatedness continues to be sent to taxonomy classification as an additional feature (with raw score, weight and weight version recorded in the audit trail) and observed in `sean_snn_relatedness_score`; the admin Taxonomy form hint and docs reflect the new default. Existing stored taxonomy configs keep their saved value; fresh or unset configs use 0.37. Validation still requires `[0,1]`.
-- **GitHub Release update check**: new `internal/updatecheck` package and `internal/version` package centralize the current version (`1.0.2`) across CLI/HTTP/MCP/monitor. In HTTP server mode, SEAN runs a read-only check immediately at startup and then every hour (default `1h`; override with `SEAN_UPDATE_CHECK_ENABLED=false` to disable, `SEAN_UPDATE_CHECK_INTERVAL` to change cadence) against the GitHub Release latest API `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest` (override endpoint with `SEAN_UPDATE_CHECK_URL`; optional token via `SEAN_UPDATE_CHECK_TOKEN`). The checker parses the release tag with semver comparison (leading `v`, 1–3 components, pre-release rules, build metadata ignored), records status/latest version/URL/checked time in settings under `update_check_status`, exposes it as `update` in `GET /api/admin/monitor` and in the monitor service-status card, logs available updates, and writes a one-time `update_available` audit for each newly discovered latest version. Failed checks persist the error, preserve last successful release metadata, and never block startup. It is read-only (no download/install). `-stdio` mode does not run the check. Tests cover release fetch, update/up-to-date/prerelease/error paths, semver compare, monitor exposure, service persistence/audit idempotency and helper defaults.
+- **GitHub Release update check**: new `internal/updatecheck` package and `internal/version` package centralize the current application version across CLI/HTTP/MCP/monitor. In HTTP server mode, SEAN runs a read-only check immediately at startup and then every hour (default `1h`; override with `SEAN_UPDATE_CHECK_ENABLED=false` to disable, `SEAN_UPDATE_CHECK_INTERVAL` to change cadence) against the GitHub Release latest API `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest` (override endpoint with `SEAN_UPDATE_CHECK_URL`; optional token via `SEAN_UPDATE_CHECK_TOKEN`). The checker parses the release tag with semver comparison (leading `v`, 1–3 components, pre-release rules, build metadata ignored), records status/latest version/URL/checked time in settings under `update_check_status`, exposes it as `update` in `GET /api/admin/monitor` and in the monitor service-status card, logs available updates, and writes a one-time `update_available` audit for each newly discovered latest version. Failed checks persist the error, preserve last successful release metadata, and never block startup. It is read-only (no download/install). `-stdio` mode does not run the check. Tests cover release fetch, update/up-to-date/prerelease/error paths, semver compare, monitor exposure, service persistence/audit idempotency and helper defaults.
 - **Update-check configuration in Web UI/API**: `GET/POST /api/config/update-check` and the admin **Configuration → Update check** form manage `enabled`, `interval_minutes`, `release_api_url` and a write-only `token` (stored under settings `update_check_config`; token never returned, empty keeps the stored value). Saved config overrides environment defaults for enabled/interval; empty URL/token fall back to env. Saving audits `config_change` and, when enabled, triggers an immediate background check. The server loop reloads config dynamically (disabled config polls every 30s so UI re-enable needs no restart).
 - **Web UI configuration coverage**: added admin forms for SNN feedback learning (all `activation_feedback` fields), online A/B experiment config (`/api/config/experiment`), update-check config, dynamic `role_binding` list/create/delete on the API Key tab, and `llm_cache_ttl_seconds` in the MVP form (persisted TTL overrides `LLM_CACHE_TTL_SECONDS`; cache is recreated when TTL changes). Existing forms already covered token/scope budgets, call limits, breakers, Wiki-Hint, R-09 gap policy, relatedness weight and Wiki-M risk policy.
 - **Remaining limits**: `snn_relatedness_weight` now defaults to 0.37 as requested, but real labeled offline calibration/validation is still pending; update checks use the public GitHub API without a token by default (optional token supported) and are informational only.
 
-### 中文
+#### 中文
 
 - **SNN 关联性默认权重**：`DefaultTaxonomyReplanConfig()` 的 `snn_relatedness_weight` 由 `0` 调整为 `0.37`。加权关联性继续作为 taxonomy 分类的附加特征（审计记录原始分、权重与权重版本）并记录 `sean_snn_relatedness_score`；管理端 Taxonomy 表单提示与文档同步新默认值。已保存的 taxonomy 配置保持原值，新库/未保存配置使用 0.37；校验范围仍为 `[0,1]`。
-- **GitHub Release 更新检查**：新增 `internal/updatecheck` 与 `internal/version`，CLI/HTTP/MCP/监控统一使用当前版本（`1.0.2`）。HTTP 服务模式启动时立即执行一次只读检查，之后每小时执行一次（默认 `1h`；`SEAN_UPDATE_CHECK_ENABLED=false` 可关闭，`SEAN_UPDATE_CHECK_INTERVAL` 可调间隔），请求 GitHub Release latest API `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`（`SEAN_UPDATE_CHECK_URL` 可覆盖端点，`SEAN_UPDATE_CHECK_TOKEN` 可提供可选 token）。检查器按语义化版本比较 release tag（支持前导 `v`、1–3 段版本、预发布规则、忽略 build metadata），将状态/最新版本/URL/检查时间持久化到 settings `update_check_status`，通过 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示，发现更新时写日志，并为每个新发现的最新版本写一次 `update_available` 审计。检查失败保存错误并保留上次成功元数据，不阻塞启动；仅检查不下载/安装。`-stdio` 模式不执行检查。测试覆盖 Release 获取、有更新/已最新/预发布/错误路径、版本比较、监控展示、service 持久化与审计幂等、辅助默认值。
+- **GitHub Release 更新检查**：新增 `internal/updatecheck` 与 `internal/version`，CLI/HTTP/MCP/监控统一使用当前应用版本。HTTP 服务模式启动时立即执行一次只读检查，之后每小时执行一次（默认 `1h`；`SEAN_UPDATE_CHECK_ENABLED=false` 可关闭，`SEAN_UPDATE_CHECK_INTERVAL` 可调间隔），请求 GitHub Release latest API `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`（`SEAN_UPDATE_CHECK_URL` 可覆盖端点，`SEAN_UPDATE_CHECK_TOKEN` 可提供可选 token）。检查器按语义化版本比较 release tag（支持前导 `v`、1–3 段版本、预发布规则、忽略 build metadata），将状态/最新版本/URL/检查时间持久化到 settings `update_check_status`，通过 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示，发现更新时写日志，并为每个新发现的最新版本写一次 `update_available` 审计。检查失败保存错误并保留上次成功元数据，不阻塞启动；仅检查不下载/安装。`-stdio` 模式不执行检查。测试覆盖 Release 获取、有更新/已最新/预发布/错误路径、版本比较、监控展示、service 持久化与审计幂等、辅助默认值。
 - **更新检查 Web UI/API 配置**：`GET/POST /api/config/update-check` 与管理端 **配置 → 更新检查** 表单管理 `enabled`、`interval_minutes`、`release_api_url` 与只写 `token`（存 settings `update_check_config`；token 不回显，留空保持原值）。已保存配置覆盖 enabled/interval 环境默认值；URL/token 留空回退环境变量。保存写 `config_change` 审计，启用时立即触发后台检查；服务循环动态读取配置（禁用时每 30 秒轮询，Web UI 重新启用无需重启）。
 - **Web UI 配置覆盖补齐**：管理端新增 SNN 反馈学习全字段表单、在线 A/B 实验配置（`/api/config/experiment`）、更新检查配置、API Key 页动态 `role_binding` 列表/新增/删除，以及 MVP 表单的 `llm_cache_ttl_seconds`（持久化 TTL 优先于 `LLM_CACHE_TTL_SECONDS`，TTL 变化时重建缓存）。此前表单已覆盖 token/scope 预算、调用上限、断路器、Wiki-Hint、R-09 缺号策略、相关性与 Wiki-M 风险策略。
 - **剩余限制**：`snn_relatedness_weight` 已按要求默认 0.37，真实标注数据的离线校准/验证仍待进行；更新检查默认使用公开 GitHub API（可配 token，限流较低时可能失败，会在监控中显示错误），仅作提示不自动更新。
 
-## Unreleased — 2026-12-27 · M1.1 residual closure: evidence chain, unified LLM budgets, dynamic role bindings and complete Wiki-M Patches / M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch
+### M1.1 residual closure: evidence chain, unified LLM budgets, dynamic role bindings and complete Wiki-M Patches / M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch
 
-### English
+#### English
 
 - **Evidence authenticity chain**: `evidence` gains `source_document_id`, `content_hash`, `verification` and `verified_at` (schema + idempotent migrations). `VerifyEvidenceChain` validates proposal and distillation evidence at write time against (a) an internal `chunk_id` or source document matched by id/filename/URL within the same ACL, (b) `chat` refs `session:<sid>#turn-N`/`turn-N..M` against persisted turn digests, (c) otherwise marks `self_attested`; conflicts are marked `mismatch`. Verification does not require the raw source blob (tested after deleting it). The quality gate requires at least one `verified_*` evidence chain and rejects `mismatch`/unverified internal claims; self-attested evidence and evidence-free proposals stay `provisional`, and caller confidence is capped and cannot bypass verification. `include_evidence` exposes the chain fields.
 - **Multi-knowledge Docling imports + real structure edges (SNN-V2)**: documents with two or more positive page numbers now produce one knowledge item per page (`<filename> · P<page>`, per-page chunks/evidence, same source document/ACL); single-page and embedded imports keep the legacy single-knowledge behaviour. All items are saved/indexed first, then similarity (top-3, same-source members skipped) and `connectStructureEdges` run; adjacent pages materialise symmetric `explicit_link/source=structure` edges at 0.6 (same-doc/no-page 0.9, cap 8), and re-imports remove stale edges. Tests cover multi-page import, search evidence chains, caps, ACLs and re-import cleanup.
@@ -47,7 +52,7 @@
 - **SNN-V / AUC residual engineering**: `search_event` adds `hint_id`, `contract_version`, `entry_source`; MCP/HTTP search and recall accept `hint_id`/`contract_version` with validation (unknown hint or mismatched session → 400); Wiki-Hint metrics use exact `hint_id → search_event → adopted` chains when present and fall back to the same-session 30-minute window only for unlinked hints, exposing attribution counts/mode. Experiment report validates `assignment_source` randomization, scope mismatches and duration (≥14 days). SNN relatedness weight is applied in taxonomy with audit and `sean_snn_relatedness_score` histogram. Activation maintenance and graph-health POST prune legacy over-cap explicit links with audits. `/api/agent/search`, `/recall` and `/wiki-hint` get per-IP rate limits (120/120/240 per minute, `429 E4291`). Added `data/eval/snn-v/usage-baseline-20261222.json` (documented provisional baseline) and eval data notes. Server `server_elapsed_ms` is returned by search and preferred by the eval harness for latency P50/P95 (client RTT fallback), with tests.
 - **Remaining limits / external evidence**: real R-07 evalsets, human `error_citation_rate` reviews, the ≥2-week randomized A/B, the two-week AUC experiment and real ≥2-platform selftest evidence remain external; SNN-V value and AUC usage targets are still unvalidated. `snn_relatedness_weight` remains 0 pending calibration. Budget counters are process-mutex based (multi-instance not strictly atomic); the LLM cache is in-memory/opt-in. HTTP `propose_knowledge` writes only to the key's own ACL. Role bindings load from `role_binding` only (no `casbin_policy` persistence). `wiki_summary_card` is still written mainly on manual edit, and Wiki-Hint uses hybrid retrieval. R-05/R-12 backup-restore and PostgreSQL end-to-end evidence remain deferred.
 
-### 中文
+#### 中文
 
 - **证据真实性链**：`evidence` 新增 `source_document_id`、`content_hash`、`verification`、`verified_at`（schema + 幂等迁移）。`VerifyEvidenceChain` 在提案/蒸馏写入时验证：按 `chunk_id` 或同 ACL 内 id/文件名/URL 匹配来源文档；`chat` 引用 `session:<sid>#turn-N`/`turn-N..M` 匹配已持久化 turn digest；其余记为 `self_attested`；不一致记 `mismatch`。验证不依赖原始来源 blob（删除后仍可验证，已测）。质量门要求至少一条 `verified_*` 证据链并拒绝 `mismatch`/未验证内部引用；仅自述或无证据保持 `provisional`，调用方 confidence 受上限约束且不能绕过验证。`include_evidence` 返回证据链字段。
 - **多页 Docling 导入与结构化边（SNN-V2）**：含两个及以上正页码的文档按页生成知识（`<filename> · P<page>`，逐页 chunk/证据，同 source document/ACL）；单页与嵌入式导入保持原单条知识行为。先保存/索引全部知识，再运行相似度（top-3，跳过同源成员）与 `connectStructureEdges`；相邻页生成对称 `explicit_link/source=structure` 边（0.6；同文档/无页码 0.9，上限 8），重导入清理旧边。测试覆盖多页导入、搜索证据链、上限、ACL 与重导入清理。
@@ -58,9 +63,9 @@
 - **SNN-V / AUC 剩余工程**：`search_event` 增加 `hint_id`、`contract_version`、`entry_source`；MCP/HTTP search/recall 接受 `hint_id`/`contract_version` 并校验（未知 hint 或 session 不一致返回 400）；Wiki-Hint 指标优先使用精确 `hint_id → search_event → adopted` 链，仅对无精确链的 hint 回退同 session 30 分钟近似，并暴露归因计数/模式。实验报告校验 `assignment_source` 随机化、scope 越界与时长（≥14 天）。SNN relatedness 权重接入 taxonomy 与审计、`sean_snn_relatedness_score` 直方图。激活维护与 graph-health POST 自动裁剪历史超上限显式边并审计。`/api/agent/search`、`/recall`、`/wiki-hint` 加 per-IP 限流（120/120/240 每分钟，`429 E4291`）。新增 `data/eval/snn-v/usage-baseline-20261222.json`（文档化 provisional 基线）与 eval 数据说明。搜索响应新增 `server_elapsed_ms`，评测优先用它计算延迟 P50/P95（缺失时回退客户端 RTT）并附测试。
 - **剩余限制 / 外部证据**：真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周随机 A/B、AUC 两周实验与真实 ≥2 平台自检证据仍属外部输入；SNN-V 价值与 AUC 使用率目标仍未验证。`snn_relatedness_weight` 仍为 0 待校准。预算计数基于进程锁（多实例非严格原子）；LLM 缓存为进程内可选项。HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。角色绑定仅加载 `role_binding`（未持久化 `casbin_policy`）。`wiki_summary_card` 仍主要只在人工编辑写入，Wiki-Hint 复用混合检索。R-05/R-12 备份恢复与 PostgreSQL 端到端证据仍暂缓。
 
-## Unreleased — 2026-12-27 · SNN-V and AUC: graph learning, evaluation and usage loop / SNN-V 与 AUC：图学习、评测与使用率闭环
+### SNN-V and AUC: graph learning, evaluation and usage loop / SNN-V 与 AUC：图学习、评测与使用率闭环
 
-### English
+#### English
 
 - **SNN-V3 feedback→Hebbian**: new `GET/POST /api/config/activation-feedback` (defaults: `enabled=false`, `window_days=30`, `initial_weight=0.2`, `cap=0.9`, `delta_pos=0.1`, `neg_coeff=0.5`, `delta_neg=0.05`, `min_adopted_per_search=2`, `max_adopted_per_search=10`, `session_dedupe_days=30`). When enabled, `RunActivationMaintenance` idempotently recomputes symmetric `feedback_cooccur`/`source=feedback` edges from the current feedback state: adopted pairs require 2–10 adopted items (more is ignored and audited), outcome weights are success=1.0 / partial=0.5 (failed/unknown=0), session+pair dedupe applies within the window, `C_neg` counts distinct searches with one adopted and one rejected item, `C_eff=max(0, C_pos-0.5*C_neg)`, and `w=min(cap, initial+delta_pos*C_eff)` when `C_pos>0`. Negative signals only lower feedback edges and never create negative edges or modify explicit edges; stale feedback edges are deleted; `activation_feedback_learned`, `activation_feedback_rejected_penalty` and edge-removal audits are written. `buildActivationGraph` merges `implicit_cooccur` and `feedback_cooccur` for the same pair by taking the larger weight (one edge), while explicit links remain separate.
 - **SNN-V2 edge supply and graph health**: manual links via `POST/GET /api/admin/knowledge/{id}/links` and `DELETE /api/admin/knowledge/{id}/links/{target}` (admin publish permission, same ACL only, symmetric weight 0.8, per-node manual cap 10 and total explicit cap 20, reasons and add/remove/prune audits). Imports generate `explicit_link`/`structure` edges for knowledge sharing a source document (same-doc 0.9, adjacent-page 0.6, per-node cap 8, deterministic); the current importer emits one knowledge item per document, so structure edges need multi-knowledge documents to materialize. `GET/POST /api/admin/activation/graph-health` reports edge counts by type/source, node counts, isolated nodes, degree distribution, feedback edge share, explicit-neighbor cap violations, propagatable nodes, feedback config and an A/B precheck (`activation_only_exposure_rate` and `ready` at ≥50% with cap violations=0).
@@ -70,7 +75,7 @@
 - **AUC-2 contract and cross-platform adapters**: `SEAN_AGENT_USAGE.md` and `internal/api/agent_usage.md` stay byte-identical and document all HTTP entrypoints, session header, feedback and non-citable Wiki-Hint; `GET /api/agent/guide` exposes the real endpoints and snippets; MCP tool descriptions mention session/feedback/Wiki-Hint. `integrations/agent-adapters/` adds Codex `AGENTS.md`, Claude Code `CLAUDE.md`, a DSH turn-start Wiki-Hint / turn-report / turn-end feedback-reminder hook, a generic stdlib HTTP client and `check_contract.sh` selftest.
 - **Remaining limits / external evidence**: real R-07 evalsets, human `error_citation_rate` reviews, the ≥2-week online randomized A/B and the two-week AUC usage experiment have not run; tools, contract and metric plumbing do not by themselves prove SNN value or usage lift. `search_event` does not yet carry `hint_id`, so hint→search/adoption attribution is a same-session time-window approximation. Structure edges are dormant under the current one-knowledge-per-document importer. `activation_feedback_learning` is off by default and changing only `delta_neg` does not alter weights (the formula uses `neg_coeff`); disabling learning keeps existing feedback edges. Experiment reporting is descriptive and does not verify randomization or the experiment duration.
 
-### 中文
+#### 中文
 
 - **SNN-V3 反馈→Hebbian**：新增 `GET/POST /api/config/activation-feedback`（默认 `enabled=false`、`window_days=30`、`initial_weight=0.2`、`cap=0.9`、`delta_pos=0.1`、`neg_coeff=0.5`、`delta_neg=0.05`、`min_adopted_per_search=2`、`max_adopted_per_search=10`、`session_dedupe_days=30`）。开启后 `RunActivationMaintenance` 从当前反馈状态幂等重算对称 `feedback_cooccur`（`source=feedback`）边：每次 2–10 条 adopted 才学习（超过 10 条忽略并审计），outcome 权重 success=1.0 / partial=0.5（failed/unknown=0），窗口内按 session+pair 去重，`C_neg` 统计同时含 adopted 与 rejected 的不同检索，`C_eff=max(0, C_pos-0.5*C_neg)`，`C_pos>0` 时 `w=min(cap, initial+delta_pos*C_eff)`。负向只降低反馈边，不建负边、不改显式边；已无证据的反馈边删除；写入 `activation_feedback_learned`、`activation_feedback_rejected_penalty` 与删边审计。`buildActivationGraph` 对同一对节点的 `implicit_cooccur` 与 `feedback_cooccur` 取较大权重合并为一条边，显式边独立保留。
 - **SNN-V2 边供给与图健康**：新增人工关联 `POST/GET /api/admin/knowledge/{id}/links` 与 `DELETE /api/admin/knowledge/{id}/links/{target}`（管理员发布权限、同 ACL、对称 0.8、单节点人工上限 10 / 总显式上限 20，写原因与增删/裁剪审计）。导入为同源文档知识生成 `explicit_link`/`structure` 边（同文档 0.9、相邻页 0.6、单节点上限 8、确定性）；当前导入器每文档只生成一条知识，结构边需多知识/文档才会实际产生。`GET/POST /api/admin/activation/graph-health` 返回按类型/来源的边数、节点数、孤立节点、度数分布、反馈边占比、显式邻居上限违规、可传播节点、反馈配置与 A/B 前置检查（`activation_only_exposure_rate`、上限违规为 0 且曝光 ≥50% 时 `ready`）。
@@ -80,9 +85,9 @@
 - **AUC-2 契约与跨平台适配**：`SEAN_AGENT_USAGE.md` 与 `internal/api/agent_usage.md` 保持逐字节一致，记录全部 HTTP 入口、session 头、反馈与不可引用 Wiki-Hint；`GET /api/agent/guide` 暴露真实端点与片段；MCP 工具描述提及 session/反馈/Wiki-Hint。`integrations/agent-adapters/` 新增 Codex `AGENTS.md`、Claude Code `CLAUDE.md`、DSH turn-start Wiki-Hint / turn 上报 / turn-end 反馈提醒 hook、标准库 HTTP 客户端与 `check_contract.sh` 自检脚本。
 - **剩余限制 / 外部证据**：真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B 与 AUC 两周实验尚未运行；工具、契约与指标通路本身不能证明 SNN 价值或使用率提升。`search_event` 尚无 `hint_id`，提示→检索/采纳归因按同 session 时间窗近似。结构边在现行单知识/文档导入器下暂不产生。反馈学习默认关闭，单独修改 `delta_neg` 不改变权重（权重公式使用 `neg_coeff`）；关闭学习不会清除已有反馈边。实验报告为描述性统计，不校验随机化或实验时长。
 
-## Unreleased — 2026-12-27 · M1.1 closure: retention, budgets, session breaker and gap wait / M1.1 收口：保留策略、预算、会话断路器与缺号等待
+### M1.1 closure: retention, budgets, session breaker and gap wait / M1.1 收口：保留策略、预算、会话断路器与缺号等待
 
-### English
+#### English
 
 - **R-08 budgets**: `MVPConfig` adds an optional daily token limit (`daily_token_limit`, default `0` = unlimited) and optional per-project / per-knowledge-domain daily distillation limits (`project_daily_distill_limits`, `domain_daily_distill_limits`, default empty). The quota check enforces global count, global token and matching scope limits; successful reusable LLM completions charge count, tokens and configured scope counters, while unmatched scopes fall back to the global limits. Monitor and `GET /api/config/mvp` expose limits and per-scope usage, and the admin MVP form validates the new fields.
 - **R-08 session auto-publish breaker**: the distillation auto-publish path now enforces a persisted per-session circuit breaker over a rolling window of bad outcomes — open conflict, conflict rejection, conflict detector error and duplicate hit (`auto_publish_breaker_enabled=true`, `auto_publish_breaker_threshold=3`, `auto_publish_breaker_window_minutes=60`, `auto_publish_breaker_cooldown_minutes=60`). Clean candidates neither count toward nor reset the window. While open, candidates that would otherwise auto-publish (`active`/`observed`) are held `provisional` with a review ticket and `auto_publish_breaker_hold` audit and are never indexed, published or written to the LLM-Wiki; held candidates short-circuit before conflict detection. Opening writes an `auto_publish_breaker_open` audit, an `alert` audit and a best-effort alert webhook once (idempotent while open, without extending the cooldown). Cooldown expiry resumes auto-publish and events outside the window are pruned. State lives in the existing settings JSON keyed by session (no schema change, session A never affects session B); the monitor exposes breaker configuration plus open/tracked sessions, and the admin MVP form validates the new fields. Legacy stored configs and older API payloads without these fields get the safe defaults while explicit values (including `false`) are preserved.
@@ -90,7 +95,7 @@
 - **R-05 / R-12 retention and expiry review**: the periodic retention job now reads `OperationsConfig`: `audit_retention_days` drives audit archive-and-delete (archive file names use nanosecond timestamps), and `log_retention_days` deletes operational telemetry (`search_feedback`, `search_event`, `wiki_hint_event`) in one transaction. `expiry_review_days` (default 7; 0 disables) opens idempotent open `expiry_review` decision tickets for active/provisional knowledge expiring within the window; due items are then expired and de-indexed. The retention matrix and `SEAN_RETENTION_INTERVAL` / `SEAN_EXPIRE_INTERVAL` are documented in both READMEs.
 - **Remaining limits**: the session breaker covers the distillation auto-publish path only (`propose_knowledge` and observation promotion are not per-session and are unchanged); retries, failures and the separate taxonomy-replan LLM call remain outside budget accounting.
 
-### 中文
+#### 中文
 
 - **R-08 预算**：`MVPConfig` 新增可选的每日 token 上限（`daily_token_limit`，默认 `0` 表示不限制）与可选的按项目 / 按知识域每日提炼次数上限（`project_daily_distill_limits`、`domain_daily_distill_limits`，默认空）。额度检查同时约束全局次数、全局 token 与匹配的 scope 限额；成功的可复用 LLM 提炼会计入次数、token 及已配置的 scope 计数，未匹配的 scope 回退到全局上限。监控与 `GET /api/config/mvp` 返回限额和分 scope 用量，管理端 MVP 表单校验新字段。
 - **R-08 会话自动发布断路器**：蒸馏自动发布路径新增按 session 持久化的滚动窗口断路器，统计坏事件：未决冲突、冲突裁决拒绝、冲突检测失败与重复命中（`auto_publish_breaker_enabled=true`、`auto_publish_breaker_threshold=3`、`auto_publish_breaker_window_minutes=60`、`auto_publish_breaker_cooldown_minutes=60`）。干净候选既不计入也不重置窗口。断路器打开期间，本应自动发布（`active`/`observed`）的候选会保持 `provisional`，生成复核工单并写入 `auto_publish_breaker_hold` 审计，绝不写入索引、发布或写入 LLM-Wiki；被拦截候选会在冲突检测前短路。打开时写入一次 `auto_publish_breaker_open` 审计、`alert` 审计与尽力而为的告警 webhook（已打开期间幂等，不延长冷却）。冷却到期后恢复自动发布，窗口外事件会被清理。状态以 JSON 保存在既有 settings 表中并按 session 隔离（无 schema 变更，A 的断路器不影响 B）；监控展示断路器配置与打开 / 跟踪的 session，管理端 MVP 表单校验新字段。缺少新字段的旧配置与旧 API 请求会获得安全默认值，显式值（包括 `false`）保持不变。
@@ -98,29 +103,29 @@
 - **R-05 / R-12 保留策略与到期复核**：定时 retention 任务改为读取 `OperationsConfig`：`audit_retention_days` 控制审计归档后删除（归档文件名使用纳秒时间戳避免覆盖），`log_retention_days` 在一个事务中清理运行事件日志（`search_feedback`、`search_event`、`wiki_hint_event`）。`expiry_review_days`（默认 7，0 关闭）为即将到期的 active/provisional 知识幂等生成 open 的 `expiry_review` 决策单；随后到期条目转为 `expired` 并移出索引。数据保留矩阵与 `SEAN_RETENTION_INTERVAL` / `SEAN_EXPIRE_INTERVAL` 已写入中英文 README。
 - **剩余限制**：会话断路器仅覆盖蒸馏自动发布路径（`propose_knowledge` 与观察期晋升不是按 session 的流程，保持不变）；重试、失败以及独立的 taxonomy-replan LLM 调用仍不计入预算。
 
-## Unreleased — 2026-12-27 · Round-3 hardening: conflict governance, migration and observability / 第三轮加固：冲突治理、迁移与可观测性
+### Round-3 hardening: conflict governance, migration and observability / 第三轮加固：冲突治理、迁移与可观测性
 
-### English
+#### English
 
 - **Conflict governance coverage**: conflict detection now also runs automatically on distillation, observation promotion and manual approval; unresolved or rejected candidates stay out of the index/Wiki (provisional with review coverage or rejected), and repeated detection reuses open conflicts/tickets instead of duplicating them.
 - **Index hygiene**: rejecting knowledge removes its search rows immediately; periodic reconciliation now purges index entries for non-searchable, expired or invalid-validity knowledge.
 - **Migration completeness**: `sean-migrate` now includes `wiki_draft`, `wiki_summary_card`, `wiki_hint_event` and `scheduler_job`, excludes infrastructure-only `schema_migrations`, copies inside one target transaction with row-count verification, and fixes PostgreSQL placeholder/BLOB handling plus the settings seed-row collision. A coverage test keeps the table list aligned with `schema.sql`.
 - **Metrics and stdio**: histogram buckets now export true cumulative counts; `schema_version` is read from the store; HTTP route labels use matched route patterns; `-stdio` no longer starts scheduler maintenance jobs (the LanceDB worker still starts when needed).
-- **Repository hygiene**: Go formatting is clean, the Python worker version is aligned to 1.0.2, admin form default hints and README data-dir/config notes are corrected, and the feedback-by-activation test no longer depends on the `_arm` architecture filename suffix.
+- **Repository hygiene**: Go formatting is clean, the Python worker version is aligned with the application version, admin form default hints and README data-dir/config notes are corrected, and the feedback-by-activation test no longer depends on the `_arm` architecture filename suffix.
 - **Admin scope enforcement**: admin-only routes now enforce the API key's scope whitelist in addition to the admin role, with route-specific actions/resources (IAM `manage`, config `read`/`config`, audit `read`, knowledge `read`/`publish`/`approve`, system `maintain`); wildcard and empty-scope admin keys continue to work.
 
-### 中文
+#### 中文
 
 - **冲突治理覆盖**：冲突检测现在也自动运行于蒸馏、观察期晋升与人工审批；未决或拒绝的候选不会进入索引 / Wiki（保持 `provisional` 并带复核覆盖，或直接 `rejected`），重复检测复用已有的未决冲突与工单，不会重复创建。
 - **索引卫生**：拒绝知识时立即删除其检索行；周期性对账会清理不可检索、已过期或有效期无效知识的索引条目。
 - **迁移完整性**：`sean-migrate` 补齐 `wiki_draft`、`wiki_summary_card`、`wiki_hint_event`、`scheduler_job`，排除仅基础设施用的 `schema_migrations`，在单个目标事务中复制并核对行数，同时修复 PostgreSQL 占位符/BLOB 处理与 settings 种子行冲突；新增覆盖测试保持表清单与 `schema.sql` 一致。
 - **指标与 stdio**：直方图分桶导出真正的累计计数；`schema_version` 从 DB 读取；HTTP route 指标使用匹配到的路由模式；`-stdio` 不再启动调度器维护任务（需要时仍启动 LanceDB Worker）。
-- **仓库卫生**：Go 格式检查干净，Python Worker 版本对齐 1.0.2，管理端表单默认值提示与 README 数据目录/配置说明修正，反馈分组测试不再因 `_arm` 架构文件名后缀而不编译。
+- **仓库卫生**：Go 格式检查干净，Python Worker 版本与主程序对齐，管理端表单默认值提示与 README 数据目录/配置说明修正，反馈分组测试不再因 `_arm` 架构文件名后缀而不编译。
 - **Admin scope 强制执行**：admin-only 路由在 admin 角色之外还会检查 API Key 的 scope 白名单，按路由语义区分 IAM `manage`、config `read`/`config`、audit `read`、knowledge `read`/`publish`/`approve`、system `maintain`；`*` 或空 scope 的 admin Key 保持可用。
 
-## Unreleased — 2026-12-27 · Hardening round 2: retry recovery, atomic edits, authorization and session isolation / 第二轮加固：重试恢复、原子编辑、授权与 session 隔离
+### Hardening round 2: retry recovery, atomic edits, authorization and session isolation / 第二轮加固：重试恢复、原子编辑、授权与 session 隔离
 
-### English
+#### English
 
 - **Distillation retry / recovery**: the scheduler now supports deferred retries that do not consume the job's attempt budget; a busy session lease or a fresh `running` task waits until the lease may be stale instead of stranding the task; a stale task at the attempt cap becomes terminal `failed` (and its turn failed). Handler errors can advertise `1 + distill_max_retries` as their attempt limit, so the configured retry budget is honored even when `SEAN_SCHEDULER_MAX_ATTEMPTS` is lower. Retrying an existing deterministic knowledge row now resets the partial row and reruns finalization; on the last allowed attempt a partial post-save failure is held as `provisional` with an explicit review ticket.
 - **Atomic, embedding-safe edits**: manual edit, correction, Wiki edit and Wiki-draft apply now reject empty embedding vectors before writing, and update the knowledge row, version row and chunk 0 in one DB transaction. Wiki/index/ticket side effects run only after the DB commit.
@@ -128,7 +133,7 @@
 - **Search parity / WikiHint**: `post_id` is enforced in LanceDB hits, activation seeds/results and the embedded fallback; embedded search now applies the same fail-closed validity/governance predicate as LanceDB; WikiHint replay rebuilds hints from current knowledge records and falls back to a fresh scoped response instead of serving stale text or another caller's `hint_id`.
 - **Cross-ACL session isolation**: a `session_id` is bound to the ACL of its first accepted turn; another ACL reusing it receives `409`. Turn and distillation-task rows record `acl_policy_id` (additive migration with backfill), and distillation validates task/key/turn ownership and filters merge-window candidates by ACL.
 
-### 中文
+#### 中文
 
 - **蒸馏重试 / 恢复**：scheduler 支持不消耗任务尝试预算的延迟重试；会话租约繁忙或 `running` 任务尚未过期时会等待并在租约可回收后继续，不再把任务搁浅；达到重试上限的陈旧任务会终态失败（对应 turn 也置 failed）。处理错误可声明 `1 + distill_max_retries` 的尝试上限，即使 `SEAN_SCHEDULER_MAX_ATTEMPTS` 更低也会按配置执行。命中确定性知识行的重试会清理残余并重新完成收尾；最后一次尝试在保存后失败时，保留为 `provisional` 并显式建复核工单。
 - **原子、抗空向量的编辑**：人工编辑、纠错、Wiki 编辑与 Wiki 草稿应用都会在写入前拒绝空 embedding，并用同一 DB 事务更新 knowledge、版本行与 chunk 0；Wiki / 索引 / 复核工单等副作用只在 DB 提交后执行。
@@ -136,9 +141,9 @@
 - **检索一致性 / WikiHint**：`post_id` 在 LanceDB 命中、激活种子/结果及 embedded 回退路径中均生效；embedded 检索现在与 LanceDB 使用同一失败关闭的有效期/治理谓词；WikiHint 回放会从当前知识记录重建提示，无法完整看到缓存时改用新的限定范围检索，不再返回旧文本或泄露他人的 `hint_id`。
 - **跨 ACL session 隔离**：`session_id` 首次被接受后绑定到该 turn 的 ACL，其他 ACL 复用会收到 `409`。turn 与蒸馏任务行记录 `acl_policy_id`（增量迁移并回填），蒸馏会校验 task / key / turn 归属并按 ACL 过滤合并窗口候选。
 
-## Unreleased — 2026-12-27 · Security, governance and reliability fixes / 安全、治理与可靠性修复
+### Security, governance and reliability fixes / 安全、治理与可靠性修复
 
-### English
+#### English
 
 - **ACL isolation**: non-admin API keys are now confined to their own `acl_policy_id` across `Allowed`, `EnforcePrincipal`, `AllowedDomains` and the REST/MCP read prefilters; the old test that expected cross-ACL reads was corrected and two-ACL API isolation tests were added.
 - **Search governance filters**: LanceDB hits, activation seeds and activation-only results are re-checked for ACL, `active|provisional` status, `valid_to`, project and knowledge-domain scope; an empty ACL list fails closed without calling the worker. Wiki-Hint inherits the same filters, including when replaying a cached session/turn hint event.
@@ -146,7 +151,7 @@
 - **Distillation retry / lease**: `distillation_task.attempt` tracks attempts against `distill_max_retries`; failed tasks can be reclaimed, stale `running` tasks are recoverable after the session lease window, and a busy session lease returns the task to `pending` instead of leaving it `running`.
 - **Evidence gate**: `propose_knowledge` no longer fabricates manual evidence; evidence-free proposals stay `provisional` for review. Caller-supplied confidence is capped at the publish threshold.
 
-### 中文
+#### 中文
 
 - **ACL 隔离**：非 admin API Key 在 `Allowed`、`EnforcePrincipal`、`AllowedDomains` 及 REST/MCP 读预过滤中均被限制在自身的 `acl_policy_id`；修正了原先断言跨 ACL 可读的测试，并新增双 ACL 的 API 隔离测试。
 - **检索治理过滤**：LanceDB 命中、激活种子与 activation-only 结果都会重新校验 ACL、`active|provisional` 状态、`valid_to`、project 与 knowledge-domain 范围；空 ACL 列表直接失败关闭且不调用 Worker。Wiki-Hint 继承同一组过滤，包括回放缓存的 session/turn 提示时。
@@ -154,15 +159,15 @@
 - **蒸馏重试 / 租约**：`distillation_task.attempt` 按 `distill_max_retries` 记录尝试次数；失败任务可被重新领取，会话租约窗口后的陈旧 `running` 任务可恢复；租约繁忙时任务回到 `pending`，不再停在 `running`。
 - **证据门**：`propose_knowledge` 不再补造 manual evidence；无证据的提案会停留在 `provisional` 等待复核。调用方自报的 confidence 会被限制在发布阈值以内。
 
-## Unreleased — 2026-12-27 · OpenCode Go chat endpoint / OpenCode Go 对话入口
+### OpenCode Go chat endpoint / OpenCode Go 对话入口
 
-### English
+#### English
 
 - LLM client now sends a `User-Agent` and a stable `x-opencode-session` header: distillation reuses the SEAN session id, and `LLM_SESSION_ID` can override the process-wide default. This makes OpenCode Go chat models work at `https://opencode.ai/inference/go/openai/v1` (the generic `/inference/openai/v1` endpoint is balance-billed and returns 402 when the balance is empty).
 - Documented the OpenCode Go chat / embedding endpoint and the session-header requirement in both READMEs and `.env.example`.
 - Admin console: the MVP configuration form now exposes `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_enabled`, `wiki_hint_limit`, `wiki_hint_summary_chars` and `auto_publish_enabled` (previously only available through the API), so the reusability threshold can be tuned in the Web UI.
 
-### 中文
+#### 中文
 
 - LLM 客户端现在会发送 `User-Agent` 与稳定的 `x-opencode-session` 请求头：蒸馏复用 SEAN 的 session id，`LLM_SESSION_ID` 可覆盖进程级默认值。这样 `https://opencode.ai/inference/go/openai/v1` 的 OpenCode Go 对话模型即可使用（通用入口 `/inference/openai/v1` 按余额计费，余额为空时返回 402）。
 - 中英文 README 与 `.env.example` 补充了 OpenCode Go 对话 / Embedding 入口及请求头要求。

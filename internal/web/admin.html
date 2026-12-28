@@ -1140,8 +1140,8 @@ Content-Type: application/json
               </div>
 
               <div class="model-hints">
-                <p class="field-hint">模型配置保存后需重启服务生效；Embedding 地址 / 模型 / 维度变更后还需重建检索索引。API Key 只保存在服务端且页面不回显，留空保持原值。</p>
-                <p class="field-hint">重启前，上方「生效」一栏仍显示当前进程实际使用的模型；保存值与生效值不一致时会出现「待重启生效」标记。</p>
+                <p class="field-hint">模型配置保存后，若与当前生效配置不同，服务会自动无感重启并生效（无需手动重启）；Embedding 地址 / 模型 / 维度变更后还需重建检索索引。API Key 只保存在服务端且页面不回显，留空保持原值。</p>
+                <p class="field-hint">重启完成前，上方「生效」一栏仍显示旧进程实际使用的模型；保存值与生效值不一致时会出现「待重启生效」标记，自动重启完成后页面会自动刷新该区块。</p>
               </div>
 
               <p class="form-error" id="model-error" role="alert" hidden></p>
@@ -1228,7 +1228,7 @@ Content-Type: application/json
               </div>
 
               <div class="storage-hints">
-                <p class="field-hint">存储配置保存后需重启服务生效。</p>
+                <p class="field-hint">存储配置保存后，若与当前生效配置不同，服务会自动无感重启并生效（无需手动重启）。</p>
                 <p class="field-hint">切换业务数据库不会自动迁移已有数据（SQLite↔PostgreSQL 需自行备份/迁移，PostgreSQL 需新库并完成初始化）。</p>
                 <p class="field-hint">切换检索引擎或 LanceDB 路径后需重建检索索引；embedded 是开发回退，不支持 LanceDB 语义检索。</p>
                 <p class="field-hint">PostgreSQL DSN 只存服务端文件且页面不回显，留空保持原值；DSN 示例 postgres://user:pass@host:5432/sean?sslmode=disable。</p>

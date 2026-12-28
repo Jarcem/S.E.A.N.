@@ -19,6 +19,7 @@ import (
 
 	"github.com/Jarcem/S.E.A.N/internal/api"
 	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/S.E.A.N/internal/domain"
 	"github.com/Jarcem/S.E.A.N/internal/lifecycle"
 	"github.com/Jarcem/S.E.A.N/internal/scheduler"
 	"github.com/Jarcem/S.E.A.N/internal/service"
@@ -97,7 +98,22 @@ func run() error {
 		return err
 	}
 	srv.Lifecycle = lc
+	restartCh := make(chan string, 1)
+	srv.RestartFunc = func(reason string) {
+		select {
+		case restartCh <- reason:
+		default:
+			log.Printf("sean: auto-restart already requested; ignoring %s", reason)
+		}
+	}
 	svc.AttachMetrics(srv.Metrics)
+	// A seamless self-restart hands active admin sessions to the replacement
+	// process. Sessions for keys missing/inactive in the newly opened database
+	// are dropped (see restoreRestartSessions).
+	if nonce := consumeRestartNonce(); nonce != "" {
+		restoreRestartSessions(ctx, st, srv.Sessions, cfg.DataDir, nonce)
+	}
+	cleanupStaleRestartSessions(cfg.DataDir)
 	_ = lc.Set(lifecycle.StateReady, "server initialized")
 
 	// The stdio bridge only serves MCP (search/propose/feedback) for a local
@@ -298,13 +314,79 @@ func run() error {
 	// block or stop the service. stdio mode returns above and never checks.
 	startUpdateChecker(ctx, svc)
 
+	ln, err := openHTTPListener(cfg.Addr)
+	if err != nil {
+		_ = lc.Set(lifecycle.StateFailed, err.Error())
+		return err
+	}
 	h := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("sean %s listening on %s (db=%s search=%s)", version, cfg.Addr, st.Backend, cfg.SearchBackend)
-		errCh <- h.ListenAndServe()
+		log.Printf("sean %s listening on %s (db=%s search=%s)", version, ln.Addr(), st.Backend, cfg.SearchBackend)
+		errCh <- h.Serve(ln)
 	}()
+
+	// performAutoRestart drains HTTP, stops background workers, persists active
+	// admin sessions for handoff, closes the store and replaces the process
+	// image. On Unix the duplicated listener fd is inherited so connections
+	// queue in the kernel instead of being refused while the new process starts.
+	performAutoRestart := func(reason string) {
+		log.Printf("sean: auto-restart requested (%s)", reason)
+		_ = lc.Set(lifecycle.StateDraining, "auto-restart: "+reason)
+		stop() // stop signal context / update checker before teardown
+		listenerFile, lerr := dupListenerForExec(ln)
+		if lerr != nil {
+			log.Printf("sean: listener handoff unavailable (%v); replacement will rebind %s", lerr, cfg.Addr)
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if serr := h.Shutdown(shutdownCtx); serr != nil {
+			_ = h.Close()
+		}
+		cancel()
+		_ = lc.Set(lifecycle.StateStopping, "auto-restart")
+		exec.Stop()
+		if wp != nil {
+			_ = wp.Stop()
+		}
+		nonce := ""
+		if n, nerr := newRestartNonce(); nerr == nil {
+			if werr := writeRestartSessions(cfg.DataDir, n, srv.Sessions); werr == nil {
+				nonce = n
+			} else {
+				log.Printf("sean: could not persist admin sessions for auto-restart: %v", werr)
+			}
+		} else {
+			log.Printf("sean: could not create auto-restart handoff nonce: %v", nerr)
+		}
+		_ = st.InsertAudit(context.Background(), domain.AuditEvent{
+			ID: domain.NewID("aud"), TS: domain.Now(), Actor: "system", ActorType: "system",
+			Action: "auto_restart", ResourceType: "service", ResourceID: "default", Decision: "allow",
+			Detail: fmt.Sprintf("reason=%s listener_handoff=%t sessions_handoff=%t", reason, listenerFile != nil, nonce != ""),
+		})
+		_ = st.Close()
+		extra := map[string]string{}
+		if nonce != "" {
+			extra[restartHandoffEnv] = nonce
+		}
+		if listenerFile != nil {
+			extra[listenerFDEnv] = listenerFDValue(listenerFile)
+		}
+		env := restartEnv(extra)
+		_ = lc.Set(lifecycle.StateStopped, "restarting")
+		if rerr := execRestartProcess(env); rerr != nil {
+			if listenerFile != nil {
+				_ = listenerFile.Close()
+			}
+			if nonce != "" {
+				_ = os.Remove(restartSessionsPath(cfg.DataDir, nonce))
+			}
+			log.Fatalf("sean: auto-restart failed after %s: %v", reason, rerr)
+		}
+	}
 	select {
+	case reason := <-restartCh:
+		performAutoRestart(reason)
+		return nil
 	case <-ctx.Done():
 		_ = lc.Set(lifecycle.StateDraining, "shutdown requested")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

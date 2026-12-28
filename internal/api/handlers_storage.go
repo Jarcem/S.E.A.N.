@@ -105,5 +105,12 @@ func (s *Server) handleSetStorageConfig(w http.ResponseWriter, r *http.Request, 
 		writeError(w, err)
 		return
 	}
+	autoRestart := view["restart_required"] == true && s.RestartFunc != nil
+	if autoRestart {
+		view["auto_restart"] = true
+	}
 	writeJSON(w, http.StatusOK, view)
+	if autoRestart {
+		s.RestartFunc("storage_config")
+	}
 }

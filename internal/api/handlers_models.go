@@ -131,5 +131,15 @@ func (s *Server) handleSetModelConfig(w http.ResponseWriter, r *http.Request, p 
 		writeError(w, err)
 		return
 	}
+	// A persisted change that differs from the active process config can only
+	// take effect in a new process; ask the host to self-restart after this
+	// response is written.
+	autoRestart := view["restart_required"] == true && s.RestartFunc != nil
+	if autoRestart {
+		view["auto_restart"] = true
+	}
 	writeJSON(w, http.StatusOK, view)
+	if autoRestart {
+		s.RestartFunc("model_config")
+	}
 }

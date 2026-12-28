@@ -36,6 +36,10 @@ type Server struct {
 	Metrics           *metricSet
 	Lifecycle         *lifecycle.Lifecycle
 	BootstrapAdminKey string // only kept in memory for tests/first-run tooling, never serialized
+	// RestartFunc, when set by the process supervisor in cmd/sean, requests a
+	// seamless self-restart for config changes that cannot apply in place
+	// (model providers, storage backend/paths). API tests leave it nil.
+	RestartFunc func(reason string)
 }
 
 type ctxKey string

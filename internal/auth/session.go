@@ -208,3 +208,46 @@ func (s *SessionStore) Len() int {
 	defer s.mu.RUnlock()
 	return len(s.sessions)
 }
+
+// ExportSessions returns deep copies of all unexpired sessions. It is used
+// only for the in-process self-restart handoff: the caller must write the
+// result to a private, short-lived file and the next process imports it.
+func (s *SessionStore) ExportSessions() []Session {
+	now := s.nowValue()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		if sess.Token == "" || sess.Expired(now) {
+			continue
+		}
+		sess.Principal = clonePrincipal(sess.Principal)
+		out = append(out, sess)
+	}
+	return out
+}
+
+// ImportSessions merges sessions from a restart handoff. Expired or malformed
+// sessions are skipped, and an existing token is never overwritten. It returns
+// the number of sessions added.
+func (s *SessionStore) ImportSessions(sessions []Session) int {
+	now := s.nowValue()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions == nil {
+		s.sessions = make(map[string]Session)
+	}
+	added := 0
+	for _, sess := range sessions {
+		if sess.Token == "" || sess.Expired(now) {
+			continue
+		}
+		if _, exists := s.sessions[sess.Token]; exists {
+			continue
+		}
+		sess.Principal = clonePrincipal(sess.Principal)
+		s.sessions[sess.Token] = sess
+		added++
+	}
+	return added
+}

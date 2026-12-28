@@ -1,5 +1,21 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-27 · Seamless self-restart for restart-required configuration / 需重启配置的无感自重启
+
+### English
+
+- **Automatic self-restart**: saving model or storage configuration through `POST /api/config/models` / `POST /api/config/storage` now triggers a graceful automatic restart when the saved config differs from the active process. The response is sent first (and includes `auto_restart: true` plus the existing `restart_required`), then the HTTP server drains, the scheduler executor and Python worker stop, an `auto_restart` audit event is written, active admin sessions are handed off, the store closes, and the process image is replaced with the same executable and environment.
+- **Zero(ish)-downtime handoff**: on Unix the HTTP listener is duplicated with close-on-exec cleared and inherited via `SEAN_LISTENER_FD`, so the port stays bound and connections queue in the kernel while the nested process opens the store/worker instead of receiving connection refusals. `syscall.Exec` preserves the PID (container PID 1 friendly). The replacement removes `SEAN_LISTENER_FD` after adopting it. Windows falls back to spawning the replacement and exiting the old process (brief reconnect gap possible).
+- **Admin session preservation**: active unexpired sessions are serialized to a 0600 `.sean-restart-sessions-<nonce>.json` file in the data dir and the random nonce is passed through `SEAN_RESTART_HANDOFF`; the new process imports them, validates each API-key session against the newly opened database (keys missing/inactive are dropped; user sessions only need to be unexpired), and deletes the file. Stale handoff files older than 10 minutes are cleaned at startup. The admin UI shows “service is auto-restarting…”, polls `/ready` (minimum wait so it doesn't observe the old process), reloads the model/storage config, and clears the pending-restart badge without a manual reload or re-login when the same database is used.
+- **Behavior / limits**: config saves on an in-process API test server without a host restart hook behave as before (`restart_required` only); `-stdio` never restarts. Self-restart resets in-process metrics and rate limits; embedding model/dimension changes still need an index rebuild; DB backend switches still do not migrate data and may invalidate sessions whose keys are absent in the new DB; a storage config that cannot start will make the replacement exit (same risk as a manual restart).
+
+### 中文
+
+- **自动自重启**：通过 `POST /api/config/models` / `POST /api/config/storage` 保存模型或存储配置时，若保存值与当前进程生效配置不同，服务会在返回响应后自动优雅重启。顺序为：先返回响应（含既有 `restart_required` 与新增 `auto_restart: true`），再排空 HTTP 连接、停止调度器与 Python Worker、写入 `auto_restart` 审计、交接活跃管理会话、关闭业务库，最后以同一可执行文件与环境替换进程。
+- **近乎无中断交接**：Unix 下复制 HTTP 监听 socket 并清除 close-on-exec，经 `SEAN_LISTENER_FD` 交给新进程，端口保持绑定，新进程初始化期间连接在内核队列等待而不会被拒绝；`syscall.Exec` 保持 PID 不变（对容器 PID 1 友好）。新进程接管后清除 `SEAN_LISTENER_FD`。Windows 回退为拉起新进程后退出旧进程，可能有短暂重连窗口。
+- **管理会话保持**：把未过期的活跃会话写入数据目录下 0600 的 `.sean-restart-sessions-<nonce>.json` 临时文件，随机 nonce 经 `SEAN_RESTART_HANDOFF` 传递；新进程导入后逐个校验 API Key 在新打开的数据库中仍存在且有效（缺失/失效则丢弃；user 会话仅校验未过期），随后删除文件。启动时清理超过 10 分钟的陈旧交接文件。管理端显示“服务正在自动重启…”，轮询 `/ready`（带最小等待避免读到旧进程），重启完成后自动重新读取模型/存储配置并清除“待重启”标记；同一数据库场景下无需手动刷新或重新登录。
+- **行为与边界**：在未设置宿主重启钩子的进程内 API 测试环境中，配置保存行为保持不变（仅返回 `restart_required`）；`-stdio` 不触发重启。自重启会重置进程内指标与限流计数；Embedding 模型/维度变更仍需重建索引；切换数据库后端仍不迁移数据，且新库中不存在对应 Key 的旧会话会失效；若保存的新存储配置无法启动，替换进程会退出（与手动重启风险相同）。
+
 ## Unreleased — 2026-12-27 · SNN relatedness default 0.37 and GitHub Release update check / SNN 关联性默认 0.37 与 GitHub Release 更新检查
 
 ### English

@@ -3361,6 +3361,52 @@
     }
   }
 
+  function sleepMS(ms) {
+    return new Promise(function (resolve) { window.setTimeout(resolve, ms); });
+  }
+
+  // Wait for the server's seamless self-restart to finish, then reload the
+  // saved config so the "pending restart" badge clears without a manual reload.
+  async function waitForAutoRestart(loader, noteId, okText) {
+    var epoch = authEpoch;
+    var start = Date.now();
+    var seenDown = false;
+    await sleepMS(400);
+    while (Date.now() - start < 60000) {
+      if (epoch !== authEpoch) return false;
+      var ready = false;
+      try {
+        var resp = await fetch('/ready', { cache: 'no-store', credentials: 'omit' });
+        ready = resp.ok;
+      } catch (e) { ready = false; }
+      if (!ready) {
+        seenDown = true;
+        await sleepMS(400);
+        continue;
+      }
+      // With listener handoff /ready may never fail; wait a minimum window so
+      // we do not reload the old process's config before the replacement runs.
+      if (!seenDown && Date.now() - start < 1500) {
+        await sleepMS(300);
+        continue;
+      }
+      var loaded = false;
+      try { loaded = await loader(); } catch (e) { loaded = false; }
+      var pending = false;
+      if (loader === loadModelConfig && state.modelConfig) pending = state.modelConfig.restart_required === true;
+      if (loader === loadStorageConfig && state.storageConfig) pending = state.storageConfig.restart_required === true;
+      if (loaded && !pending) {
+        if ($(noteId)) $(noteId).textContent = okText || '已自动重启并生效';
+        toast('服务已自动重启并生效。', 'success');
+        return true;
+      }
+      await sleepMS(400);
+    }
+    if ($(noteId)) $(noteId).textContent = '已保存；等待自动重启超时，请稍后刷新页面';
+    toast('等待服务自动重启超时，请稍后刷新页面。', 'warn');
+    return false;
+  }
+
   async function onModelSubmit(ev) {
     ev.preventDefault();
     var form = $('model-form');
@@ -3397,8 +3443,15 @@
       var saved = isObj(res) ? res : null;
       if (saved) { state.modelConfig = saved; populateModelConfig(saved); }
       var restart = !!(saved && saved.restart_required === true);
-      if ($('model-note')) $('model-note').textContent = restart ? '已保存；重启服务后生效' : '已保存并生效';
-      toast(restart ? '模型配置已保存；重启服务后生效。' : '模型配置已保存并生效。', restart ? 'warn' : 'success');
+      var auto = restart && saved && saved.auto_restart === true;
+      if (auto) {
+        if ($('model-note')) $('model-note').textContent = '已保存；服务正在自动重启以生效…';
+        toast('模型配置已保存，服务正在自动重启…', 'info');
+        waitForAutoRestart(loadModelConfig, 'model-note', '已自动重启并生效');
+      } else if ($('model-note')) {
+        $('model-note').textContent = restart ? '已保存；重启服务后生效' : '已保存并生效';
+        toast(restart ? '模型配置已保存；重启服务后生效。' : '模型配置已保存并生效。', restart ? 'warn' : 'success');
+      }
     } catch (err) {
       if (epoch === authEpoch && err && err.status !== 401) showFormError('model-error', '保存失败：' + ((err && err.message) || '未知错误'));
     } finally {
@@ -3573,8 +3626,15 @@
       if (epoch !== authEpoch) return;
       if (isObj(res)) populateStorageConfig(res);
       var restart = !!(isObj(res) && res.restart_required === true);
-      if ($('storage-note')) $('storage-note').textContent = restart ? '已保存；重启服务后生效' : '已保存';
-      toast(restart ? '存储配置已保存；重启服务后生效。' : '存储配置已保存。', restart ? 'warn' : 'success');
+      var auto = restart && isObj(res) && res.auto_restart === true;
+      if (auto) {
+        if ($('storage-note')) $('storage-note').textContent = '已保存；服务正在自动重启以生效…';
+        toast('存储配置已保存，服务正在自动重启…', 'info');
+        waitForAutoRestart(loadStorageConfig, 'storage-note', '已自动重启并生效');
+      } else {
+        if ($('storage-note')) $('storage-note').textContent = restart ? '已保存；重启服务后生效' : '已保存';
+        toast(restart ? '存储配置已保存；重启服务后生效。' : '存储配置已保存。', restart ? 'warn' : 'success');
+      }
     } catch (err) {
       if (epoch === authEpoch && err && err.status !== 401) showFormError('storage-error', '保存失败：' + ((err && err.message) || '未知错误'));
     } finally {

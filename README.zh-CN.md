@@ -575,6 +575,8 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 Agent Key（角色 `rd-agent`、`propose` scope + ACL）在运行时从环境变量 `SEAN_AGENT_KEY` 读取，绝不写进 patch。
 
+本插件只负责 turn-end 采集。turn-start Wiki-Hint 与 turn-end `search_feedback` 提醒见 [`integrations/agent-adapters/dsh/`](integrations/agent-adapters/dsh/README.md) 的 DSH 参考适配脚本，需要接入 DSH 的 prompt/turn hook runner；它们不属于 Host 插件包，本插件也不会自动提交反馈。
+
 ### D. 普通 HTTP Agent（AUC-3）
 
 只支持 HTTP 的 Agent 可直接调用与 MCP 同语义的端点（Bearer 鉴权；`search` scope + ACL）：

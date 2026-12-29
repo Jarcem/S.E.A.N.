@@ -575,6 +575,8 @@ For fully automatic per-session capture, install the DSH host plugin in [`integr
 
 The agent key (role `rd-agent`, `propose` scope + ACL) is read from the environment variable `SEAN_AGENT_KEY` at runtime and is never stored in the patch.
 
+This plugin covers turn-end capture only. For turn-start Wiki-Hint and a turn-end `search_feedback` reminder, see the DSH reference adapter in [`integrations/agent-adapters/dsh/`](integrations/agent-adapters/dsh/README.md); wire it into the DSH prompt/turn hook runner. It is not part of the Host plugin package, and the plugin does not submit feedback automatically.
+
 ### D. Plain HTTP agents (AUC-3)
 
 Agents that only speak HTTP can call the same semantics as MCP (Bearer auth; `search` scope + ACL):

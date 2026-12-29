@@ -1,39 +1,49 @@
 # Changelog / 变更日志
 
-## Unreleased — 2026-12-29 · Dynamic confidence-gate fallback and explicit zero config persistence / 置信度门槛动态回退与显式零值配置持久化
+## v1.1.1 — 2026-12-29 · Repository move, SHA-256 CI, DSH 0.4 and confidence-config fixes / 仓库迁移、SHA-256 CI、DSH 0.4 与置信度配置修复
 
-### English
+> 本版本是 v1.1.0 之后的补丁版本，汇总仓库更名与 Go module path 迁移、SHA-256 仓库 CI 修复、DSH 0.4.0-rc.1 Hook 兼容，以及 MVP/Wiki-M 置信度动态配置修复；发布说明见 `RELEASE_NOTES_v1.1.1.md`。
+> This patch release after v1.1.0 aggregates the repository rename and Go module path migration, SHA-256 repository CI repair, DSH 0.4.0-rc.1 hook compatibility and the MVP/Wiki-M dynamic confidence-configuration fix; see `RELEASE_NOTES_v1.1.1.md`.
+
+### Repository rename and Go module path / 仓库更名与 Go 模块路径
+
+#### English
+
+- **Repository rename**: the public repository moved from `Jarcem/S.E.A.N.` to [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN). README clone/run instructions, release and download links, the update-check default endpoint and documentation now use the new URL; GitHub redirects the old links.
+- **Go module path**: changed from `github.com/Jarcem/S.E.A.N` to `github.com/Jarcem/SEAN`; all internal imports, tests and fixtures were updated. v1.1.1 and later use the new module path while v1.1.0 and earlier tags keep the old one; downstream Go consumers should update their imports. `go install github.com/Jarcem/SEAN/cmd/sean@latest` now resolves to v1.1.1 with the new path.
+- **Update-check compatibility**: v1.1.1 binaries default to `https://api.github.com/repos/Jarcem/SEAN/releases/latest`. The v1.1.0 assets remain unchanged and embed the old endpoint, which GitHub redirects (301) to the renamed repository, so existing installations keep receiving update checks.
+
+#### 中文
+
+- **仓库更名**：公开仓库由 `Jarcem/S.E.A.N.` 更名为 [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN)。README 的克隆/运行说明、Release 与下载链接、更新检查默认端点及相关文档均已切换到新地址；旧链接由 GitHub 自动重定向。
+- **Go 模块路径**：由 `github.com/Jarcem/S.E.A.N` 改为 `github.com/Jarcem/SEAN`，全部内部 import、测试与 fixture 已同步更新。v1.1.1 及后续版本使用新 module path，v1.1.0 及更早 tag 保留旧路径；下游 Go 使用方需更新 import 路径。`go install github.com/Jarcem/SEAN/cmd/sean@latest` 现在解析到 v1.1.1 并匹配新路径。
+- **更新检查兼容性**：v1.1.1 二进制默认使用 `https://api.github.com/repos/Jarcem/SEAN/releases/latest`。已发布的 v1.1.0 资产保持不变，仍内嵌旧仓库地址；GitHub 会将旧 API 路径 301 重定向到新仓库，已有安装的更新检查可继续工作。
+
+### CI for SHA-256 repositories / SHA-256 仓库 CI 修复
+
+- **Workflows**: the repository uses the SHA-256 object format; `actions/checkout@v4` initialized a SHA-1 repository and every job failed during checkout. `ci.yml` and `pg-ci.yml` now use `actions/checkout@v7`, `actions/setup-go@v7` and `actions/setup-python@v7`; `pg-ci` reads `go-version-file: go.mod` (Go 1.27.3) instead of pinning Go 1.22. Both workflows pass on v1.1.1.
+- **CI 工作流**：仓库使用 SHA-256 对象格式，旧 `actions/checkout@v4` 按 SHA-1 初始化仓库导致所有 job 在 checkout 阶段失败。`ci.yml` 与 `pg-ci.yml` 现使用 `actions/checkout@v7`、`actions/setup-go@v7`、`actions/setup-python@v7`；`pg-ci` 改为读取 `go-version-file: go.mod`（Go 1.27.3），不再固定 Go 1.22。v1.1.1 上两条工作流均已通过。
+
+### DSH 0.4 turn-hook compatibility / DSH 0.4 兼容
+
+- dsh-turn-hook: widen `engines.dsh` from `^0.3.0-rc.4` to `^0.4.0-rc.1` so the plugin loads on DSH 0.4.0-rc.1. The hook surfaces (`ctx.on("session/event")`, `ctx.on("session/disposed")`, event shapes, `ctx.logger`) are unchanged by the v0.3.0-rc.4 → v0.4.0-rc.1 upgrade guides.
+- dsh-turn-hook：将 `engines.dsh` 从 `^0.3.0-rc.4` 放宽为 `^0.4.0-rc.1`，使插件可在 DSH 0.4.0-rc.1 加载。hook 使用的接口（`ctx.on("session/event")`、`ctx.on("session/disposed")`、事件形状、`ctx.logger`）在 v0.3.0-rc.4 → v0.4.0-rc.1 升级指南中无变更。
+
+### Dynamic confidence-gate fallback and explicit zero config persistence / 置信度门槛动态回退与显式零值配置持久化
+
+#### English
 
 - **Wiki-M confidence fallback follows MVP**: for a knowledge domain without a saved Wiki maintenance plan, the Wiki-M risk policy `min_confidence` now falls back to the MVP `reusable_min_confidence` (default 0.7; 0 disables the confidence floor). A saved per-domain plan keeps its own `risk_policy.min_confidence` and overrides the fallback.
 - **Web UI dynamic behavior**: saving `reusable_min_confidence` in the MVP form now affects both the distillation reusability gate and the default Wiki-M confidence gate immediately. New Wiki plan forms prefill `min_confidence` from the current MVP value and explain the precedence; generated review-ticket reasons identify the Wiki-M risk policy, knowledge domain and whether a saved or default plan was used.
 - **Explicit zero persistence**: `ParseMVPConfig` now applies defaults only when a field is absent, so explicit zeros saved from the UI (`reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_limit`, `wiki_hint_summary_chars`) survive reloads and restarts instead of reverting to defaults.
 - **Existing tickets**: tickets created before a threshold change remain open for manual review; the changed threshold applies to tickets generated afterwards.
 
-### 中文
+#### 中文
 
 - **Wiki-M 置信度回退遵循 MVP**：未保存 Wiki 维护计划的知识域，其风险策略 `min_confidence` 现在回退到 MVP `reusable_min_confidence`（默认 0.7；0 表示不设置信度下限）。已保存的知识域计划仍以自身 `risk_policy.min_confidence` 为准并覆盖回退值。
 - **Web UI 动态生效**：在 MVP 表单保存 `reusable_min_confidence` 后，会立即同时影响蒸馏可复用性闸门与默认 Wiki-M 置信度闸门。新建 Wiki 计划表单会用当前 MVP 值预填 `min_confidence` 并说明优先级；生成的复核工单原因会标明 Wiki-M 风险策略、知识域以及使用的是已保存计划还是默认回退。
 - **显式零值持久化**：`ParseMVPConfig` 现在仅在字段缺失时套默认值，因此从 UI 显式保存的零值（`reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_limit`、`wiki_hint_summary_chars`）在重载/重启后不再被重置为默认值。
 - **存量工单**：阈值变更前已生成的复核工单不会自动关闭，仍需人工复核；新阈值作用于之后生成的工单。
-
-## Unreleased — 2026-12-29 · Repository renamed to Jarcem/SEAN and module path updated / 仓库更名为 Jarcem/SEAN 并更新模块路径
-
-### English
-
-- **Repository rename**: the public repository moved from `Jarcem/S.E.A.N.` to [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN). README clone/run instructions, release and download links, the update-check default endpoint and documentation now use the new URL; GitHub redirects the old links.
-- **Go module path**: changed from `github.com/Jarcem/S.E.A.N` to `github.com/Jarcem/SEAN`; all internal imports, tests and fixtures were updated. Downstream Go consumers should update their import paths. The new path is active on `main`; the published `v1.1.0` tag keeps the old module path, so `go install github.com/Jarcem/SEAN/cmd/sean@main` works now and `@latest` will match after the next tagged release.
-- **Compatibility**: the published v1.1.0 assets are unchanged and still embed the old update-check endpoint; GitHub redirects that API path to the renamed repository, so existing installations keep receiving update checks. Future builds use the new endpoint.
-
-### 中文
-
-- **仓库更名**：公开仓库由 `Jarcem/S.E.A.N.` 更名为 [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN)。README 的克隆/运行说明、Release 与下载链接、更新检查默认端点及相关文档均已切换到新地址；旧链接由 GitHub 自动重定向。
-- **Go 模块路径**：由 `github.com/Jarcem/S.E.A.N` 改为 `github.com/Jarcem/SEAN`，全部内部 import、测试与 fixture 已同步更新。下游 Go 使用方需更新 import 路径。新路径已在 `main` 生效；已发布的 `v1.1.0` tag 仍保留旧 module path，因此目前可用 `go install github.com/Jarcem/SEAN/cmd/sean@main`，`@latest` 将在下一次打 tag 发布后匹配新路径。
-- **兼容性**：已发布的 v1.1.0 资产保持不变，仍内嵌旧仓库的更新检查默认地址；GitHub 会将该 API 路径重定向到新仓库，已有安装的更新检查可继续工作。后续构建将使用新地址。
-
-## Unreleased — 2026-12-28 · DSH 0.4 turn-hook compatibility / DSH 0.4 兼容
-
-- dsh-turn-hook: widen `engines.dsh` from `^0.3.0-rc.4` to `^0.4.0-rc.1` so the plugin loads on DSH 0.4.0-rc.1. The hook surfaces (`ctx.on("session/event")`, `ctx.on("session/disposed")`, event shapes, `ctx.logger`) are unchanged by the v0.3.0-rc.4 → v0.4.0-rc.1 upgrade guides.
-- dsh-turn-hook：将 `engines.dsh` 从 `^0.3.0-rc.4` 放宽为 `^0.4.0-rc.1`，使插件可在 DSH 0.4.0-rc.1 加载。hook 使用的接口（`ctx.on("session/event")`、`ctx.on("session/disposed")`、事件形状、`ctx.logger`）在 v0.3.0-rc.4 → v0.4.0-rc.1 升级指南中无变更。
 
 ## v1.1.0 — 2026-12-28 · M1.1 closure, SNN-V/AUC and operations hardening / M1.1 收口、SNN-V/AUC 与运维加固
 

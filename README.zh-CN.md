@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.1.0</strong> · <a href="RELEASE_NOTES_v1.1.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.0">下载</a></p>
+<p align="center"><strong>v1.1.1</strong> · <a href="RELEASE_NOTES_v1.1.1.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.1">下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回在被验证前不宣称价值，周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.1.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -84,6 +84,14 @@ v1.1.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-29 · v1.1.1：仓库更名 Jarcem/SEAN、SHA-256 CI、DSH 0.4 与置信度配置修复（v1.1.1）
+
+- **仓库与模块路径** — 公开仓库迁移至 [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN)，Go module path 改为 `github.com/Jarcem/SEAN`，更新检查默认端点与文档均使用新仓库地址；v1.1.1 是首个使用新模块路径与端点的正式 tag（`go install github.com/Jarcem/SEAN/cmd/sean@latest` 解析到 v1.1.1）。v1.1.0 资产保持不变，旧端点由 GitHub 重定向。
+- **SHA-256 仓库 CI** — 工作流升级到 `actions/checkout@v7`、`actions/setup-go@v7`、`actions/setup-python@v7`；`pg-ci` 改用 `go-version-file: go.mod`。`ci` 与 `pg-ci` 在 v1.1.1 上均已通过。
+- **DSH 0.4 Hook 兼容** — `integrations/dsh-turn-hook` 将 `engines.dsh` 放宽为 `^0.4.0-rc.1`，可在 DSH 0.4.0-rc.1 加载；hook 接口无变化。
+- **置信度配置修复** — 未配置 Wiki 维护计划的知识域，其 Wiki-M `risk_policy.min_confidence` 回退到 MVP `reusable_min_confidence`（已保存计划仍覆盖）；工单原因标明策略来源、知识域与计划类型；`reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_limit`、`wiki_hint_summary_chars` 的显式零值重启后保留。已有未关闭工单不会自动关闭。
+- **范围** — 基于 v1.1.0 的补丁版本；G0–G4 仍未通过、M2 未启动，SNN-V/AUC 真实验证仍属外部事项。
+
 ### 2026-12-28 · 配置热重启：保存需重启的配置后无感自重启（v1.1.0）
 
 - **自动自重启** — 模型配置与存储配置（`POST /api/config/models`、`POST /api/config/storage`）保存后若与当前生效配置不同，服务端会在返回响应后自动触发重启，无需人工重启：先优雅排空 HTTP 请求、停止调度器与 Worker、写入 `auto_restart` 审计并持久化活跃管理会话，再以同一二进制执行进程替换。
@@ -102,16 +110,6 @@ v1.1.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **GitHub Release 更新检查** — 服务启动时立即执行一次、之后按配置间隔（默认每小时 `60` 分钟）只读请求 GitHub Release latest API（`https://api.github.com/repos/Jarcem/SEAN/releases/latest`），按语义化版本与当前版本比较。结果写入 settings 并在 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示；发现新版本记录 `update_available` 审计与日志，仅提示不自动下载/安装。检查失败保存错误并保留上次成功元数据；`-stdio` 不执行检查。管理端 **配置 → 更新检查** 可编辑 `enabled` / `interval_minutes` / `release_api_url` / 只写 `token`（`GET/POST /api/config/update-check`，保存写审计并在启用后立即后台检查）；环境变量 `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` 作为默认或兜底。
 - **Web UI 配置项补齐** — 管理端新增：SNN 反馈学习（`activation_feedback` 全字段）、在线 A/B 实验（实验 ID/开关/比例/作用域/时间）、更新检查配置、API Key 页的动态角色绑定（role_binding 列表/新增/删除）、MVP 表单的 `llm_cache_ttl_seconds`；此前新增的 token/scope 预算、调用上限、断路器、Wiki-Hint、R-09 缺号策略、相关性与 Wiki-M 风险策略等配置均已在 Web UI 有对应表单。
 - **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 默认按本轮设置为 0.37，但仍待真实标注数据验证；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
-
-### 2026-12-28 · SNN-V 与 AUC：图学习、评测与使用率闭环（v1.1.0）
-
-- **SNN-V3 反馈→Hebbian** — 新增 `GET/POST /api/config/activation-feedback`（默认 `enabled=false`；30 天窗口、初始 0.2 / 步长 0.1 / 上限 0.9、负向系数 0.5、同 session 去重 30 天、每次 2–10 条 adopted）。开启后激活维护任务从当前 `search_feedback` 状态幂等重算 `feedback_cooccur` 对称边（success=1.0、partial=0.5；`adopted×rejected` 计入 `C_neg`；负向只降低反馈边、不改显式边），删除已无证据的反馈边并写审计；`implicit_cooccur` 与 `feedback_cooccur` 同对合并取较大权重，显式边独立保留。
-- **SNN-V2 边供给与图健康** — 新增人工关联 API（`POST/GET /api/admin/knowledge/{id}/links`、`DELETE …/links/{target}`）：仅管理员发布权限、同 ACL、对称 `manual` 显式边、单节点人工/总显式邻居上限与审计。导入后为同源文档 / 相邻页知识生成 `structure` 边（当前导入器每文档生成一条知识，结构边需多知识/文档才会实际生效）。`GET/POST /api/admin/activation/graph-health` 输出边/节点/孤立节点/度数分布、反馈边占比、显式邻居上限违规与 A/B 前置检查（`activation_only_exposure_rate ≥50%` 才 `ready`）。
-- **SNN-V4 评测与 A/B** — 新增 `cmd/sean-eval`：`run` 读取 `evalset.jsonl`，对每例执行 on/off 配对检索并产出 `calls.jsonl` / `report.md` / `summary.json` / `protocol.json`，计算 gold_hit、gold_recall、`incremental_gold_hit`（配对 bootstrap 95% CI + McNemar）、activation-only 命中/精确率/曝光率与延迟 P50/P95；`review-report` 从人工复核 JSONL 计算 `error_citation_rate`（Wilson 95% CI）。新增 `GET /api/admin/experiments/report` 按实验/臂返回采纳、反馈覆盖、`incremental_adoption_lift`（会话 cluster bootstrap CI）与样本充分性；补齐 `sean_activation_propagation_duration_ms` 与 `sean_search_feedback_total{verdict,activation_only}` 指标。
-- **AUC-3 HTTP 入口** — 新增 `POST /api/agent/search`（与 MCP `search_knowledge` 同服务路径、权限、ACL、`search_event` 与结果字段，支持 `X-SEAN-Session-Id`）、`POST /api/agent/recall`（opt-in 预取，不自动注入）、`POST /api/agent/selftest`（只读能力自检，不写事件、不泄露 Key）、`POST /api/agent/turn`（供平台 hook 上报 turn，作为 Wiki-Hint 覆盖分母）；`POST /api/agent/wiki-hint` 同样支持 session 头。
-- **AUC-4 使用率与 Wiki-Hint 指标** — `monitor.usage` 返回 `search_task_coverage`、`search_calls_per_turn`、`feedback_coverage_rate`、`session_id_coverage`（空分母为 `null` 而非 0），明确排除 `smoke-*` / `selftest*` / `eval-*` 会话并给出分母；新增持久化 `wiki_hint_turn_coverage`、`hint_exposure_count`、`hint_to_search_rate`、`hint_to_adoption_rate`、`knowledge_utilization_rate`。管理端监控页新增 AUC 使用率与 Wiki-Hint 卡片，空值显示 `—`；新增 `agent_turn` 表并纳入迁移清单。
-- **AUC-2 契约与适配** — `SEAN_AGENT_USAGE.md` / `GET /api/agent/guide` 更新 HTTP 入口与 Wiki-Hint（不可引用、不计入 `search_task_coverage`）；`integrations/agent-adapters/` 提供 Codex `AGENTS.md`、Claude Code `CLAUDE.md`、DSH turn-start Wiki-Hint / turn 上报 / turn-end 提示 hook、通用 HTTP 客户端与 `check_contract.sh` 自检脚本。
-- **尚未验证 / 边界** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B 与 AUC 两周实验尚未运行；本轮交付工具、契约与指标通路，不宣称 SNN 价值或使用率已提升。`search_event` 尚未记录 `hint_id`，提示→检索/采纳归因按同 session 时间窗近似并在 UI/文档标注；结构边受现行单知识/文档导入器限制，尚未实际产出边。
 
 ## SEAN 适合你，如果你
 

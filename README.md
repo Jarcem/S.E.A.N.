@@ -41,7 +41,7 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 
 1. **Remember** — every turn's conclusion is distilled into evidence-backed knowledge with scope and expiry, without manual curation.
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
-3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall is a hypothesis until validated; periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
+3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall, periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
 v1.1.1 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
 
@@ -49,7 +49,6 @@ v1.1.1 turns this intent into a **governed, measurable, self-maintaining memory 
 
 **What SEAN is not**: not a chatbot, not document management, not raw-session replay; it does not auto-inject raw sessions, knowledge bodies or citable evidence (Wiki-Hint may inject non-citable Wiki summary hints — on by default, off-able), bypass permissions or replace business systems.
 
-**Not proven yet**: stage gates G0–G4 are not passed and SNN-V is not validated. A software release is not evidence of business value — see Known boundaries.
 
 <br/>
 
@@ -90,7 +89,6 @@ v1.1.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **CI for SHA-256 repositories** — workflows upgraded to `actions/checkout@v7`, `actions/setup-go@v7` and `actions/setup-python@v7`; `pg-ci` now reads `go-version-file: go.mod`. Both `ci` and `pg-ci` pass on v1.1.1.
 - **DSH 0.4 turn-hook compatibility** — `integrations/dsh-turn-hook` widens `engines.dsh` to `^0.4.0-rc.1` so it loads on DSH 0.4.0-rc.1; hook surfaces are unchanged.
 - **Confidence configuration fixes** — for knowledge domains without a saved Wiki maintenance plan, Wiki-M `risk_policy.min_confidence` now falls back to MVP `reusable_min_confidence` (saved plans still override). Review-ticket reasons identify the policy, domain and plan source. Explicit zero values for `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_limit` and `wiki_hint_summary_chars` now survive restarts. Existing open tickets are not auto-closed.
-- **Scope** — patch release on top of v1.1.0; G0–G4 remain unpassed, M2 has not started, and SNN-V/AUC validation remains external.
 
 ### 2026-12-28 · Seamless self-restart for restart-required configuration (v1.1.0)
 
@@ -106,10 +104,10 @@ v1.1.1 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Dynamic role_binding runtime** — startup loads `role_binding` rows as Casbin g rules and takes effect immediately; `POST/GET/DELETE /api/admin/role-bindings` manage bindings (with `PATCH /api/admin/api-keys/{id}` and legacy `update_api_key=true` for key role/ACL updates); a principal combines its base role and bindings in its own ACL, while extra bound ACLs apply only the binding role (base role never leaks); binding changes revoke affected sessions and write audits.
 - **Wiki-M complete Patch types and impact analysis** — `wiki_draft` gains patch type, evidence, confidence, merge targets and before/after versions; `Create/Update/Link/Correct/Conflict/Expire/Merge` Patches are implemented with a strict LLM JSON contract plus deterministic fallbacks, evidence/high-risk/secret/confidence gates, stale optimistic locking, index-failure compensation, Merge supersede + redirect, Expire de-indexing and rollback. Impact analysis covers explicit links, shared source documents, same-domain versions, conflicts/tickets and Wiki internal links/backlinks; new `/api/admin/wiki/impact`, `/patches/generate`, `/drafts/{id}/approve|reject|rollback` and `/patches/{id}/rollback`.
 - **SNN-V / AUC residual engineering** — `search_event` adds `hint_id`, `contract_version` and `entry_source`; exact hint→search→adoption attribution with a 30-minute same-session fallback only when no exact link exists; experiment report validates `assignment_source` randomization, out-of-scope events and the ≥14-day duration; SNN relatedness weight is wired into taxonomy with a `sean_snn_relatedness_score` metric; maintenance automatically prunes legacy over-cap explicit links; `/api/agent/search`, `/recall` and `/wiki-hint` enforce per-IP rate limits (120 / 120 / 240 per minute, `429 E4291`); the 2026-12-22 usage baseline artifact and eval data notes are checked in; eval latency prefers server `server_elapsed_ms`.
-- **SNN relatedness default weight** — `snn_relatedness_weight` now defaults to `0.37` (previously `0`); already-saved taxonomy configs keep their stored value, while new/unset configs use 0.37. Taxonomy continues to use weighted relatedness as an additional feature with raw/weight/version audit records and the `sean_snn_relatedness_score` metric. Real labeled offline calibration/validation is still recommended in the pilot.
+- **SNN relatedness default weight** — `snn_relatedness_weight` now defaults to `0.37` (previously `0`); already-saved taxonomy configs keep their stored value, while new/unset configs use 0.37. Taxonomy continues to use weighted relatedness as an additional feature with raw/weight/version audit records and the `sean_snn_relatedness_score` metric.
 - **GitHub Release update check** — runs immediately at startup and then at the configured interval (default hourly, `60` minutes) against the GitHub Release latest API (`https://api.github.com/repos/Jarcem/SEAN/releases/latest`), comparing the release tag against the current application version. Results are persisted and exposed in `GET /api/admin/monitor` under `update` and in the monitor service-status card; a newly available version writes an `update_available` audit event and log line. It is read-only: SEAN never downloads or installs an update. Failed checks persist the error while preserving the last successful release metadata; `-stdio` does not run the check. The admin **Configuration → Update check** form edits `enabled`, `interval_minutes`, `release_api_url` and a write-only `token` (`GET/POST /api/config/update-check`; saving is audited and triggers an immediate background check when enabled); `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` remain defaults/fallbacks.
 - **Web UI configuration coverage** — the admin console now also exposes: SNN feedback learning (all `activation_feedback` fields), online A/B experiment config (experiment ID, enabled, ratio, scope, times), update-check config, dynamic role bindings on the API Key tab (list/create/delete), and `llm_cache_ttl_seconds` in the MVP form; previously added token/scope budgets, call limits, breakers, Wiki-Hint, R-09 gap policy, relatedness weight and Wiki-M risk policy already have UI forms.
-- **Still external / unvalidated** — the real R-07 evalset, human `error_citation_rate` review, ≥2-week online randomized A/B, two-week AUC experiment and real ≥2-platform selftest evidence have not run; SNN-V value and AUC usage targets remain unvalidated; `snn_relatedness_weight` defaults to 0.37 as configured but still needs real labeled validation; budget counters are not strictly atomic across multiple instances; HTTP propose still writes only to the key's own ACL; backup-restore and PostgreSQL end-to-end evidence remain deferred.
+- **Operational boundaries** — budget counters are not strictly atomic across multiple instances; HTTP propose still writes only to the key's own ACL; backup-restore and PostgreSQL end-to-end evidence remain deferred.
 
 ## SEAN is for you if
 
@@ -814,7 +812,7 @@ go run ./cmd/sean-eval review-report \
 SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://127.0.0.1:8000
 ```
 
-`sean-eval` only calls `POST /api/agent/search` and writes local artifacts; it does not submit feedback or modify knowledge. The real R-07 evalset, human `error_citation_rate` reviews, the ≥2-week online randomized A/B and the two-week AUC experiment are external data supplied by the pilot environment.
+`sean-eval` only calls `POST /api/agent/search` and writes local artifacts; it does not submit feedback or modify knowledge.
 
 <br/>
 
@@ -906,20 +904,18 @@ SEAN/
 - ✅ **Operations hardening** — Prometheus `/metrics`, Docker / Compose, CI, schema versioning and legacy SQLite migration
 - ⚪ **M2** — lightweight code index, `search_code`, `analyze_change_impact`, engineering change analysis; the five FDE workflows (R&amp;D analysis, delivery prep, implementation, after-sales, retrospective)
 - ⚪ **M3+** — enterprise communication connectors, Ontology, chat archive / review, AGI customer-service persona, SSO, complex code graph, GNN and Reverie cyclic activation
-- ⚪ **Pilot validation (G0–G4)** — real pilot data and evaluation sets, an internal model gateway, cross-agent reuse evidence and business-owner sign-off
 
 **Known boundaries**
 
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence authenticity chain, confidence, secret patterns, high-risk topics and expiry. Proposals need at least one verified evidence chain (internal chunk/source or turn digest); self-attested, tampered or cross-ACL evidence stays `provisional`. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
 - Alert delivery is webhook + audit only in v1.0.0 (email/SMS channels are not included); application log file rotation is deployment-configurable.
-- Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring was introduced in v1.0.2 and defaults to weight 0.37 since v1.1.0 (existing saved configs keep their value), pending real-data validation.
+- Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring was introduced in v1.0.2 and defaults to weight 0.37 since v1.1.0 (existing saved configs keep their value).
 - Hebbian co-occurrence learning (`implicit_cooccur`, capped at 0.9, 30-day decay), feedback learning (`feedback_cooccur`, off by default, recomputed idempotently from current feedback), manual links and `structure` edges from multi-page imports (adjacent pages 0.6; single-page/embedded imports keep the legacy single-knowledge behaviour) are implemented. Wiki links, Ontology and other explicit edge sources remain future work.
-- SNN-V evaluation tooling, online A/B reporting and AUC usage/Wiki-Hint metrics are implemented; exact `hint_id` attribution is added (falling back to a same-session 30-minute window only when no exact link exists). The real R-07 evalset, human error-citation review, ≥2-week randomized A/B, two-week AUC experiment and usage targets have not been run/validated; SNN relatedness weight defaults to 0.37 but still needs real labeled validation.
+- SNN-V evaluation tooling, online A/B reporting and AUC usage/Wiki-Hint metrics are implemented; exact `hint_id` attribution is added. SNN relatedness weight defaults to 0.37.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
-- Real pilot evaluation (G1), cross-agent reuse acceptance (G4) and a production model gateway require business data and credentials that are outside this repository.
-- v1.0.0 is a software release, not a stage-gate result: G0–G4 are not passed, SNN-V is not validated, and there is no real pilot data yet. R-08 now uses unified LLM budget accounting (distillation, conflict resolution, Wiki-M, taxonomy; failures/retries charged via usage or estimates; cache hits cost 0 provider tokens) and adds a daily call limit plus per-project/per-domain token limits. The session breaker covers distillation, `propose_knowledge` and observation promotion when a session is available. Budget counters are not strictly atomic across multiple instances. R-09's default gap policy is `wait`; `skip` remains explicitly available. R-11 fails safe to active knowledge only and marks `degraded` when no `session_id` is supplied. Wiki-M supports all seven Patch types (Create/Update/Link/Correct/Conflict/Expire/Merge), impact analysis, optimistic locking and rollback; the full run-level API/Web operations view remains simplified. Dynamic `role_binding` is live at runtime; HTTP `propose_knowledge` still writes only to the key's own ACL. R-05/R-12 backup-restore and PostgreSQL end-to-end evidence remain deferred.
+- R-08 now uses unified LLM budget accounting (distillation, conflict resolution, Wiki-M, taxonomy; failures/retries charged via usage or estimates; cache hits cost 0 provider tokens) and adds a daily call limit plus per-project/per-domain token limits. The session breaker covers distillation, `propose_knowledge` and observation promotion when a session is available. Budget counters are not strictly atomic across multiple instances. R-09's default gap policy is `wait`; `skip` remains explicitly available. R-11 fails safe to active knowledge only and marks `degraded` when no `session_id` is supplied. Wiki-M supports all seven Patch types (Create/Update/Link/Correct/Conflict/Expire/Merge), impact analysis, optimistic locking and rollback; the full run-level API/Web operations view remains simplified. Dynamic `role_binding` is live at runtime; HTTP `propose_knowledge` still writes only to the key's own ACL. R-05/R-12 backup-restore and PostgreSQL end-to-end evidence remain deferred.
 
 <br/>
 

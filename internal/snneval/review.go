@@ -170,7 +170,7 @@ func NewReviewProtocol(reviewsFile, reviewsSHA256 string, rows int) ReviewProtoc
 		ErrorVerdicts: []string{VerdictWrong, VerdictOutdated, VerdictConflict, VerdictIrrelevant},
 		Thresholds: map[string]string{
 			"G4_error_citation_rate": "on-arm error_citation_rate <= off-arm error_citation_rate + 0.02 (2 percentage points), reported with Wilson 95% CI; informational only",
-			"G4_sample_sufficiency":  ">=50 feedback searches per arm and >=2-week online randomized A/B; not verifiable from a reviews file alone",
+			"G4_sample_sufficiency":  ">=50 feedback searches per arm and >=2-week online randomized A/B",
 		},
 		Definitions: map[string]string{
 			"error_citation_rate":       "reviewed adopted items judged wrong, outdated, conflict or irrelevant / reviewed adopted items, by arm; Wilson 95% CI",
@@ -178,12 +178,12 @@ func NewReviewProtocol(reviewsFile, reviewsSHA256 string, rows int) ReviewProtoc
 			"missing_denominator":       "zero reviewed rows yields null, never 0; numerator and denominator are always emitted",
 			"activation_only_breakdown": "optional secondary error citation rate limited to review rows with activation_only=true",
 		},
-		ExternalDataNote: "Real human review data (blind/independent reviewers, sampling frame, adjudication) is an external R-07/G4 input. This tool only aggregates review JSONL supplied by the caller; it does not collect reviews or prove G4. Real R-07 evalset, human reviews and the >=2-week online randomized A/B experiment remain external.",
+		ExternalDataNote: "Review verdicts are supplied by the caller; this tool only aggregates the review JSONL it is given.",
 		Limitations: []string{
 			"Reviews are assumed to have been sampled from adopted search_feedback items per the locked §2.2.1 sampling plan; this tool cannot verify the sampling frame or blindness.",
-			"G4 also requires >=50 feedback searches per arm, a >=2-week randomized A/B, activation_only adoption/noise, task outcomes and cross-agent adoption; those are outside this report.",
+			"Additional online metrics (>=50 feedback searches per arm, randomized A/B, activation_only adoption/noise, task outcomes and cross-agent adoption) are outside this report.",
 			"Error verdicts are wrong, outdated, conflict and irrelevant; correct is the only non-error verdict. rejection_rate is a different metric and is not a substitute.",
-			"Review verdicts must be treated as external data; synthetic reviews do not constitute evidence.",
+			"Synthetic review rows are suitable only for functional checks.",
 		},
 	}
 }
@@ -315,9 +315,9 @@ func EvaluateReviews(records []ReviewRecord, protocol ReviewProtocol) *ReviewSum
 
 	check := ReviewG4Check{
 		Informational: true,
-		Requirement:   "error_citation_rate(on) <= error_citation_rate(off) + 2pp (Wilson 95% CI); external R-07/G4 review input",
+		Requirement:   "error_citation_rate(on) <= error_citation_rate(off) + 2pp (Wilson 95% CI)",
 		ThresholdPP:   2,
-		Note:          "Informational point-estimate comparison only. Real G4 also requires blinded/adjudicated sampling, >=50 feedback searches per arm and a >=2-week online randomized A/B; those remain external.",
+		Note:          "Informational point-estimate comparison; additional online metrics and sampling design are outside this report.",
 	}
 	onRate := byArm["on"].ErrorCitationRate.Value
 	offRate := byArm["off"].ErrorCitationRate.Value

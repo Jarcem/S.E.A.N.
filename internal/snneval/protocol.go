@@ -16,9 +16,8 @@ const (
 	DefaultTopK                     = 10
 )
 
-// Thresholds are the locked G1 offline thresholds from the SNN-V detail design
-// (§2.1). They are evaluated for informational reporting only: SNN-V is an
-// independent value gate and does not block G1/G2/G4.
+// Thresholds are the locked offline evaluation thresholds from the SNN-V
+// detail design (§2.1). They are reported for informational purposes only.
 type Thresholds struct {
 	SNNWinMinCases                int     `json:"snn_win_min_cases"`
 	TotalMinCases                 int     `json:"total_min_cases"`
@@ -29,7 +28,7 @@ type Thresholds struct {
 	LatencyP95MaxMS               float64 `json:"latency_p95_max_ms"`
 }
 
-// LockedThresholds returns the locked G1 offline thresholds (§2.1).
+// LockedThresholds returns the locked offline evaluation thresholds (§2.1).
 func LockedThresholds() Thresholds {
 	return Thresholds{
 		SNNWinMinCases:                30,
@@ -87,10 +86,10 @@ func NewProtocol(baseURL, evalsetFile, evalsetSHA256 string, cases int, seed int
 		MetricDefinitions: map[string]string{
 			"gold_hit_on/off":               "mean over all cases of 1[R_arm(q) ∩ gold_knowledge_ids ≠ ∅]",
 			"gold_recall_on/off":            "mean over all cases of |R_arm(q) ∩ gold_knowledge_ids| / |gold_knowledge_ids|",
-			"incremental_gold_hit":          "mean over snn_win cases of gold_hit(q,on) − gold_hit(q,off); paired query-level difference (G1 secondary)",
-			"activation_only_gold_hit_rate": "over snn_win cases: #{q : AO(q) ∩ gold_knowledge_ids ≠ ∅} / |snn_win| (G1 primary); AO(q) is the set of activation_only items returned by the on arm",
+			"incremental_gold_hit":          "mean over snn_win cases of gold_hit(q,on) − gold_hit(q,off); paired query-level difference",
+			"activation_only_gold_hit_rate": "over snn_win cases: #{q : AO(q) ∩ gold_knowledge_ids ≠ ∅} / |snn_win|; AO(q) is the set of activation_only items returned by the on arm",
 			"activation_only_precision":     "over all cases: Σ_q |AO(q) ∩ (gold ∪ acceptable_extra)| / Σ_q |AO(q)|; null when no activation-only items were returned",
-			"activation_only_exposure_rate": "over all cases: #{q : |AO(q)| > 0} / |Q|; per-stratum and snn_win values also reported; the G1 50% check uses the snn_win stratum",
+			"activation_only_exposure_rate": "over all cases: #{q : |AO(q)| > 0} / |Q|; per-stratum and snn_win values are also reported",
 			"must_not_hit_on/off":           "supplementary mean over all cases of 1[R_arm(q) ∩ must_not_ids ≠ ∅]",
 			"latency_on/off":                "server-internal retrieval+activation latency in ms (response server_elapsed_ms) when reported, else client-observed HTTP round-trip latency; P50/P95 by linear interpolation over order statistics",
 		},
@@ -102,9 +101,9 @@ func NewProtocol(baseURL, evalsetFile, evalsetSHA256 string, cases int, seed int
 			"missing_denominator": "a zero denominator yields null (never 0) and both numerator and denominator are always emitted",
 		},
 		Limitations: []string{
-			"Thresholds are informational only: SNN-V is an independent value gate and does not block G1/G2/G4; do not claim SNN value before passing with a sufficient held-out sample.",
+			"Thresholds evaluate the supplied evaluation set for informational reporting only; they do not establish production or online outcomes.",
 			"Sample sufficiency requires at least 30 snn_win cases and at least 60 held-out cases in total; design §1.2 additionally locks at least 10 already_hit and 10 no_relation cases, which are reported as informational notes.",
-			"Real R-07 evalset, human error-citation reviews, and the ≥2-week online randomized A/B experiment (G4) remain external inputs; synthetic/smoke data does not constitute evidence.",
+			"Evaluation inputs (evalset and human review data) are supplied externally; synthetic/smoke data is only for functional checks.",
 			"The harness only issues POST /api/agent/search (no feedback, proposal, config or admin calls). The server may persist normal search telemetry (search_event, activation trace, co-occurrence rows) as part of serving a search.",
 			"If a server-side online experiment overrides activation_enabled, the effective arm differs from the requested arm; run offline evaluation with the online experiment disabled for valid paired arms.",
 			"Latency uses the server-internal retrieval+activation duration (server_elapsed_ms) when the server reports it; older servers without that field fall back to client-observed HTTP round-trip time, which includes network, auth and HTTP overhead.",

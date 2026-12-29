@@ -39,9 +39,9 @@ Secrets:
   The harness only calls POST /api/agent/search. It does not mutate production data or submit
   feedback; the server may persist normal search telemetry while serving search requests.
 
-External data:
-  A real R-07 evalset, real human reviews, and the >=2-week online randomized A/B experiment are
-  external inputs and are not produced by this tool. Threshold results are informational only.
+Inputs:
+  run consumes an evalset JSONL file; review-report consumes a review JSONL file.
+  Threshold results are informational only.
 `
 
 func main() {

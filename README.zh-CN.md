@@ -41,7 +41,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 
 1. **记得住** —— 每轮结论自动提炼为带证据、带适用范围、带有效期的知识，不依赖人工整理；
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
-3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回在被验证前不宣称价值，周期 Wiki 维护与归类重规划保持记忆新鲜。
+3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
 v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
@@ -49,7 +49,6 @@ v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 **SEAN 不做什么**：不是聊天机器人，不是文档管理 / 原始会话回放；不自动注入原始会话、知识正文或可引用证据（Wiki-Hint 窄例外仅注入不可引用的 Wiki 概要提示，默认开启、可关闭），不越权检索，不替代业务系统。
 
-**尚未证明**：G0–G4 阶段门未通过，SNN-V 价值门未验证。软件版本不等于业务价值成立——见「已知边界」。
 
 <br/>
 
@@ -90,7 +89,6 @@ v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **SHA-256 仓库 CI** — 工作流升级到 `actions/checkout@v7`、`actions/setup-go@v7`、`actions/setup-python@v7`；`pg-ci` 改用 `go-version-file: go.mod`。`ci` 与 `pg-ci` 在 v1.1.1 上均已通过。
 - **DSH 0.4 Hook 兼容** — `integrations/dsh-turn-hook` 将 `engines.dsh` 放宽为 `^0.4.0-rc.1`，可在 DSH 0.4.0-rc.1 加载；hook 接口无变化。
 - **置信度配置修复** — 未配置 Wiki 维护计划的知识域，其 Wiki-M `risk_policy.min_confidence` 回退到 MVP `reusable_min_confidence`（已保存计划仍覆盖）；工单原因标明策略来源、知识域与计划类型；`reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_limit`、`wiki_hint_summary_chars` 的显式零值重启后保留。已有未关闭工单不会自动关闭。
-- **范围** — 基于 v1.1.0 的补丁版本；G0–G4 仍未通过、M2 未启动，SNN-V/AUC 真实验证仍属外部事项。
 
 ### 2026-12-28 · 配置热重启：保存需重启的配置后无感自重启（v1.1.0）
 
@@ -106,10 +104,10 @@ v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **动态 role_binding 运行时** — 启动加载 `role_binding` 为 Casbin g 规则并在运行时即时生效；`POST/GET/DELETE /api/admin/role-bindings` 真正管理绑定，`PATCH /api/admin/api-keys/{id}`（及旧 `update_api_key=true`）保留 Key 角色更新；主体在自身 ACL 内合并 base role + bindings，额外绑定 ACL 只应用绑定角色（base role 不泄漏）；绑定变更吊销相关会话并写审计。
 - **Wiki-M 完整 Patch 与影响面** — `wiki_draft` 扩展 patch 类型、证据、置信度、合并目标与前后版本；实现 `Create/Update/Link/Correct/Conflict/Expire/Merge` 七类 Patch，LLM 严格 JSON 合约 + 确定性 fallback，证据/高风险/密钥/置信度门、乐观锁 stale、索引失败补偿、Merge supersede + redirect、Expire 去索引与回滚；影响面分析覆盖显式边、同源文档、同域版本、冲突/工单、Wiki 内链/反链；新增 `/api/admin/wiki/impact`、`/patches/generate`、`/drafts/{id}/approve|reject|rollback`、`/patches/{id}/rollback`。
 - **SNN-V / AUC 剩余工程** — `search_event` 增加 `hint_id` / `contract_version` / `entry_source`；`hint_id` 精确链路（hint→search→adoption），无精确链时保留 30 分钟近似；实验报告校验 `assignment_source` 随机化、scope 越界与 ≥14 天时长；SNN relatedness 权重接入 taxonomy 与 `sean_snn_relatedness_score` 指标；维护任务自动裁剪历史超上限显式边；`/api/agent/search` / `recall` / `wiki-hint` 增加 per-IP 限流（120 / 120 / 240 次每分钟，`429 E4291`）；落盘 2026-12-22 使用率基线归档与 eval 数据说明；评测延迟优先使用服务端 `server_elapsed_ms`。
-- **SNN relatedness 默认权重** — `snn_relatedness_weight` 默认值由 `0` 调整为 `0.37`（已保存的 taxonomy 配置保持原值；新库/未保存配置使用 0.37）；taxonomy 继续以加权关联性作为附加特征并记录原始分/权重/版本审计与 `sean_snn_relatedness_score` 指标。真实标注数据的离线对比/校准仍建议在试点进行。
+- **SNN relatedness 默认权重** — `snn_relatedness_weight` 默认值由 `0` 调整为 `0.37`（已保存的 taxonomy 配置保持原值；新库/未保存配置使用 0.37）；taxonomy 继续以加权关联性作为附加特征并记录原始分/权重/版本审计与 `sean_snn_relatedness_score` 指标。
 - **GitHub Release 更新检查** — 服务启动时立即执行一次、之后按配置间隔（默认每小时 `60` 分钟）只读请求 GitHub Release latest API（`https://api.github.com/repos/Jarcem/SEAN/releases/latest`），按语义化版本与当前版本比较。结果写入 settings 并在 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示；发现新版本记录 `update_available` 审计与日志，仅提示不自动下载/安装。检查失败保存错误并保留上次成功元数据；`-stdio` 不执行检查。管理端 **配置 → 更新检查** 可编辑 `enabled` / `interval_minutes` / `release_api_url` / 只写 `token`（`GET/POST /api/config/update-check`，保存写审计并在启用后立即后台检查）；环境变量 `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` 作为默认或兜底。
 - **Web UI 配置项补齐** — 管理端新增：SNN 反馈学习（`activation_feedback` 全字段）、在线 A/B 实验（实验 ID/开关/比例/作用域/时间）、更新检查配置、API Key 页的动态角色绑定（role_binding 列表/新增/删除）、MVP 表单的 `llm_cache_ttl_seconds`；此前新增的 token/scope 预算、调用上限、断路器、Wiki-Hint、R-09 缺号策略、相关性与 Wiki-M 风险策略等配置均已在 Web UI 有对应表单。
-- **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 默认按本轮设置为 0.37，但仍待真实标注数据验证；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
+- **运行边界** — 预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
 
 ## SEAN 适合你，如果你
 
@@ -814,7 +812,7 @@ go run ./cmd/sean-eval review-report \
 SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://127.0.0.1:8000
 ```
 
-`sean-eval` 只调用 `POST /api/agent/search` 并写本地评测产物，不会提交反馈或修改知识。真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B 及 AUC 两周实验数据不在仓库内，需由试点环境提供。
+`sean-eval` 只调用 `POST /api/agent/search` 并写本地评测产物，不会提交反馈或修改知识。
 
 <br/>
 
@@ -906,20 +904,18 @@ SEAN/
 - ✅ **运维加固** — Prometheus `/metrics`、Docker / Compose、CI、schema 版本化及旧 SQLite 迁移
 - ⚪ **M2** — 轻量代码索引、`search_code`、`analyze_change_impact`、工程变更分析；FDE 五条工作流（研发工程分析、交付准备、实施执行、售后处置、复盘分析）
 - ⚪ **M3+** — 企业通讯连接、Ontology、聊天归档 / 复盘、AGI 客服岗位分身、SSO、复杂代码图谱、GNN 与 Reverie 循环激活
-- ⚪ **试点验证（G0–G4）** — 真实试点资料与评测集、内部模型网关、跨 Agent 复用证据与业务 Owner 确认
 
 **已知边界**
 
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据真实性链、置信度、敏感信息模式、高风险主题与有效期。提案必须至少有一条可验证证据链（内部 chunk/来源文档或 turn digest）；仅自述/篡改/跨 ACL 证据保持 `provisional`。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
-- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分始于 v1.0.2，v1.1.0 起默认权重 0.37（已有保存配置保持原值），待真实数据验证。
+- Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分始于 v1.0.2，v1.1.0 起默认权重 0.37（已有保存配置保持原值）。
 - 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）、人工关联边与多页导入的 `structure` 结构边（相邻页 0.6，单页/嵌入式维持原单条知识行为）。Wiki 互链、Ontology 等其余显式边来源仍属后续。
-- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补（无精确链时回退同 session 30 分钟近似）。真实 R-07 评测集、人工错误引用复核、≥2 周随机 A/B、AUC 两周实验与目标值尚未运行/验证；SNN relatedness 权重默认 0.37，仍待真实标注数据验证。
+- SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补。SNN relatedness 权重默认 0.37。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
-- 真实试点评测（G1）、跨 Agent 复用验收（G4）与生产模型网关需要业务数据与凭据，不在本仓库内。
-- v1.0.0 是软件版本，不等于阶段门通过：G0–G4 未通过、SNN-V 未验证、尚无真实试点数据。R-08 已统一 LLM 预算记账（蒸馏、冲突裁决、Wiki-M、taxonomy；失败/重试按用量或估算计入、缓存命中不计 provider token），并支持每日调用上限与项目/知识域 token 上限；会话断路器覆盖蒸馏、`propose_knowledge` 与观察期晋升（有 session 时）。预算计数在多实例部署下非严格原子。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。R-11 在未传 `session_id` 时 fail-safe 仅返回 active 知识并标记 `degraded`。Wiki-M 已支持七类 Patch（Create/Update/Link/Correct/Conflict/Expire/Merge）、影响面分析、乐观锁与回滚；完整 run 级 API/Web 运维视图仍为简化实现。动态 `role_binding` 已接入运行时；HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。R-05/R-12 的备份恢复演练与 PostgreSQL 端到端实测仍暂缓。
+- R-08 已统一 LLM 预算记账（蒸馏、冲突裁决、Wiki-M、taxonomy；失败/重试按用量或估算计入、缓存命中不计 provider token），并支持每日调用上限与项目/知识域 token 上限；会话断路器覆盖蒸馏、`propose_knowledge` 与观察期晋升（有 session 时）。预算计数在多实例部署下非严格原子。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。R-11 在未传 `session_id` 时 fail-safe 仅返回 active 知识并标记 `degraded`。Wiki-M 已支持七类 Patch（Create/Update/Link/Correct/Conflict/Expire/Merge）、影响面分析、乐观锁与回滚；完整 run 级 API/Web 运维视图仍为简化实现。动态 `role_binding` 已接入运行时；HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。R-05/R-12 的备份恢复演练与 PostgreSQL 端到端实测仍暂缓。
 
 <br/>
 

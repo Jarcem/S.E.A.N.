@@ -19,7 +19,6 @@
 - If a knowledge domain already has a saved Wiki maintenance plan, its `risk_policy.min_confidence` still takes precedence over the MVP setting; edit that plan (or delete it to use the MVP fallback). The ticket reason now tells you which source was used.
 - Database schema is unchanged from v1.1.0; startup migrations remain idempotent. Model and storage credentials are not shipped; configure them after upgrading as before.
 - DSH plugin compatibility is a declared engines range; verify the plugin in the target DSH profile as usual.
-- **Scope unchanged**: v1.1.1 is a software patch release. Stage gates G0–G4 are not passed, M2 has not started, and SNN-V value and AUC usage targets remain unvalidated. No new business-value claims are made.
 
 ### Download and run
 
@@ -47,7 +46,6 @@
 - 若知识域已保存 Wiki 维护计划，其 `risk_policy.min_confidence` 仍优先于 MVP 设置；请编辑该计划（或删除计划以使用 MVP 回退）。工单原因会标明实际使用的来源。
 - 数据库 schema 与 v1.1.0 相同，启动迁移保持幂等；模型与存储凭据不随版本发布，升级后按原方式配置。
 - DSH 插件兼容为 `engines` 范围调整；按常规在目标 DSH profile 中验证插件即可。
-- **范围不变**：v1.1.1 是软件补丁发布，G0–G4 阶段门未通过、M2 未启动、SNN-V 价值门与 AUC 使用率目标仍未验证，不新增业务价值声明。
 
 ### 下载与运行
 

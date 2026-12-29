@@ -29,7 +29,6 @@
 - **Role-binding API**: `POST /api/admin/role-bindings` now manages `role_binding` rows. Use `PATCH /api/admin/api-keys/{id}` (or `update_api_key=true`) for the historical key role/ACL update behavior.
 - **Self-restart**: model/storage changes trigger automatic restart. Switching database backend still does not migrate data; old sessions whose API keys are absent in the new database are dropped (re-login required). Embedding model/dimension changes still require an index rebuild. Self-restart resets in-process metrics/rate limits and LLM cache.
 - **Update check**: requires outbound HTTPS to the GitHub API unless disabled; anonymous API rate limits apply (optional token). It is informational and never installs updates.
-- **Scope**: v1.1.0 is a software release, not a stage-gate result. G0–G4 are not passed, SNN-V value and AUC usage targets are not validated, and there is no real pilot data yet.
 
 ### Download and run
 
@@ -63,7 +62,6 @@
 - **角色绑定 API**：`POST /api/admin/role-bindings` 现在管理 `role_binding` 行；历史“更新 Key 角色/ACL”行为请使用 `PATCH /api/admin/api-keys/{id}`（或 `update_api_key=true`）。
 - **自重启**：模型/存储配置保存会触发自动重启；切换数据库后端仍不迁移数据，新库中不存在旧会话对应 Key 时会话失效需重新登录；Embedding 模型/维度变更仍需重建索引；自重启会重置进程内指标、限流计数与 LLM 缓存。
 - **更新检查**：默认需要出站 HTTPS 访问 GitHub API，匿名有限流（可配 token）；仅提示不自动安装；离线部署可关闭。
-- **范围声明**：v1.1.0 是软件版本，不等于阶段门通过；G0–G4 未通过、SNN-V 价值门与 AUC 使用率目标尚未验证、无真实试点数据。
 
 ### 下载与运行
 

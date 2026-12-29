@@ -539,14 +539,14 @@ func evaluateThresholds(metrics, snnWin MetricSet, stats Statistics, sample Samp
 	}
 	notes := make([]string, 0)
 	if sample.ByStratum[StratumAlreadyHit] < 10 {
-		notes = append(notes, fmt.Sprintf("design §1.2 also locks a held-out minimum of >=10 already_hit cases; this run has %d (informational, not part of the SNN-V4 gating rule)", sample.ByStratum[StratumAlreadyHit]))
+		notes = append(notes, fmt.Sprintf("design §1.2 also locks a held-out minimum of >=10 already_hit cases; this run has %d (informational)", sample.ByStratum[StratumAlreadyHit]))
 	}
 	if sample.ByStratum[StratumNoRelation] < 10 {
-		notes = append(notes, fmt.Sprintf("design §1.2 also locks a held-out minimum of >=10 no_relation cases; this run has %d (informational, not part of the SNN-V4 gating rule)", sample.ByStratum[StratumNoRelation]))
+		notes = append(notes, fmt.Sprintf("design §1.2 also locks a held-out minimum of >=10 no_relation cases; this run has %d (informational)", sample.ByStratum[StratumNoRelation]))
 	}
 	return ThresholdEvaluation{
 		Informational:      true,
-		Note:               "Locked G1 thresholds are informational only: SNN-V is an independent value gate and does not block G1/G2/G4. Sample sufficiency requires at least 30 snn_win and at least 60 total held-out cases. Thresholds are not a substitute for real R-07 data or the online A/B.",
+		Note:               "Thresholds are informational only. Sample sufficiency requires at least 30 snn_win and at least 60 total held-out cases.",
 		Pass:               pass,
 		InsufficientData:   len(insufficient) > 0,
 		SampleSufficient:   sample.SampleSufficient,

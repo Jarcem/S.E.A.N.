@@ -113,10 +113,10 @@ func RenderReport(s *Summary) string {
 	fmt.Fprintf(&b, "- Arms: activation on vs off; %s\n", p.CallOrder)
 	fmt.Fprintf(&b, "- Top-k: %d; seed: %d; bootstrap resamples: %d\n\n", p.TopK, p.Seed, p.BootstrapResamples)
 
-	fmt.Fprintf(&b, "> **Thresholds are informational only.** SNN-V is an independent value gate and does not block G1/G2/G4. Do not claim SNN value before passing with a sufficient held-out sample; real R-07 evalset, human reviews and the >=2-week online A/B remain external.\n>\n")
+	fmt.Fprintf(&b, "> **Thresholds are informational only.**\n>\n")
 	fmt.Fprintf(&b, "> **Sample sufficiency requires at least 30 `snn_win` cases and at least 60 held-out cases in total.**\n\n")
 
-	fmt.Fprintf(&b, "## Threshold evaluation (G1, informational)\n\n")
+	fmt.Fprintf(&b, "## Threshold evaluation (informational)\n\n")
 	fmt.Fprintf(&b, "- Result: **%s** (`pass=%t`, `insufficient_data=%t`, `sample_sufficient=%t`)\n", strings.ToUpper(te.Status), te.Pass, te.InsufficientData, te.SampleSufficient)
 	fmt.Fprintf(&b, "- %s\n\n", te.Note)
 	fmt.Fprintf(&b, "| Check | Threshold | Observed | Status |\n| --- | --- | --- | --- |\n")

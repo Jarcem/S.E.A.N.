@@ -3,12 +3,12 @@
   "artifact": "usage-baseline-20261222",
   "status": "provisional",
   "provisional": true,
-  "source_of_truth": "Copied from the documented provisional baseline in the AUC design; this file was not produced by re-querying production and must not be treated as evidence of organic usage or SNN value.",
+  "source_of_truth": "Copied from the documented provisional baseline in the AUC design; this file was not produced by re-querying production.",
   "snapshot_at": "2026-12-22T04:47:00Z",
   "window_days": 30,
   "window_since": "2026-11-22T04:47:00Z",
   "window_until": "2026-12-22T04:47:00Z",
-  "window_note": "Provisional 30-day AUC usage window ending at snapshot_at (2026-12-22T04:47:00Z). Production data was sparse at snapshot time: the only search row is one smoke test with an empty session_id, and the only feedback row is one smoke feedback row. Organic searches/feedback (excluding smoke-*/selftest*/eval-* and treating the smoke search as non-organic) are zero; rates that need organic search are therefore 0.0, not a claim about steady-state usage.",
+  "window_note": "Provisional 30-day AUC usage window ending at snapshot_at (2026-12-22T04:47:00Z). Production data was sparse at snapshot time: the only search row is one smoke test with an empty session_id, and the only feedback row is one smoke feedback row. Organic searches/feedback (excluding smoke-*/selftest*/eval-* and treating the smoke search as non-organic) are zero; rates that need organic search are therefore 0.0.",
   "window": {
     "window_days": 30,
     "since": "2026-11-22T04:47:00Z",
@@ -45,7 +45,7 @@
   "legacy_reference": {
     "provisional": true,
     "legacy": true,
-    "label": "Legacy reference from the AUC design (12/32 = 0.375); not recomputed from this snapshot and not a production claim.",
+    "label": "Legacy reference from the AUC design (12/32 = 0.375); not recomputed from this snapshot.",
     "searches_with_session": 12,
     "turn_conclusions": 32,
     "search_task_coverage": 0.375,

@@ -567,7 +567,7 @@ In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose
 
 #### Automatic session-end capture
 
-For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself.
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. Install the prebuilt `sean-turn-hook-1.1.1.tgz` attached to the [v1.1.1 release](https://github.com/Jarcem/SEAN/releases/tag/v1.1.1), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
 
 ```yaml
 - id: sean-turn-hook

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // Wiki impact relations. They are stable identifiers used by tests and by the

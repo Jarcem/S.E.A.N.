@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/SEAN/internal/config"
 )
 
 // TestMigrateUpgradesOldSearchEventSchema simulates a database whose search_event

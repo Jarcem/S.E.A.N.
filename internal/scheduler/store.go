@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 // ErrNotFound is returned by Get when no job has the requested ID.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // Settings key for the SNN-V3 feedback→Hebbian learning configuration.

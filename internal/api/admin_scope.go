@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/SEAN/internal/auth"
 )
 
 // adminScope is the permission an admin-only endpoint requires in addition to

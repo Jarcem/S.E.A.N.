@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func TestActivationTraceGatingAndHebbianLearning(t *testing.T) {

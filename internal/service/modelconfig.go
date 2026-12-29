@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 const modelConfigKey = "model_config"

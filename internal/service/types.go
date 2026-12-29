@@ -1,7 +1,7 @@
 package service
 
 import (
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 type SearchOptions struct {

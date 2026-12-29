@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
-	"github.com/Jarcem/S.E.A.N/internal/wiki"
+	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/wiki"
 )
 
 // wikiShortHash keeps commit hashes readable in the admin UI.

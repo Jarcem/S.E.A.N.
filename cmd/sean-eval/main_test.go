@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/snneval"
+	"github.com/Jarcem/SEAN/internal/snneval"
 )
 
 type capturedSearch struct {

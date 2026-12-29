@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/SEAN/internal/config"
 )
 
 // TestMigrateAddsWikiPatchColumnsToLegacySQLite simulates a wiki_draft table

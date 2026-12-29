@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 const sourceDocCols = "id,original_filename,source_url,source_type,content_hash,mime_type,size_bytes,raw_file_ref,project_id,knowledge_domain,acl_policy_id,status,created_by,created_at,updated_at"

@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 
-	"github.com/Jarcem/S.E.A.N/internal/web"
+	"github.com/Jarcem/SEAN/internal/web"
 )
 
 func (s *Server) registerWeb() {

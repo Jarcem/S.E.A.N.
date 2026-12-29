@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // UpsertWikiSummaryCard maintains the wiki_summary_card read model. Cards whose

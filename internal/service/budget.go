@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/SEAN/internal/llm"
 )
 
 // R-08 daily LLM distillation budgets.

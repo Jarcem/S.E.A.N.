@@ -16,10 +16,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/service"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/service"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 // agentPostJSON posts JSON with the bearer token (no extra headers).

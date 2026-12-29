@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/llm"
 )
 
 // budgetFakeLLM is a controllable OpenAI-compatible server for the R-08 unified

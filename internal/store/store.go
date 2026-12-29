@@ -14,8 +14,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 var (

@@ -12,10 +12,10 @@
   <a href="#http-api"><strong>HTTP API</strong></a> &middot;
   <a href="#roadmap"><strong>Development Progress</strong></a> &middot;
   <a href="#contributing"><strong>Contributing Rules</strong></a> &middot;
-  <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
+  <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.1.0</strong> · <a href="RELEASE_NOTES_v1.1.0.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.1.0">Download</a></p>
+<p align="center"><strong>v1.1.0</strong> · <a href="RELEASE_NOTES_v1.1.0.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.0">Download</a></p>
 
 <br/>
 
@@ -99,7 +99,7 @@ v1.1.0 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Wiki-M complete Patch types and impact analysis** — `wiki_draft` gains patch type, evidence, confidence, merge targets and before/after versions; `Create/Update/Link/Correct/Conflict/Expire/Merge` Patches are implemented with a strict LLM JSON contract plus deterministic fallbacks, evidence/high-risk/secret/confidence gates, stale optimistic locking, index-failure compensation, Merge supersede + redirect, Expire de-indexing and rollback. Impact analysis covers explicit links, shared source documents, same-domain versions, conflicts/tickets and Wiki internal links/backlinks; new `/api/admin/wiki/impact`, `/patches/generate`, `/drafts/{id}/approve|reject|rollback` and `/patches/{id}/rollback`.
 - **SNN-V / AUC residual engineering** — `search_event` adds `hint_id`, `contract_version` and `entry_source`; exact hint→search→adoption attribution with a 30-minute same-session fallback only when no exact link exists; experiment report validates `assignment_source` randomization, out-of-scope events and the ≥14-day duration; SNN relatedness weight is wired into taxonomy with a `sean_snn_relatedness_score` metric; maintenance automatically prunes legacy over-cap explicit links; `/api/agent/search`, `/recall` and `/wiki-hint` enforce per-IP rate limits (120 / 120 / 240 per minute, `429 E4291`); the 2026-12-22 usage baseline artifact and eval data notes are checked in; eval latency prefers server `server_elapsed_ms`.
 - **SNN relatedness default weight** — `snn_relatedness_weight` now defaults to `0.37` (previously `0`); already-saved taxonomy configs keep their stored value, while new/unset configs use 0.37. Taxonomy continues to use weighted relatedness as an additional feature with raw/weight/version audit records and the `sean_snn_relatedness_score` metric. Real labeled offline calibration/validation is still recommended in the pilot.
-- **GitHub Release update check** — runs immediately at startup and then at the configured interval (default hourly, `60` minutes) against the GitHub Release latest API (`https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`), comparing the release tag against the current application version. Results are persisted and exposed in `GET /api/admin/monitor` under `update` and in the monitor service-status card; a newly available version writes an `update_available` audit event and log line. It is read-only: SEAN never downloads or installs an update. Failed checks persist the error while preserving the last successful release metadata; `-stdio` does not run the check. The admin **Configuration → Update check** form edits `enabled`, `interval_minutes`, `release_api_url` and a write-only `token` (`GET/POST /api/config/update-check`; saving is audited and triggers an immediate background check when enabled); `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` remain defaults/fallbacks.
+- **GitHub Release update check** — runs immediately at startup and then at the configured interval (default hourly, `60` minutes) against the GitHub Release latest API (`https://api.github.com/repos/Jarcem/SEAN/releases/latest`), comparing the release tag against the current application version. Results are persisted and exposed in `GET /api/admin/monitor` under `update` and in the monitor service-status card; a newly available version writes an `update_available` audit event and log line. It is read-only: SEAN never downloads or installs an update. Failed checks persist the error while preserving the last successful release metadata; `-stdio` does not run the check. The admin **Configuration → Update check** form edits `enabled`, `interval_minutes`, `release_api_url` and a write-only `token` (`GET/POST /api/config/update-check`; saving is audited and triggers an immediate background check when enabled); `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` remain defaults/fallbacks.
 - **Web UI configuration coverage** — the admin console now also exposes: SNN feedback learning (all `activation_feedback` fields), online A/B experiment config (experiment ID, enabled, ratio, scope, times), update-check config, dynamic role bindings on the API Key tab (list/create/delete), and `llm_cache_ttl_seconds` in the MVP form; previously added token/scope budgets, call limits, breakers, Wiki-Hint, R-09 gap policy, relatedness weight and Wiki-M risk policy already have UI forms.
 - **Still external / unvalidated** — the real R-07 evalset, human `error_citation_rate` review, ≥2-week online randomized A/B, two-week AUC experiment and real ≥2-platform selftest evidence have not run; SNN-V value and AUC usage targets remain unvalidated; `snn_relatedness_weight` defaults to 0.37 as configured but still needs real labeled validation; budget counters are not strictly atomic across multiple instances; HTTP propose still writes only to the key's own ACL; backup-restore and PostgreSQL end-to-end evidence remain deferred.
 
@@ -353,8 +353,8 @@ Open source, self-hosted, no account required.
 Prerequisites: **Go 1.27.3+**, **Python 3.10+** (3.11 recommended; Docling pulls PyTorch/OpenCV, so allow disk and time), **git** on `PATH`, and an optional PostgreSQL if you do not want the embedded default. SQLite needs no setup.
 
 ```powershell
-git clone https://github.com/Jarcem/S.E.A.N..git
-cd S.E.A.N
+git clone https://github.com/Jarcem/SEAN.git
+cd SEAN
 
 # 1) Python worker dependencies (Docling + LanceDB)
 python -m venv .venv
@@ -543,7 +543,7 @@ The MCP client launches `sean.exe -stdio` and talks JSON-RPC over stdio. It does
         "SEAN_API_KEY": "<AGENT_KEY>",
         "SEAN_DATA_DIR": "D:\\sean-data",
         "SEAN_CACHE_DIR": "D:\\sean-cache",
-        "SEAN_PYTHONPATH": "D:\\path\\to\\S.E.A.N\\python",
+        "SEAN_PYTHONPATH": "D:\\path\\to\\SEAN\\python",
         "SEAN_WORKER_MODE": "external"
       }
     }
@@ -856,7 +856,7 @@ They are declared for M2. M1 deliberately ships only the generic memory loop; co
 ## Repository layout
 
 ```text
-S.E.A.N/
+SEAN/
 ├─ cmd/sean/                 entry point: HTTP, MCP, stdio, worker lifecycle
 ├─ cmd/sean-eval/            SNN-V offline evaluation and human review report CLI
 ├─ internal/

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 // Self-restart handoff helpers. The current process writes active admin

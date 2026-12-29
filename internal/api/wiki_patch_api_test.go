@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/service"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/service"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func apiSeedWikiKnowledge(t *testing.T, st *store.Store, k domain.Knowledge, evidence []domain.Evidence) domain.Knowledge {

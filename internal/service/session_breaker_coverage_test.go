@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // R-08 breaker coverage beyond distillation: propose_knowledge and observation

@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
-	"github.com/Jarcem/S.E.A.N/internal/config"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/lifecycle"
-	"github.com/Jarcem/S.E.A.N/internal/service"
-	"github.com/Jarcem/S.E.A.N/internal/store"
-	"github.com/Jarcem/S.E.A.N/internal/version"
+	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/lifecycle"
+	"github.com/Jarcem/SEAN/internal/service"
+	"github.com/Jarcem/SEAN/internal/store"
+	"github.com/Jarcem/SEAN/internal/version"
 )
 
 const sessionCookie = "sean_session"

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/SEAN/internal/config"
 )
 
 // TestSessionACLAdditiveMigrationAndBackfill builds a pre-fix SQLite database

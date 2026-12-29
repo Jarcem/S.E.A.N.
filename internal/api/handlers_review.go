@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/SEAN/internal/auth"
 )
 
 func (s *Server) handleListTraces(w http.ResponseWriter, r *http.Request, p auth.Principal) {

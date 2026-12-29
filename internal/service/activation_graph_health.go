@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // GraphEdgeCounts summarizes activation_edge rows grouped by type and source.

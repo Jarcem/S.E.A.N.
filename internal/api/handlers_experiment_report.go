@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/SEAN/internal/auth"
 )
 
 // handleExperimentReport serves GET /api/admin/experiments/report. It reports

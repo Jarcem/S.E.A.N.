@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func addExperimentSearch(t *testing.T, st *store.Store, id, expID, arm, session string, resultCount, aoCount int, verdicts []string, createdAt string) {

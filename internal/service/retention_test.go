@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func TestDeleteKnowledgeEndToEnd(t *testing.T) {

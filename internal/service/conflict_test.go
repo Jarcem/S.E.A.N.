@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func saveActive(t *testing.T, s *Service, id, summary, project, domainName, acl string) {

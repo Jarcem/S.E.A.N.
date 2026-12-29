@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/activation"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/activation"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func enableFeedbackLearning(t *testing.T, s *Service, mutate func(*ActivationFeedbackConfig)) ActivationFeedbackConfig {

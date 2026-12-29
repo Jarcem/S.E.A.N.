@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func adminScopedRequest(t *testing.T, client *http.Client, method, url, token string, body any) (*http.Response, []byte) {

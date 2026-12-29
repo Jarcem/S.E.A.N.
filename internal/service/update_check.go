@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/updatecheck"
-	"github.com/Jarcem/S.E.A.N/internal/version"
+	"github.com/Jarcem/SEAN/internal/updatecheck"
+	"github.com/Jarcem/SEAN/internal/version"
 )
 
 // Settings keys for the update-check status, config and one-time notification.

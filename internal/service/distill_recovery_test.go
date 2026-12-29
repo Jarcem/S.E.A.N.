@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/config"
-	"github.com/Jarcem/S.E.A.N/internal/llm"
-	"github.com/Jarcem/S.E.A.N/internal/scheduler"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/llm"
+	"github.com/Jarcem/SEAN/internal/scheduler"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 type recoveryClock struct {

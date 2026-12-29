@@ -49,7 +49,7 @@ func TestMonitorUpdateCheckStatus(t *testing.T) {
 	// A successful background check result is visible through the monitor API.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","name":"SEAN v9.9.9","html_url":"https://github.com/Jarcem/S.E.A.N./releases/tag/v9.9.9","published_at":"2026-12-27T00:00:00Z"}`))
+		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","name":"SEAN v9.9.9","html_url":"https://github.com/Jarcem/SEAN/releases/tag/v9.9.9","published_at":"2026-12-27T00:00:00Z"}`))
 	}))
 	defer srv.Close()
 	t.Setenv("SEAN_UPDATE_CHECK_URL", srv.URL)

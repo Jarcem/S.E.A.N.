@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // indexKnowledge pushes one knowledge item's chunks into the LanceDB backend.

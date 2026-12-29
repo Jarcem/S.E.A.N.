@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/Jarcem/S.E.A.N/internal/activation"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/activation"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // hasColumn reports whether a table already has the given column.

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/activation"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/activation"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func (s *Store) UpsertActivationNode(ctx context.Context, nodeID, nodeType string) error {

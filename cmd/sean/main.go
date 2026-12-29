@@ -17,15 +17,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/Jarcem/S.E.A.N/internal/api"
-	"github.com/Jarcem/S.E.A.N/internal/config"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/lifecycle"
-	"github.com/Jarcem/S.E.A.N/internal/scheduler"
-	"github.com/Jarcem/S.E.A.N/internal/service"
-	"github.com/Jarcem/S.E.A.N/internal/store"
-	seanversion "github.com/Jarcem/S.E.A.N/internal/version"
-	"github.com/Jarcem/S.E.A.N/internal/worker"
+	"github.com/Jarcem/SEAN/internal/api"
+	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/lifecycle"
+	"github.com/Jarcem/SEAN/internal/scheduler"
+	"github.com/Jarcem/SEAN/internal/service"
+	"github.com/Jarcem/SEAN/internal/store"
+	seanversion "github.com/Jarcem/SEAN/internal/version"
+	"github.com/Jarcem/SEAN/internal/worker"
 )
 
 const version = seanversion.Version

@@ -12,10 +12,10 @@
   <a href="#http-api"><strong>HTTP API</strong></a> &middot;
   <a href="#roadmap"><strong>开发进度</strong></a> &middot;
   <a href="#contributing"><strong>协作规则</strong></a> &middot;
-  <a href="https://github.com/Jarcem/S.E.A.N."><strong>GitHub</strong></a>
+  <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.1.0</strong> · <a href="RELEASE_NOTES_v1.1.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/S.E.A.N./releases/tag/v1.1.0">下载</a></p>
+<p align="center"><strong>v1.1.0</strong> · <a href="RELEASE_NOTES_v1.1.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.0">下载</a></p>
 
 <br/>
 
@@ -99,7 +99,7 @@ v1.1.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **Wiki-M 完整 Patch 与影响面** — `wiki_draft` 扩展 patch 类型、证据、置信度、合并目标与前后版本；实现 `Create/Update/Link/Correct/Conflict/Expire/Merge` 七类 Patch，LLM 严格 JSON 合约 + 确定性 fallback，证据/高风险/密钥/置信度门、乐观锁 stale、索引失败补偿、Merge supersede + redirect、Expire 去索引与回滚；影响面分析覆盖显式边、同源文档、同域版本、冲突/工单、Wiki 内链/反链；新增 `/api/admin/wiki/impact`、`/patches/generate`、`/drafts/{id}/approve|reject|rollback`、`/patches/{id}/rollback`。
 - **SNN-V / AUC 剩余工程** — `search_event` 增加 `hint_id` / `contract_version` / `entry_source`；`hint_id` 精确链路（hint→search→adoption），无精确链时保留 30 分钟近似；实验报告校验 `assignment_source` 随机化、scope 越界与 ≥14 天时长；SNN relatedness 权重接入 taxonomy 与 `sean_snn_relatedness_score` 指标；维护任务自动裁剪历史超上限显式边；`/api/agent/search` / `recall` / `wiki-hint` 增加 per-IP 限流（120 / 120 / 240 次每分钟，`429 E4291`）；落盘 2026-12-22 使用率基线归档与 eval 数据说明；评测延迟优先使用服务端 `server_elapsed_ms`。
 - **SNN relatedness 默认权重** — `snn_relatedness_weight` 默认值由 `0` 调整为 `0.37`（已保存的 taxonomy 配置保持原值；新库/未保存配置使用 0.37）；taxonomy 继续以加权关联性作为附加特征并记录原始分/权重/版本审计与 `sean_snn_relatedness_score` 指标。真实标注数据的离线对比/校准仍建议在试点进行。
-- **GitHub Release 更新检查** — 服务启动时立即执行一次、之后按配置间隔（默认每小时 `60` 分钟）只读请求 GitHub Release latest API（`https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`），按语义化版本与当前版本比较。结果写入 settings 并在 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示；发现新版本记录 `update_available` 审计与日志，仅提示不自动下载/安装。检查失败保存错误并保留上次成功元数据；`-stdio` 不执行检查。管理端 **配置 → 更新检查** 可编辑 `enabled` / `interval_minutes` / `release_api_url` / 只写 `token`（`GET/POST /api/config/update-check`，保存写审计并在启用后立即后台检查）；环境变量 `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` 作为默认或兜底。
+- **GitHub Release 更新检查** — 服务启动时立即执行一次、之后按配置间隔（默认每小时 `60` 分钟）只读请求 GitHub Release latest API（`https://api.github.com/repos/Jarcem/SEAN/releases/latest`），按语义化版本与当前版本比较。结果写入 settings 并在 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示；发现新版本记录 `update_available` 审计与日志，仅提示不自动下载/安装。检查失败保存错误并保留上次成功元数据；`-stdio` 不执行检查。管理端 **配置 → 更新检查** 可编辑 `enabled` / `interval_minutes` / `release_api_url` / 只写 `token`（`GET/POST /api/config/update-check`，保存写审计并在启用后立即后台检查）；环境变量 `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` 作为默认或兜底。
 - **Web UI 配置项补齐** — 管理端新增：SNN 反馈学习（`activation_feedback` 全字段）、在线 A/B 实验（实验 ID/开关/比例/作用域/时间）、更新检查配置、API Key 页的动态角色绑定（role_binding 列表/新增/删除）、MVP 表单的 `llm_cache_ttl_seconds`；此前新增的 token/scope 预算、调用上限、断路器、Wiki-Hint、R-09 缺号策略、相关性与 Wiki-M 风险策略等配置均已在 Web UI 有对应表单。
 - **仍需外部数据 / 验证** — 真实 R-07 评测集、人工 `error_citation_rate` 复核、≥2 周在线随机 A/B、AUC 两周实验、真实 ≥2 平台接入自检尚未运行；SNN-V 价值门与 AUC 使用率目标仍未验证；`snn_relatedness_weight` 默认按本轮设置为 0.37，但仍待真实标注数据验证；预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
 
@@ -353,8 +353,8 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 前置条件：**Go 1.27.3+**、**Python 3.10+**（推荐 3.11；Docling 会拉取 PyTorch/OpenCV，请预留磁盘与时间）、PATH 中有 **git**；若不想用嵌入式数据库，可选 PostgreSQL。SQLite 无需额外配置。
 
 ```powershell
-git clone https://github.com/Jarcem/S.E.A.N..git
-cd S.E.A.N
+git clone https://github.com/Jarcem/SEAN.git
+cd SEAN
 
 # 1) Python Worker 依赖（Docling + LanceDB）
 python -m venv .venv
@@ -543,7 +543,7 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
         "SEAN_API_KEY": "<AGENT_KEY>",
         "SEAN_DATA_DIR": "D:\\sean-data",
         "SEAN_CACHE_DIR": "D:\\sean-cache",
-        "SEAN_PYTHONPATH": "D:\\path\\to\\S.E.A.N\\python",
+        "SEAN_PYTHONPATH": "D:\\path\\to\\SEAN\\python",
         "SEAN_WORKER_MODE": "external"
       }
     }
@@ -856,7 +856,7 @@ SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://
 ## 目录结构
 
 ```text
-S.E.A.N/
+SEAN/
 ├─ cmd/sean/                 入口：HTTP、MCP、stdio、Worker 生命周期
 ├─ cmd/sean-eval/            SNN-V 离线评测与人工复核报告 CLI
 ├─ internal/

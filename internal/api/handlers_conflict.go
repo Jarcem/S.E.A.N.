@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/SEAN/internal/auth"
 )
 
 func (s *Server) handleListConflicts(w http.ResponseWriter, r *http.Request, p auth.Principal) {

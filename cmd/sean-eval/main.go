@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/snneval"
+	"github.com/Jarcem/SEAN/internal/snneval"
 )
 
 const usageText = `Usage:

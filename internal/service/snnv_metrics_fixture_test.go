@@ -1,6 +1,6 @@
 package service
 
-import "github.com/Jarcem/S.E.A.N/internal/domain"
+import "github.com/Jarcem/SEAN/internal/domain"
 
 func domainSearchEventForMetrics() domain.SearchEvent {
 	return domain.SearchEvent{

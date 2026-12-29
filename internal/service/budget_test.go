@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/llm"
+	"github.com/Jarcem/SEAN/internal/llm"
 )
 
 func TestDailyDistillTokenBudget(t *testing.T) {

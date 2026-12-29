@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 const conflictCols = "id,knowledge_id,other_knowledge_id,project_id,knowledge_domain,conflict_type,detected_by,status,resolution,decision_ticket_id,reason,resolved_by,resolved_at,created_at"

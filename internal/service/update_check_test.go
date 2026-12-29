@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/version"
+	"github.com/Jarcem/SEAN/internal/version"
 )
 
 func updateCheckServer(t *testing.T, tag string, status *int32) *httptest.Server {
@@ -23,7 +23,7 @@ func updateCheckServer(t *testing.T, tag string, status *int32) *httptest.Server
 			_, _ = w.Write([]byte(`{"message":"error"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"tag_name":"` + tag + `","name":"SEAN ` + tag + `","html_url":"https://github.com/Jarcem/S.E.A.N./releases/tag/` + tag + `","published_at":"2026-12-27T00:00:00Z"}`))
+		_, _ = w.Write([]byte(`{"tag_name":"` + tag + `","name":"SEAN ` + tag + `","html_url":"https://github.com/Jarcem/SEAN/releases/tag/` + tag + `","published_at":"2026-12-27T00:00:00Z"}`))
 	}))
 	t.Cleanup(srv.Close)
 	return srv

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func (s *Store) GetSessionState(ctx context.Context, sessionID string) (domain.SessionState, bool, error) {

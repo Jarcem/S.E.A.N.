@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/llm"
-	"github.com/Jarcem/S.E.A.N/internal/scheduler"
-	"github.com/Jarcem/S.E.A.N/internal/search"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/llm"
+	"github.com/Jarcem/SEAN/internal/scheduler"
+	"github.com/Jarcem/SEAN/internal/search"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 // findNearDuplicate returns an active/provisional knowledge item in the same

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // EditKnowledgeInput carries the editable knowledge fields from the admin Web UI.

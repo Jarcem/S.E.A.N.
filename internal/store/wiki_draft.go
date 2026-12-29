@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 const wikiDraftCols = "id,knowledge_id,node_id,content,base_commit,status,run_id,reason,created_at,updated_at,patch_type,evidence_ids,confidence,target,merge_targets,decision_ticket_id,before_knowledge_version,before_knowledge_status,published_commit,published_version,created_by"

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 type fakeDoclingParser struct {

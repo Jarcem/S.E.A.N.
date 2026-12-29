@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/search"
+	"github.com/Jarcem/SEAN/internal/search"
 )
 
 // activationRelatedness computes an SNN vector-weight relatedness score between a

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func bindingPrincipal(id, role, aclID string, scopes []string, bindings ...domain.RoleBinding) Principal {

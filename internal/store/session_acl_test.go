@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func turnForACL(sessionID string, turnSeq int, aclID, contentHash string) domain.TurnConclusion {

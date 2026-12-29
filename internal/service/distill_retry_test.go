@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/scheduler"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/scheduler"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func insertTestAPIKey(t *testing.T, st *store.Store, id, acl string) {

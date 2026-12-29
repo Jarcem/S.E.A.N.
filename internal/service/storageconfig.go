@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/SEAN/internal/config"
 )
 
 // SavedStorageConfig returns the persisted storage layout for the next start.

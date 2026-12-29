@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 const decisionTicketCols = "id,knowledge_id,kind,reason,status,created_by,created_at,decided_at,decided_by,note"

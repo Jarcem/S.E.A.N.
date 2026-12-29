@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/service"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/service"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func seedAPIExperimentSearch(t *testing.T, st *store.Store, id, expID, arm, session string, resultCount, aoCount int, verdicts []string, createdAt string) {

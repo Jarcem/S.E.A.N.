@@ -1,4 +1,4 @@
-module github.com/Jarcem/S.E.A.N
+module github.com/Jarcem/SEAN
 
 go 1.27.3
 

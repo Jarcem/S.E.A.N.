@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/llm"
-	"github.com/Jarcem/S.E.A.N/internal/store"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/llm"
+	"github.com/Jarcem/SEAN/internal/store"
 )
 
 func seedSourceChunk(t *testing.T, st *store.Store, docID, chunkID, filename, content, aclID string, page int) {

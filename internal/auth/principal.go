@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // ActorType is the audit_log.actor_type vocabulary: api_key / user / system.

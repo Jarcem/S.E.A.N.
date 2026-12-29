@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 func seedExperimentEvent(t *testing.T, s *Store, id, exp, arm, session string, resultCount, aoCount int, createdAt string, feedback []domain.SearchFeedback) {

@@ -13,11 +13,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/llm"
-	"github.com/Jarcem/S.E.A.N/internal/store"
-	"github.com/Jarcem/S.E.A.N/internal/wiki"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/llm"
+	"github.com/Jarcem/SEAN/internal/store"
+	"github.com/Jarcem/SEAN/internal/wiki"
 )
 
 // wikiSearchRecorder is a controllable SearchBackend that records index/delete

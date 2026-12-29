@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/search"
+	"github.com/Jarcem/SEAN/internal/search"
 )
 
 // Embedder maps text to a dense float vector and reports its dimension.

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/scheduler"
+	"github.com/Jarcem/SEAN/internal/scheduler"
 )
 
 // AlertEvent is one evaluated alert condition (R-12).

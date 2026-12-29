@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 const classificationCols = "id,knowledge_id,project_id,knowledge_domain,source,confidence,reason,changed_by,created_at"

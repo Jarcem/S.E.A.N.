@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/auth"
+	"github.com/Jarcem/SEAN/internal/auth"
 )
 
 // handleGetUpdateCheckConfig returns the persisted update-check config. The

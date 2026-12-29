@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/config"
+	"github.com/Jarcem/SEAN/internal/config"
 )
 
 // R-08 same-session auto-publish circuit breaker.

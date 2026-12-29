@@ -19,7 +19,7 @@ import (
 
 const (
 	// DefaultReleaseAPI is the GitHub Releases "latest" endpoint for SEAN.
-	DefaultReleaseAPI = "https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest"
+	DefaultReleaseAPI = "https://api.github.com/repos/Jarcem/SEAN/releases/latest"
 	// Source labels where release metadata comes from.
 	Source = "GitHub Releases"
 	// maxReleaseBody bounds the API response body read into memory.

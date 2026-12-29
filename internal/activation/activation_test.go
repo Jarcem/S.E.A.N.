@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/activation"
+	"github.com/Jarcem/SEAN/internal/activation"
 )
 
 func litByID(nodes []activation.LitNode) map[string]activation.LitNode {

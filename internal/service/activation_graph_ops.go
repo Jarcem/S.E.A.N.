@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // SNN-V2 graph supply limits (SNN-V detail §4.2, locked by Owner 2026-12-22).

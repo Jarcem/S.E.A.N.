@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // ActivationWeightsExport is the portable activation weight snapshot used by

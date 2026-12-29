@@ -30,7 +30,7 @@ func releaseServer(t *testing.T, status int, body string) *httptest.Server {
 }
 
 func TestCheckUpdateAvailable(t *testing.T) {
-	srv := releaseServer(t, 200, `{"tag_name":"v1.2.3","name":"SEAN v1.2.3","html_url":"https://github.com/Jarcem/S.E.A.N./releases/tag/v1.2.3","published_at":"2026-12-27T00:00:00Z","prerelease":false,"draft":false}`)
+	srv := releaseServer(t, 200, `{"tag_name":"v1.2.3","name":"SEAN v1.2.3","html_url":"https://github.com/Jarcem/SEAN/releases/tag/v1.2.3","published_at":"2026-12-27T00:00:00Z","prerelease":false,"draft":false}`)
 	c := &Checker{ReleaseAPI: srv.URL, CurrentVersion: "1.0.2", Client: srv.Client(), Now: func() time.Time { return time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC) }}
 	res, err := c.Check(context.Background())
 	if err != nil {
@@ -143,5 +143,12 @@ func TestNewUsesEnvOverrides(t *testing.T) {
 	c := New("1.0.2")
 	if c.ReleaseAPI != "https://mirror.example/releases/latest" || c.Token != "tok" || c.CurrentVersion != "1.0.2" {
 		t.Fatalf("checker = %+v", c)
+	}
+}
+
+func TestDefaultReleaseAPIUsesRenamedRepository(t *testing.T) {
+	const want = "https://api.github.com/repos/Jarcem/SEAN/releases/latest"
+	if DefaultReleaseAPI != want {
+		t.Fatalf("DefaultReleaseAPI = %q, want %q", DefaultReleaseAPI, want)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Jarcem/S.E.A.N/internal/search"
+	"github.com/Jarcem/SEAN/internal/search"
 )
 
 func almostEqual(a, b, tol float64) bool {

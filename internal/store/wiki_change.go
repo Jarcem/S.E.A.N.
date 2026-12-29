@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 type WikiChangeEvent struct {

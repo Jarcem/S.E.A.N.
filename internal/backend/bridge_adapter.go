@@ -3,7 +3,7 @@ package backend
 import (
 	"context"
 
-	"github.com/Jarcem/S.E.A.N/internal/bridge"
+	"github.com/Jarcem/SEAN/internal/bridge"
 )
 
 // BridgeParse adapts the local Docling/LanceDB worker to ParseBackend.

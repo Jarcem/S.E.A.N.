@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // DefaultHintSearchLookahead is the fallback window used to attribute a

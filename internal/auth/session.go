@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // Session token constants. Session tokens are opaque bearer values; the store

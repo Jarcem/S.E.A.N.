@@ -1,5 +1,9 @@
 # SEAN v1.1.0 — M1.1 收口、SNN-V/AUC 与运维加固 / M1.1 closure, SNN-V/AUC and operations hardening
 
+> **仓库更名注记（2026-12-29）**：公开仓库已由 `Jarcem/S.E.A.N.` 更名为 [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN)，旧链接自动重定向。v1.1.0 已发布二进制中的更新检查默认地址仍为旧仓库 API，GitHub 会重定向到新仓库；后续构建使用新地址。
+>
+> **Repository move (2026-12-29)**: the public repository moved from `Jarcem/S.E.A.N.` to [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN); old links redirect. The v1.1.0 binaries still embed the old update-check API default, which GitHub redirects to the renamed repository; new builds use the new URL.
+
 ## English
 
 **SEAN v1.1.0** is the formal release aggregating the 2026-12-27 M1.1 closure, SNN-V/AUC capabilities, Web UI configuration coverage and seamless self-restart work. The latest release a fresh install receives is **v1.1.0**.
@@ -14,7 +18,7 @@
 - **SNN-V** — feedback→Hebbian `feedback_cooccur` recomputation (default off), manual links, graph health/A-B precheck, `cmd/sean-eval` offline evaluation (server `server_elapsed_ms` latency preferred, bootstrap CI, McNemar, review report), experiment report validation (randomization/scope/duration), exact `hint_id` attribution, and default `snn_relatedness_weight=0.37` (previously `0`).
 - **AUC** — `POST /api/agent/search`, `/api/agent/recall`, `/api/agent/selftest`, `/api/agent/turn`; updated Agent Usage Contract v1 and cross-platform adapters; usage metrics with null denominators, `session_id_coverage`, smoke/selftest/eval exclusion, `agent_turn` and Wiki-Hint metrics; per-IP rate limits (120/120/240 per minute); `data/eval/snn-v/usage-baseline-20261222.json`; `hint_id` exact attribution with same-session 30-minute fallback only when no exact link exists.
 - **Web UI configuration coverage** — admin forms for SNN feedback learning, online A/B experiment config, GitHub Release update-check config, dynamic role bindings (API Key tab), `llm_cache_ttl_seconds`, plus all previously added budgets, breakers, Wiki-Hint, R-09, relatedness and Wiki-M risk settings.
-- **GitHub Release update check** — on by default: read-only check at startup and then at the configured interval (default 60 minutes) against `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`; semver comparison; persisted result shown in `GET /api/admin/monitor` (`update`) and the monitor service-status card; one-time `update_available` audit per new latest version. Disable with `SEAN_UPDATE_CHECK_ENABLED=false` or the Web UI; optional `SEAN_UPDATE_CHECK_TOKEN`; never downloads/installs automatically.
+- **GitHub Release update check** — on by default: read-only check at startup and then at the configured interval (default 60 minutes) against `https://api.github.com/repos/Jarcem/SEAN/releases/latest`; semver comparison; persisted result shown in `GET /api/admin/monitor` (`update`) and the monitor service-status card; one-time `update_available` audit per new latest version. Disable with `SEAN_UPDATE_CHECK_ENABLED=false` or the Web UI; optional `SEAN_UPDATE_CHECK_TOKEN`; never downloads/installs automatically.
 - **Seamless self-restart** — saving model or storage config that differs from the active process automatically drains HTTP, stops scheduler/worker, writes an `auto_restart` audit, hands off admin sessions, inherits the Unix listener fd and replaces the process via `syscall.Exec` (PID preserved). The admin UI waits for `/ready` and reloads config automatically. Windows falls back to spawning a replacement process (brief reconnect gap).
 
 ### Upgrade notes and behavior changes
@@ -48,7 +52,7 @@
 - **SNN-V** — 反馈→Hebbian `feedback_cooccur` 幂等重算（默认关闭）、人工关联边、图健康/A-B 前置检查、`cmd/sean-eval` 离线评测（优先服务端 `server_elapsed_ms` 延迟、bootstrap CI、McNemar、review-report）、实验报告随机化/scope/时长校验、`hint_id` 精确归因，以及 `snn_relatedness_weight` 默认值由 `0` 改为 `0.37`。
 - **AUC** — `POST /api/agent/search`、`/api/agent/recall`、`/api/agent/selftest`、`/api/agent/turn`；Agent Usage Contract v1 与跨平台适配文件；usage 空分母 null、`session_id_coverage`、smoke/selftest/eval 排除、`agent_turn` 与 Wiki-Hint 指标；per-IP 限流（120/120/240 每分钟）；`data/eval/snn-v/usage-baseline-20261222.json`；`hint_id` 精确归因（仅无精确链时回退同 session 30 分钟近似）。
 - **Web UI 配置覆盖补齐** — 管理端新增 SNN 反馈学习、在线 A/B 实验、GitHub Release 更新检查、API Key 页动态角色绑定、`llm_cache_ttl_seconds` 表单；此前新增的预算、断路器、Wiki-Hint、R-09、相关性与 Wiki-M 风险策略等也都有对应配置项。
-- **GitHub Release 更新检查** — 默认开启：启动时及之后按配置间隔（默认 60 分钟）只读请求 `https://api.github.com/repos/Jarcem/S.E.A.N./releases/latest`，按语义化版本比较；结果持久化并在 `GET /api/admin/monitor` 的 `update` 与监控页服务状态卡片展示；每个新发现的最新版本写一次 `update_available` 审计。可在 Web UI 或 `SEAN_UPDATE_CHECK_ENABLED=false` 关闭；可选 `SEAN_UPDATE_CHECK_TOKEN`；绝不自动下载/安装。
+- **GitHub Release 更新检查** — 默认开启：启动时及之后按配置间隔（默认 60 分钟）只读请求 `https://api.github.com/repos/Jarcem/SEAN/releases/latest`，按语义化版本比较；结果持久化并在 `GET /api/admin/monitor` 的 `update` 与监控页服务状态卡片展示；每个新发现的最新版本写一次 `update_available` 审计。可在 Web UI 或 `SEAN_UPDATE_CHECK_ENABLED=false` 关闭；可选 `SEAN_UPDATE_CHECK_TOKEN`；绝不自动下载/安装。
 - **无感自重启** — 模型或存储配置保存后若与当前生效配置不同，自动排空 HTTP、停止调度器/Worker、写 `auto_restart` 审计、交接管理会话，Unix 下继承监听 fd 并 `syscall.Exec` 替换进程（PID 保持）；管理端等待 `/ready` 后自动刷新配置。Windows 回退为拉起新进程（短暂重连窗口）。
 
 ### 升级说明与行为变化

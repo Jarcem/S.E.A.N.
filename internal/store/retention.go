@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/domain"
+	"github.com/Jarcem/SEAN/internal/domain"
 )
 
 // DeleteKnowledgeByID hard-deletes one knowledge item and its derived rows:

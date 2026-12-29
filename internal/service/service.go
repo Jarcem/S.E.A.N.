@@ -11,17 +11,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jarcem/S.E.A.N/internal/activation"
-	"github.com/Jarcem/S.E.A.N/internal/backend"
-	"github.com/Jarcem/S.E.A.N/internal/config"
-	"github.com/Jarcem/S.E.A.N/internal/domain"
-	"github.com/Jarcem/S.E.A.N/internal/embedding"
-	"github.com/Jarcem/S.E.A.N/internal/llm"
-	"github.com/Jarcem/S.E.A.N/internal/metrics"
-	"github.com/Jarcem/S.E.A.N/internal/scheduler"
-	"github.com/Jarcem/S.E.A.N/internal/search"
-	"github.com/Jarcem/S.E.A.N/internal/store"
-	"github.com/Jarcem/S.E.A.N/internal/wiki"
+	"github.com/Jarcem/SEAN/internal/activation"
+	"github.com/Jarcem/SEAN/internal/backend"
+	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/embedding"
+	"github.com/Jarcem/SEAN/internal/llm"
+	"github.com/Jarcem/SEAN/internal/metrics"
+	"github.com/Jarcem/SEAN/internal/scheduler"
+	"github.com/Jarcem/SEAN/internal/search"
+	"github.com/Jarcem/SEAN/internal/store"
+	"github.com/Jarcem/SEAN/internal/wiki"
 )
 
 type Service struct {

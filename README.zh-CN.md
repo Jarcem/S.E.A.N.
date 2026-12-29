@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.1.1</strong> · <a href="RELEASE_NOTES_v1.1.1.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.1">下载</a></p>
+<p align="center"><strong>v1.1.2</strong> · <a href="RELEASE_NOTES_v1.1.2.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.2">下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.1.2 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -83,6 +83,12 @@ v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-29 · v1.1.2：WebUI 更新提示 Release 链接修复（v1.1.2）
+
+- **更新提示 Release 链接** — 监控服务状态卡的「查看 Release」锚点改用 `safeLink()`，带真实 `href`，在新标签页打开已发布的 GitHub Release；此前 `el('a', {href: ...})` 因 `el()` 忽略裸 `href`/`src` 而丢失跳转目标。新增回归测试守护管理端脚本。
+- **DSH turn-hook 安装说明** — README 补充 v1.1.1 release 的预构建包 `sean-turn-hook-1.1.1.tgz` 与源码安装命令；插件包本次未变，仍为 1.1.1。
+- **文档同步** — 公开 README、CHANGELOG、发布说明及评测帮助/报告文本使用中性表述；技术边界仍保留。
+
 ### 2026-12-29 · v1.1.1：仓库更名 Jarcem/SEAN、SHA-256 CI、DSH 0.4 与置信度配置修复（v1.1.1）
 
 - **仓库与模块路径** — 公开仓库迁移至 [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN)，Go module path 改为 `github.com/Jarcem/SEAN`，更新检查默认端点与文档均使用新仓库地址；v1.1.1 是首个使用新模块路径与端点的正式 tag（`go install github.com/Jarcem/SEAN/cmd/sean@latest` 解析到 v1.1.1）。v1.1.0 资产保持不变，旧端点由 GitHub 重定向。
@@ -96,18 +102,6 @@ v1.1.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **无感交接** — Unix 下通过继承监听 socket fd（`SEAN_LISTENER_FD`）保持端口持续可连接，新进程初始化期间连接在内核队列等待而非被拒绝；活跃管理会话以 0600 临时文件交接（随机 nonce 经环境变量传递，导入后删除），并在新数据库中校验 API Key 仍有效（切换数据库后旧会话会安全失效，需要重新登录）。进程 PID 保持不变（`syscall.Exec`），对容器 PID 1 友好；Windows 回退为拉起新进程后退出旧进程，可能存在短暂重连窗口。
 - **前端无感刷新** — 模型/存储配置保存响应新增 `auto_restart: true`；管理端显示“服务正在自动重启以生效…”，轮询 `/ready` 并在重启完成后自动重新读取配置，清除“待重启”标记；管理员无需手动刷新或重新登录（同一数据库场景）。
 - **边界** — 自重启会重置进程内指标与限流计数；Embedding 模型/维度变更仍需重建索引；切换数据库后端不会迁移数据；若保存的新存储配置无法启动，新进程会失败，旧进程已退出（与手动重启一致的风险）。
-
-### 2026-12-28 · M1.1 遗留收口：证据真实性链、统一 LLM 预算、动态角色绑定与 Wiki-M 完整 Patch（v1.1.0）
-
-- **证据真实性链 + 多页结构边** — `evidence` 新增 `source_document_id` / `content_hash` / `verification` / `verified_at`。提案、蒸馏证据由服务端验证：内部 chunk/来源文档（Docling 分块；原始文件删除后仍可凭分块+证据链验证）或 `session:<sid>#turn-N` 的 turn digest；命中写 `verified_chunk` / `verified_source` / `verified_digest`，篡改/跨 ACL/内部引用缺失为 `mismatch`，仅外部自述为 `self_attested`。质量门要求至少一条已验证证据链，自述或伪造证据只进 `provisional` 复核，`confidence` 不能绕过验证。多页 Docling 文档按页生成多条知识（单页/嵌入式保持原行为），相邻页以 `structure` 边 0.6 实际产出，重导入清理旧边。
-- **R-08 统一 LLM 预算 / 断路器 + R-11 fail-safe** — 全部 LLM 调用（蒸馏、冲突裁决、Wiki-M、taxonomy）经统一 gateway；`daily_token_limit` 统计全部调用（失败/重试按用量或估算，缓存命中 0 token）；新增 `daily_llm_call_limit`、`project_daily_token_limits`、`domain_daily_token_limits` 与可选进程内缓存 `LLM_CACHE_TTL_SECONDS`；监控展示 attempts/failures/retries/estimated/cache/by_purpose。会话断路器扩展到 `propose_knowledge`（可选 `session_id`）与观察期晋升（`SourceSessionID`），超限或打开时保持 `provisional` + 复核工单。R-11：未传 `session_id` 时 fail-safe 仅返回 active 并标记 `self_reinforcement=degraded`（JSON + `X-SEAN-Self-Reinforcement` 头）；同会话排除自身未验证知识。失败/重试/冲突/Wiki/taxonomy 调用现在都计入预算。
-- **动态 role_binding 运行时** — 启动加载 `role_binding` 为 Casbin g 规则并在运行时即时生效；`POST/GET/DELETE /api/admin/role-bindings` 真正管理绑定，`PATCH /api/admin/api-keys/{id}`（及旧 `update_api_key=true`）保留 Key 角色更新；主体在自身 ACL 内合并 base role + bindings，额外绑定 ACL 只应用绑定角色（base role 不泄漏）；绑定变更吊销相关会话并写审计。
-- **Wiki-M 完整 Patch 与影响面** — `wiki_draft` 扩展 patch 类型、证据、置信度、合并目标与前后版本；实现 `Create/Update/Link/Correct/Conflict/Expire/Merge` 七类 Patch，LLM 严格 JSON 合约 + 确定性 fallback，证据/高风险/密钥/置信度门、乐观锁 stale、索引失败补偿、Merge supersede + redirect、Expire 去索引与回滚；影响面分析覆盖显式边、同源文档、同域版本、冲突/工单、Wiki 内链/反链；新增 `/api/admin/wiki/impact`、`/patches/generate`、`/drafts/{id}/approve|reject|rollback`、`/patches/{id}/rollback`。
-- **SNN-V / AUC 剩余工程** — `search_event` 增加 `hint_id` / `contract_version` / `entry_source`；`hint_id` 精确链路（hint→search→adoption），无精确链时保留 30 分钟近似；实验报告校验 `assignment_source` 随机化、scope 越界与 ≥14 天时长；SNN relatedness 权重接入 taxonomy 与 `sean_snn_relatedness_score` 指标；维护任务自动裁剪历史超上限显式边；`/api/agent/search` / `recall` / `wiki-hint` 增加 per-IP 限流（120 / 120 / 240 次每分钟，`429 E4291`）；落盘 2026-12-22 使用率基线归档与 eval 数据说明；评测延迟优先使用服务端 `server_elapsed_ms`。
-- **SNN relatedness 默认权重** — `snn_relatedness_weight` 默认值由 `0` 调整为 `0.37`（已保存的 taxonomy 配置保持原值；新库/未保存配置使用 0.37）；taxonomy 继续以加权关联性作为附加特征并记录原始分/权重/版本审计与 `sean_snn_relatedness_score` 指标。
-- **GitHub Release 更新检查** — 服务启动时立即执行一次、之后按配置间隔（默认每小时 `60` 分钟）只读请求 GitHub Release latest API（`https://api.github.com/repos/Jarcem/SEAN/releases/latest`），按语义化版本与当前版本比较。结果写入 settings 并在 `GET /api/admin/monitor` 的 `update` 字段及监控页服务状态卡片展示；发现新版本记录 `update_available` 审计与日志，仅提示不自动下载/安装。检查失败保存错误并保留上次成功元数据；`-stdio` 不执行检查。管理端 **配置 → 更新检查** 可编辑 `enabled` / `interval_minutes` / `release_api_url` / 只写 `token`（`GET/POST /api/config/update-check`，保存写审计并在启用后立即后台检查）；环境变量 `SEAN_UPDATE_CHECK_ENABLED` / `SEAN_UPDATE_CHECK_INTERVAL` / `SEAN_UPDATE_CHECK_URL` / `SEAN_UPDATE_CHECK_TOKEN` 作为默认或兜底。
-- **Web UI 配置项补齐** — 管理端新增：SNN 反馈学习（`activation_feedback` 全字段）、在线 A/B 实验（实验 ID/开关/比例/作用域/时间）、更新检查配置、API Key 页的动态角色绑定（role_binding 列表/新增/删除）、MVP 表单的 `llm_cache_ttl_seconds`；此前新增的 token/scope 预算、调用上限、断路器、Wiki-Hint、R-09 缺号策略、相关性与 Wiki-M 风险策略等配置均已在 Web UI 有对应表单。
-- **运行边界** — 预算计数在多实例部署下非严格原子；HTTP propose 跨 ACL 写入仍不支持；备份恢复/PG 端到端证据仍暂缓。
 
 ## SEAN 适合你，如果你
 

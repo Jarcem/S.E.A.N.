@@ -1,5 +1,31 @@
 # Changelog / 变更日志
 
+## v1.1.2 — 2026-12-29 · WebUI update-notice link fix and documentation sync / WebUI 更新提示链接修复与文档同步
+
+> 本版本是 v1.1.1 之后的补丁版本，修复监控页更新提示的 Release 链接，并同步 DSH 插件安装说明与公开文档；发布说明见 `RELEASE_NOTES_v1.1.2.md`。
+> This patch release after v1.1.1 restores the monitor's update-notice Release link and syncs DSH plugin installation notes and public documentation; see `RELEASE_NOTES_v1.1.2.md`.
+
+### WebUI update notice / WebUI 更新提示
+
+#### English
+
+- **Release link restored**: the monitor status card's “发现新版本 … · 查看 Release” anchor now uses the existing `safeLink()` helper, so it carries a real `href` and opens the latest release's GitHub `html_url` in a new tab (`rel="noopener noreferrer"`). Previously the code called `el('a', { href: ... })`, but `el()` intentionally ignores raw `href`/`src` attributes, leaving the anchor without a destination.
+- **Regression coverage**: a new `internal/web` test asserts that the update notice uses `safeLink()` and that the admin script does not build anchors with raw `href` attributes.
+- **Compatibility**: no database schema, migration, configuration-default or HTTP API changes; v1.1.2 is a drop-in replacement for v1.1.1. Update checking remains read-only.
+
+#### 中文
+
+- **修复 Release 链接**：监控服务状态卡中的「发现新版本 … · 查看 Release」锚点改用现有 `safeLink()`，带真实 `href`，在新标签页打开最新 Release 的 GitHub `html_url`（`rel="noopener noreferrer"`）。此前代码使用 `el('a', { href: ... })`，但 `el()` 会有意忽略裸 `href`/`src` 属性，导致锚点没有跳转目标。
+- **回归测试**：新增 `internal/web` 测试，断言更新提示使用 `safeLink()`，且管理端脚本不再用裸 `href` 构造锚点。
+- **兼容性**：无数据库 schema、迁移、配置默认值或 HTTP API 变化；v1.1.2 是 v1.1.1 的直接替换版本。更新检查仍为只读。
+
+### DSH plugin and documentation / DSH 插件与文档
+
+- **DSH turn-hook install notes**: README documents the prebuilt `sean-turn-hook-1.1.1.tgz` package from the v1.1.1 release, the source-install command and the official DSH plugin catalog listing. The plugin package is unchanged and remains at version 1.1.1.
+- **Documentation sync**: README, CHANGELOG, release notes, evaluation CLI help and report text now use neutral public descriptions; technical boundaries remain documented.
+- **DSH turn-hook 安装说明**：README 补充 v1.1.1 release 的预构建包 `sean-turn-hook-1.1.1.tgz`、源码安装命令与官方 DSH 插件目录说明。插件包本次未变，仍为 1.1.1。
+- **文档同步**：README、CHANGELOG、发布说明、评测 CLI 帮助与报告文本统一为中性公开表述；技术边界仍保留。
+
 ## v1.1.1 — 2026-12-29 · Repository move, SHA-256 CI, DSH 0.4 and confidence-config fixes / 仓库迁移、SHA-256 CI、DSH 0.4 与置信度配置修复
 
 > 本版本是 v1.1.0 之后的补丁版本，汇总仓库更名与 Go module path 迁移、SHA-256 仓库 CI 修复、DSH 0.4.0-rc.1 Hook 兼容，以及 MVP/Wiki-M 置信度动态配置修复；发布说明见 `RELEASE_NOTES_v1.1.1.md`。

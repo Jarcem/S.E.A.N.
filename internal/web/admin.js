@@ -4159,7 +4159,7 @@
         '发现新版本 ' + s(update.latest_version) + '（当前 ' + s(update.current_version || svc.version) + '）');
       if (s(update.latest_url)) {
         updateLine.appendChild(document.createTextNode(' · '));
-        updateLine.appendChild(el('a', { class: 'text-link', href: s(update.latest_url), target: '_blank', rel: 'noopener noreferrer' }, '查看 Release'));
+        updateLine.appendChild(safeLink(update.latest_url, '查看 Release'));
       }
       card.appendChild(updateLine);
     } else if (s(update.status) === 'error' && s(update.error)) {

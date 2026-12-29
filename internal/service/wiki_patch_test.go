@@ -1860,3 +1860,76 @@ func TestRunWikiMaintenanceRespectsAutoPublishFalse(t *testing.T) {
 		t.Fatalf("manual apply after auto_publish=false = %+v err=%v", applied, err)
 	}
 }
+
+func TestWikiRiskConfidenceGateFollowsMVPSettingDynamically(t *testing.T) {
+	ctx := context.Background()
+	s, _, acl := testService(t)
+	s.Search = &wikiSearchRecorder{}
+	srv, _ := newWikiLLMStub(t, wikiReply(map[string]any{"confidence": 0.6}))
+	s.LLM = llm.NewClient(llm.Config{APIBase: srv.URL})
+
+	setReusable := func(v float64) {
+		t.Helper()
+		cfg := s.MVP
+		cfg.ReusableMinConfidence = v
+		if err := s.SetMVPConfig(ctx, cfg, "admin"); err != nil {
+			t.Fatalf("SetMVPConfig(reusable_min_confidence=%v): %v", v, err)
+		}
+	}
+	makeKnowledge := func(id string) domain.Knowledge {
+		t.Helper()
+		writeWikiPage(t, s, id, "# Page "+id+"\n\nold page\n")
+		return seedWikiKnowledge(t, s, domain.Knowledge{
+			ID: id, NodeID: id, Title: "Page " + id, Summary: "summary " + id,
+			ProjectID: "proj", KnowledgeDomain: "delivery", ACLPolicyID: acl,
+			Status: "active", Confidence: 0.6,
+		}, []domain.Evidence{{ID: "ev_" + id, EvidenceType: "manual", RefPath: "test:" + id, Quote: "seed quote"}})
+	}
+
+	// 1) No saved plan: the MVP setting is the fallback confidence gate.
+	// A knowledge item at 0.60 passes when reusable_min_confidence is 0.50.
+	setReusable(0.5)
+	k1 := makeKnowledge("k_dyn_fallback_pass")
+	d1, err := s.GenerateWikiPatch(ctx, k1.ID, domain.WikiPatchUpdate, "admin", "run_dyn1")
+	if err != nil {
+		t.Fatalf("GenerateWikiPatch fallback pass: %v", err)
+	}
+	if d1.Status != "draft" {
+		t.Fatalf("with reusable_min_confidence=0.5 status=%q reason=%q, want draft", d1.Status, d1.Reason)
+	}
+
+	// 2) Raising the same dynamic setting holds the next 0.60 candidate, and
+	// the ticket reason identifies the Wiki-M risk policy, domain and source.
+	setReusable(0.7)
+	k2 := makeKnowledge("k_dyn_fallback_hold")
+	d2, err := s.GenerateWikiPatch(ctx, k2.ID, domain.WikiPatchUpdate, "admin", "run_dyn2")
+	if err != nil {
+		t.Fatalf("GenerateWikiPatch fallback hold: %v", err)
+	}
+	if d2.Status != "hold" || !strings.Contains(d2.Reason, "below min_confidence 0.70") ||
+		!strings.Contains(d2.Reason, "Wiki-M risk policy") || !strings.Contains(d2.Reason, "default plan") {
+		t.Fatalf("MVP fallback hold = status %q reason %q", d2.Status, d2.Reason)
+	}
+
+	// 3) A saved per-domain plan overrides the MVP fallback in both directions.
+	installWikiTestPlan(t, s, "delivery", func(p *WikiMaintenancePlanConfig) { p.RiskPolicy.MinConfidence = 0.5 })
+	k3 := makeKnowledge("k_dyn_plan_pass")
+	d3, err := s.GenerateWikiPatch(ctx, k3.ID, domain.WikiPatchUpdate, "admin", "run_dyn3")
+	if err != nil {
+		t.Fatalf("GenerateWikiPatch plan pass: %v", err)
+	}
+	if d3.Status != "draft" {
+		t.Fatalf("saved plan min_confidence=0.5 status=%q reason=%q, want draft", d3.Status, d3.Reason)
+	}
+
+	installWikiTestPlan(t, s, "delivery", func(p *WikiMaintenancePlanConfig) { p.RiskPolicy.MinConfidence = 0.8 })
+	k4 := makeKnowledge("k_dyn_plan_hold")
+	d4, err := s.GenerateWikiPatch(ctx, k4.ID, domain.WikiPatchUpdate, "admin", "run_dyn4")
+	if err != nil {
+		t.Fatalf("GenerateWikiPatch plan hold: %v", err)
+	}
+	if d4.Status != "hold" || !strings.Contains(d4.Reason, "below min_confidence 0.80") ||
+		!strings.Contains(d4.Reason, "saved plan") {
+		t.Fatalf("saved plan hold = status %q reason %q", d4.Status, d4.Reason)
+	}
+}

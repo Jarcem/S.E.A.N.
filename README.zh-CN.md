@@ -470,12 +470,12 @@ POST /api/events/turn-concluded
 
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；保存后若与当前生效配置不同，服务会自动无感重启生效（无需手动重启；Embedding 模型 / 维度变更还需重建索引）。
 - **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；保存后服务会自动无感重启生效（无需手动重启）。**切换数据库后端不会自动迁移已有数据**，且新库中不存在旧会话对应 Key 时会话失效需重新登录；切换检索引擎或 LanceDB 路径后需重建索引。
-- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、LLM 响应缓存 TTL（`llm_cache_ttl_seconds`）、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
+- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、LLM 响应缓存 TTL（`llm_cache_ttl_seconds`）、`reusable_min_confidence`（可复用性闸门，并作为未配置 Wiki 计划知识域的默认置信度下限；显式 0 表示不设下限）、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
 - **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
 - **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重（`snn_relatedness_weight` 默认 0.37）。
 - **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
-- **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。
+- **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。已保存的知识域计划以其 `risk_policy.min_confidence` 为准；未保存计划的知识域回退到 MVP `reusable_min_confidence`（默认 0.7）。
 - **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
 - **SNN 反馈学习（V3）** — 管理端表单编辑启用、窗口天数、初始权重/上限、正负向参数、最少/最多 adopted 与同会话去重天数；保存写审计，下一次激活维护生效。
 - **在线 A/B 实验（SNN-V4）** — 管理端表单编辑实验 ID、启用、on 臂比例、分桶盐、作用域（全局/project/knowledge_domain）、起止时间；保存写入 `/api/config/experiment`，报告见 `GET /api/admin/experiments/report`。

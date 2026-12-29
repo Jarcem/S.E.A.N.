@@ -120,7 +120,7 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 			_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
 			continue
 		}
-		plan := DefaultWikiMaintenancePlan(k.KnowledgeDomain)
+		plan := s.defaultWikiPlanForDomain(k.KnowledgeDomain)
 		if p := findWikiPlan(plans, k.KnowledgeDomain); p != nil {
 			plan = *p
 		}

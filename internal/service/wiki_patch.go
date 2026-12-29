@@ -124,16 +124,29 @@ func isLegacyWikiDraft(d domain.WikiDraft) bool {
 	return (rawEvidence == "" || rawEvidence == "[]") && d.Confidence == 0 && d.BeforeKnowledgeVersion == 0
 }
 
-// wikiPlanForKnowledge returns the matching maintenance plan or the shipped
-// default when no plan is configured for the knowledge domain.
-func (s *Service) wikiPlanForKnowledge(ctx context.Context, k domain.Knowledge) WikiMaintenancePlanConfig {
+// wikiPlanForKnowledge returns the matching maintenance plan or the effective
+// default when no plan is configured for the knowledge domain. The second
+// return value identifies the source for review-ticket diagnostics.
+func (s *Service) wikiPlanForKnowledge(ctx context.Context, k domain.Knowledge) (WikiMaintenancePlanConfig, string) {
 	plans, err := s.LoadWikiMaintenancePlans(ctx)
 	if err == nil {
 		if p := findWikiPlan(plans, k.KnowledgeDomain); p != nil {
-			return *p
+			return *p, "saved plan"
 		}
 	}
-	return DefaultWikiMaintenancePlan(k.KnowledgeDomain)
+	return s.defaultWikiPlanForDomain(k.KnowledgeDomain), "default plan (MVP reusable_min_confidence)"
+}
+
+// defaultWikiPlanForDomain builds the fallback plan for a domain without a
+// saved Wiki maintenance plan. The MVP reusable_min_confidence setting is the
+// global confidence floor, so it also feeds the fallback Wiki-M risk policy.
+// A saved per-domain plan always overrides it.
+func (s *Service) defaultWikiPlanForDomain(domainName string) WikiMaintenancePlanConfig {
+	plan := DefaultWikiMaintenancePlan(domainName)
+	if s != nil && s.MVP.ReusableMinConfidence >= 0 && s.MVP.ReusableMinConfidence <= 1 {
+		plan.RiskPolicy.MinConfidence = s.MVP.ReusableMinConfidence
+	}
+	return plan
 }
 
 // wikiCurrentContent returns the current formal wiki content and whether the
@@ -363,7 +376,7 @@ func (s *Service) generateWikiPatch(ctx context.Context, knowledgeID, patchType,
 	if err != nil {
 		return domain.WikiDraft{}, usage, err
 	}
-	plan := s.wikiPlanForKnowledge(ctx, k)
+	plan, planSource := s.wikiPlanForKnowledge(ctx, k)
 
 	// Shared context for both the LLM and deterministic paths.
 	nodeID := nodeOf(k)
@@ -427,7 +440,7 @@ func (s *Service) generateWikiPatch(ctx context.Context, knowledgeID, patchType,
 		return domain.WikiDraft{}, usage, ErrWikiPatchNoChange
 	}
 
-	gateReasons := s.evaluateWikiPatchGate(ctx, k, plan.RiskPolicy, candidate, deterministic)
+	gateReasons := s.evaluateWikiPatchGate(ctx, k, plan.RiskPolicy, candidate, deterministic, planSource)
 	status := "draft"
 	reason := candidate.Reason
 	if len(gateReasons) > 0 {
@@ -736,7 +749,7 @@ func (s *Service) buildWikiPatchLLMUser(ctx context.Context, k domain.Knowledge,
 // blocks auto-publish. A deterministic fallback always requires human review;
 // high-risk content, secrets, invalid evidence, insufficient evidence, low
 // confidence and unresolved Conflict/Merge patches are held as well.
-func (s *Service) evaluateWikiPatchGate(ctx context.Context, k domain.Knowledge, policy WikiRiskPolicy, c wikiPatchCandidate, deterministic bool) []string {
+func (s *Service) evaluateWikiPatchGate(ctx context.Context, k domain.Knowledge, policy WikiRiskPolicy, c wikiPatchCandidate, deterministic bool, planSource string) []string {
 	reasons := []string{}
 	if deterministic {
 		reasons = append(reasons, "deterministic fallback requires human review")
@@ -786,7 +799,7 @@ func (s *Service) evaluateWikiPatchGate(ctx context.Context, k domain.Knowledge,
 		reasons = append(reasons, "high risk: "+strings.Join(hits, ","))
 	}
 	if policy.MinConfidence > 0 && c.Confidence < policy.MinConfidence {
-		reasons = append(reasons, fmt.Sprintf("confidence %.2f below min_confidence %.2f", c.Confidence, policy.MinConfidence))
+		reasons = append(reasons, fmt.Sprintf("confidence %.2f below min_confidence %.2f (Wiki-M risk policy, domain %q, %s)", c.Confidence, policy.MinConfidence, k.KnowledgeDomain, planSource))
 	}
 	return uniqueStrings(reasons)
 }

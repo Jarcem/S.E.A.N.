@@ -1,5 +1,21 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-29 · Dynamic confidence-gate fallback and explicit zero config persistence / 置信度门槛动态回退与显式零值配置持久化
+
+### English
+
+- **Wiki-M confidence fallback follows MVP**: for a knowledge domain without a saved Wiki maintenance plan, the Wiki-M risk policy `min_confidence` now falls back to the MVP `reusable_min_confidence` (default 0.7; 0 disables the confidence floor). A saved per-domain plan keeps its own `risk_policy.min_confidence` and overrides the fallback.
+- **Web UI dynamic behavior**: saving `reusable_min_confidence` in the MVP form now affects both the distillation reusability gate and the default Wiki-M confidence gate immediately. New Wiki plan forms prefill `min_confidence` from the current MVP value and explain the precedence; generated review-ticket reasons identify the Wiki-M risk policy, knowledge domain and whether a saved or default plan was used.
+- **Explicit zero persistence**: `ParseMVPConfig` now applies defaults only when a field is absent, so explicit zeros saved from the UI (`reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_limit`, `wiki_hint_summary_chars`) survive reloads and restarts instead of reverting to defaults.
+- **Existing tickets**: tickets created before a threshold change remain open for manual review; the changed threshold applies to tickets generated afterwards.
+
+### 中文
+
+- **Wiki-M 置信度回退遵循 MVP**：未保存 Wiki 维护计划的知识域，其风险策略 `min_confidence` 现在回退到 MVP `reusable_min_confidence`（默认 0.7；0 表示不设置信度下限）。已保存的知识域计划仍以自身 `risk_policy.min_confidence` 为准并覆盖回退值。
+- **Web UI 动态生效**：在 MVP 表单保存 `reusable_min_confidence` 后，会立即同时影响蒸馏可复用性闸门与默认 Wiki-M 置信度闸门。新建 Wiki 计划表单会用当前 MVP 值预填 `min_confidence` 并说明优先级；生成的复核工单原因会标明 Wiki-M 风险策略、知识域以及使用的是已保存计划还是默认回退。
+- **显式零值持久化**：`ParseMVPConfig` 现在仅在字段缺失时套默认值，因此从 UI 显式保存的零值（`reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_limit`、`wiki_hint_summary_chars`）在重载/重启后不再被重置为默认值。
+- **存量工单**：阈值变更前已生成的复核工单不会自动关闭，仍需人工复核；新阈值作用于之后生成的工单。
+
 ## Unreleased — 2026-12-29 · Repository renamed to Jarcem/SEAN and module path updated / 仓库更名为 Jarcem/SEAN 并更新模块路径
 
 ### English

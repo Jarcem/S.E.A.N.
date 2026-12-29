@@ -3758,7 +3758,15 @@
 
   function defaultWikiPlan() {
     return { knowledge_domain: '', enabled: true, interval_minutes: 60, merge_window_seconds: 60, llm_enabled: true,
-      risk_policy: { auto_publish: true, high_risk_categories: WIKI_RISK_DEFAULT_CATEGORIES.slice(), keywords: [], regex: '', require_evidence: true, min_confidence: 0.7 } };
+      risk_policy: { auto_publish: true, high_risk_categories: WIKI_RISK_DEFAULT_CATEGORIES.slice(), keywords: [], regex: '', require_evidence: true, min_confidence: defaultWikiMinConfidence() } };
+  }
+
+  // New Wiki plans prefill the confidence gate from the global MVP setting.
+  // The server applies the same fallback when a domain has no saved plan;
+  // once a plan is saved, its own risk_policy.min_confidence is authoritative.
+  function defaultWikiMinConfidence() {
+    var v = isObj(state.mvp) ? Number(state.mvp.reusable_min_confidence) : NaN;
+    return (isFinite(v) && v >= 0 && v <= 1) ? v : 0.7;
   }
 
   function fillWikiPlanForm(plan) {
@@ -3771,7 +3779,7 @@
     if ($('wiki-plan-window')) $('wiki-plan-window').value = pl.merge_window_seconds !== undefined && pl.merge_window_seconds !== null ? String(pl.merge_window_seconds) : '60';
     if ($('wiki-risk-auto')) $('wiki-risk-auto').checked = !!rp.auto_publish;
     if ($('wiki-risk-evidence')) $('wiki-risk-evidence').checked = !!rp.require_evidence;
-    if ($('wiki-risk-min-confidence')) $('wiki-risk-min-confidence').value = rp.min_confidence !== undefined && rp.min_confidence !== null ? String(rp.min_confidence) : '0.7';
+    if ($('wiki-risk-min-confidence')) $('wiki-risk-min-confidence').value = rp.min_confidence !== undefined && rp.min_confidence !== null ? String(rp.min_confidence) : String(defaultWikiMinConfidence());
     if ($('wiki-risk-categories')) $('wiki-risk-categories').value = Array.isArray(rp.high_risk_categories) ? rp.high_risk_categories.join(', ') : '';
     if ($('wiki-risk-keywords')) $('wiki-risk-keywords').value = Array.isArray(rp.keywords) ? rp.keywords.join(', ') : '';
     if ($('wiki-risk-regex')) $('wiki-risk-regex').value = s(rp.regex);
@@ -3888,8 +3896,11 @@
 
 
   async function loadConfigTab() {
-    var results = await Promise.all([loadMvpConfig(), loadActivationConfig(), loadModelConfig(), loadStorageConfig(), loadDesignConfigs()]);
-    state.loaded.config = !!(results[0] && results[1] && results[2] && results[3] && results[4]);
+    // Load MVP first so new-plan defaults (e.g. Wiki-M min confidence) can
+    // inherit the current reusable_min_confidence value.
+    var mvpOk = await loadMvpConfig();
+    var results = await Promise.all([loadActivationConfig(), loadModelConfig(), loadStorageConfig(), loadDesignConfigs()]);
+    state.loaded.config = !!(mvpOk && results[0] && results[1] && results[2] && results[3]);
   }
 
   // ===========================================================================

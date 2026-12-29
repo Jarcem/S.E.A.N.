@@ -153,6 +153,29 @@ func TestDefaultMVPConfigIsValid(t *testing.T) {
 	}
 }
 
+func TestParseMVPConfigPreservesExplicitZeroThresholds(t *testing.T) {
+	// These fields allow zero as a meaningful value. An explicit zero saved from
+	// the admin UI must survive a reload instead of being replaced by a default.
+	raw := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"reusable_min_confidence":0,"hybrid_default_valid_days":0,"wiki_hint_limit":0,"wiki_hint_summary_chars":0,"version":1}`
+	c, err := ParseMVPConfig(raw)
+	if err != nil {
+		t.Fatalf("ParseMVPConfig explicit zeros: %v", err)
+	}
+	if c.ReusableMinConfidence != 0 || c.HybridDefaultValidDays != 0 || c.WikiHintLimit != 0 || c.WikiHintSummaryChars != 0 {
+		t.Fatalf("explicit zeros were overwritten: %+v", c)
+	}
+
+	// Omitting the fields entirely still applies the documented defaults.
+	legacy := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"version":1}`
+	got, err := ParseMVPConfig(legacy)
+	if err != nil {
+		t.Fatalf("ParseMVPConfig legacy: %v", err)
+	}
+	if got.ReusableMinConfidence != 0.7 || got.HybridDefaultValidDays != 30 || got.WikiHintLimit != 3 || got.WikiHintSummaryChars != 120 {
+		t.Fatalf("legacy defaults = %+v", got)
+	}
+}
+
 func TestMVPConfigAutoPublishBreakerDefaultsAndLegacy(t *testing.T) {
 	// Stored configs written before the breaker existed lack all four fields.
 	legacy := `{"seed":1,"search_vector_weight":0.5,"search_bm25_weight":0.3,"search_activation_weight":0.2,"confidence_publish_threshold":0.6,"observation_window_hours":1,"merge_window_seconds":60,"daily_distill_limit":10,"circuit_breaker_failure_rate":0.2,"version":1}`

@@ -263,16 +263,20 @@ func ParseMVPConfig(raw string) (MVPConfig, error) {
 		if _, ok := rawMap["wiki_hint_enabled"]; !ok {
 			c.WikiHintEnabled = true
 		}
-		if c.WikiHintLimit == 0 {
+		// Apply defaults only when the field is absent. Explicit zeros are
+		// meaningful (e.g. reusable_min_confidence=0 disables the confidence
+		// floor, hybrid_default_valid_days=0 means no default expiry, and zero
+		// Wiki-Hint values disable/limit hints), so they must survive a reload.
+		if _, ok := rawMap["wiki_hint_limit"]; !ok {
 			c.WikiHintLimit = 3
 		}
-		if c.WikiHintSummaryChars == 0 {
+		if _, ok := rawMap["wiki_hint_summary_chars"]; !ok {
 			c.WikiHintSummaryChars = 120
 		}
-		if c.ReusableMinConfidence == 0 {
+		if _, ok := rawMap["reusable_min_confidence"]; !ok {
 			c.ReusableMinConfidence = 0.7
 		}
-		if c.HybridDefaultValidDays == 0 {
+		if _, ok := rawMap["hybrid_default_valid_days"]; !ok {
 			c.HybridDefaultValidDays = 30
 		}
 		if c.DailyDistillLimit == 0 {

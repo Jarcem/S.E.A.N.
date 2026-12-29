@@ -5,13 +5,13 @@
 ### English
 
 - **Repository rename**: the public repository moved from `Jarcem/S.E.A.N.` to [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN). README clone/run instructions, release and download links, the update-check default endpoint and documentation now use the new URL; GitHub redirects the old links.
-- **Go module path**: changed from `github.com/Jarcem/S.E.A.N` to `github.com/Jarcem/SEAN`; all internal imports, tests and fixtures were updated. Downstream Go consumers should update their import paths, and `go install github.com/Jarcem/SEAN/cmd/sean@latest` now matches `go.mod`.
+- **Go module path**: changed from `github.com/Jarcem/S.E.A.N` to `github.com/Jarcem/SEAN`; all internal imports, tests and fixtures were updated. Downstream Go consumers should update their import paths. The new path is active on `main`; the published `v1.1.0` tag keeps the old module path, so `go install github.com/Jarcem/SEAN/cmd/sean@main` works now and `@latest` will match after the next tagged release.
 - **Compatibility**: the published v1.1.0 assets are unchanged and still embed the old update-check endpoint; GitHub redirects that API path to the renamed repository, so existing installations keep receiving update checks. Future builds use the new endpoint.
 
 ### 中文
 
 - **仓库更名**：公开仓库由 `Jarcem/S.E.A.N.` 更名为 [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN)。README 的克隆/运行说明、Release 与下载链接、更新检查默认端点及相关文档均已切换到新地址；旧链接由 GitHub 自动重定向。
-- **Go 模块路径**：由 `github.com/Jarcem/S.E.A.N` 改为 `github.com/Jarcem/SEAN`，全部内部 import、测试与 fixture 已同步更新。下游 Go 使用方需更新 import 路径；`go install github.com/Jarcem/SEAN/cmd/sean@latest` 现与 `go.mod` 一致。
+- **Go 模块路径**：由 `github.com/Jarcem/S.E.A.N` 改为 `github.com/Jarcem/SEAN`，全部内部 import、测试与 fixture 已同步更新。下游 Go 使用方需更新 import 路径。新路径已在 `main` 生效；已发布的 `v1.1.0` tag 仍保留旧 module path，因此目前可用 `go install github.com/Jarcem/SEAN/cmd/sean@main`，`@latest` 将在下一次打 tag 发布后匹配新路径。
 - **兼容性**：已发布的 v1.1.0 资产保持不变，仍内嵌旧仓库的更新检查默认地址；GitHub 会将该 API 路径重定向到新仓库，已有安装的更新检查可继续工作。后续构建将使用新地址。
 
 ## Unreleased — 2026-12-28 · DSH 0.4 turn-hook compatibility / DSH 0.4 兼容

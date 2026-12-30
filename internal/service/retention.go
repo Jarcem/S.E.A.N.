@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Jarcem/SEAN/internal/archive"
@@ -91,21 +92,102 @@ func (s *Service) DeleteKnowledge(ctx context.Context, id, actor string) error {
 	return nil
 }
 
+// RetentionReport summarizes one RunRetentionReport pass. It carries the
+// per-table counts needed by retention metrics without changing the legacy
+// RunRetention return value (the number of audit rows archived/deleted).
+type RetentionReport struct {
+	AuditArchivePath          string `json:"audit_archive_path,omitempty"`
+	AuditRowsArchived         int64  `json:"audit_rows_archived"`
+	AuditRowsDeleted          int64  `json:"audit_rows_deleted"`
+	SearchFeedbackDeleted     int64  `json:"search_feedback_deleted"`
+	SearchEventsDeleted       int64  `json:"search_event_deleted"`
+	WikiHintEventsDeleted     int64  `json:"wiki_hint_event_deleted"`
+	SchedulerJobsDeleted      int64  `json:"scheduler_job_deleted"`
+	SchedulerRunsDeleted      int64  `json:"scheduler_run_deleted"`
+	SchedulerRetentionDays    int    `json:"scheduler_retention_days"`
+	SchedulerRunRetentionDays int    `json:"scheduler_run_retention_days"`
+}
+
+// RetentionDeletedTotalsSetting is the settings key holding cumulative
+// per-table deletion counts (JSON object) for retention metrics.
+const RetentionDeletedTotalsSetting = "retention_deleted_totals"
+
+// retentionDeletedTotalTables lists the per-table counters persisted in the
+// retention_deleted_totals setting for the sean_retention_deleted_total metric.
+var retentionDeletedTotalTables = []string{
+	"audit_log", "search_feedback", "search_event", "wiki_hint_event", "scheduler_job", "scheduler_run",
+}
+
+// addRetentionDeletedTotals accumulates this pass's per-table deletion counts
+// into the retention_deleted_totals setting (JSON object of table -> total).
+func (s *Service) addRetentionDeletedTotals(ctx context.Context, rep RetentionReport) error {
+	totals := map[string]int64{}
+	raw, ok, err := s.St.GetSetting(ctx, RetentionDeletedTotalsSetting)
+	if err != nil {
+		return err
+	}
+	if ok && strings.TrimSpace(raw) != "" {
+		if uerr := json.Unmarshal([]byte(raw), &totals); uerr != nil {
+			// Corrupt/legacy value: restart the accumulator rather than failing
+			// retention on every run.
+			totals = map[string]int64{}
+		}
+	}
+	for _, table := range retentionDeletedTotalTables {
+		if _, exists := totals[table]; !exists {
+			totals[table] = 0
+		}
+	}
+	add := func(table string, n int64) {
+		if n > 0 {
+			totals[table] += n
+		}
+	}
+	add("audit_log", rep.AuditRowsDeleted)
+	add("search_feedback", rep.SearchFeedbackDeleted)
+	add("search_event", rep.SearchEventsDeleted)
+	add("wiki_hint_event", rep.WikiHintEventsDeleted)
+	add("scheduler_job", rep.SchedulerJobsDeleted)
+	add("scheduler_run", rep.SchedulerRunsDeleted)
+	b, err := json.Marshal(totals)
+	if err != nil {
+		return err
+	}
+	return s.St.SetSetting(ctx, RetentionDeletedTotalsSetting, string(b))
+}
+
 // RunRetention archives and prunes audit_log rows beyond the configured audit
 // retention window and cleans operational telemetry beyond log_retention_days.
+// It also prunes terminal oneshot scheduler_job history and scheduler_run
+// history using scheduler_retention_days / scheduler_run_retention_days.
 // It returns the number of audit rows archived and deleted.
 func (s *Service) RunRetention(ctx context.Context) (int64, error) {
+	rep, err := s.RunRetentionReport(ctx)
+	return rep.AuditRowsDeleted, err
+}
+
+// RunRetentionReport performs the same cleanup as RunRetention and returns the
+// per-table deletion counts.
+func (s *Service) RunRetentionReport(ctx context.Context) (RetentionReport, error) {
+	var rep RetentionReport
 	ops, err := s.LoadOperationsConfig(ctx)
 	if err != nil {
 		ops = DefaultOperationsConfig()
 	}
 	// Defensive normalization for corrupt/legacy settings: a zero window must
 	// never turn the periodic cleanup into a full-table wipe.
+	defaults := DefaultOperationsConfig()
 	if ops.AuditRetentionDays <= 0 {
-		ops.AuditRetentionDays = DefaultOperationsConfig().AuditRetentionDays
+		ops.AuditRetentionDays = defaults.AuditRetentionDays
 	}
 	if ops.LogRetentionDays <= 0 {
-		ops.LogRetentionDays = DefaultOperationsConfig().LogRetentionDays
+		ops.LogRetentionDays = defaults.LogRetentionDays
+	}
+	if ops.SchedulerRetentionDays <= 0 {
+		ops.SchedulerRetentionDays = defaults.SchedulerRetentionDays
+	}
+	if ops.SchedulerRunRetentionDays <= 0 {
+		ops.SchedulerRunRetentionDays = defaults.SchedulerRunRetentionDays
 	}
 	now := time.Now().UTC()
 	auditCutoff := now.Add(-time.Duration(ops.AuditRetentionDays) * 24 * time.Hour).Format(time.RFC3339Nano)
@@ -113,11 +195,11 @@ func (s *Service) RunRetention(ctx context.Context) (int64, error) {
 
 	archiver, err := s.archiverFor(ctx)
 	if err != nil {
-		return 0, err
+		return rep, err
 	}
 	rows, err := s.St.ListAuditBefore(ctx, auditCutoff)
 	if err != nil {
-		return 0, err
+		return rep, err
 	}
 	var path string
 	var n int64
@@ -126,7 +208,7 @@ func (s *Service) RunRetention(ctx context.Context) (int64, error) {
 		enc := json.NewEncoder(&buf)
 		for _, e := range rows {
 			if err := enc.Encode(e); err != nil {
-				return 0, err
+				return rep, err
 			}
 		}
 		// Nanosecond precision keeps two retention runs in the same second from
@@ -136,21 +218,47 @@ func (s *Service) RunRetention(ctx context.Context) (int64, error) {
 		if err != nil {
 			// Archive failed (for example the reserved OSS stub): keep every
 			// audit row and skip operational cleanup so nothing is lost.
-			return 0, fmt.Errorf("archive audit rows: %w", err)
+			return rep, fmt.Errorf("archive audit rows: %w", err)
 		}
+		rep.AuditArchivePath = path
+		rep.AuditRowsArchived = int64(len(rows))
 		n, err = s.St.DeleteAuditBefore(ctx, auditCutoff)
 		if err != nil {
-			return 0, err
+			return rep, err
 		}
+		rep.AuditRowsDeleted = n
 	}
 	counts, err := s.St.DeleteOperationalLogsBefore(ctx, logCutoff)
 	if err != nil {
-		return n, err
+		return rep, err
 	}
-	detail := fmt.Sprintf("archived=%s audit_retention_days=%d log_retention_days=%d audit_deleted=%d search_feedback_deleted=%d search_event_deleted=%d wiki_hint_event_deleted=%d",
-		path, ops.AuditRetentionDays, ops.LogRetentionDays, n, counts.SearchFeedback, counts.SearchEvents, counts.WikiHintEvents)
+	rep.SearchFeedbackDeleted = int64(counts.SearchFeedback)
+	rep.SearchEventsDeleted = int64(counts.SearchEvents)
+	rep.WikiHintEventsDeleted = int64(counts.WikiHintEvents)
+	rep.SchedulerRetentionDays = ops.SchedulerRetentionDays
+	rep.SchedulerRunRetentionDays = ops.SchedulerRunRetentionDays
+	if s.Sched != nil {
+		jobCutoff := now.Add(-time.Duration(ops.SchedulerRetentionDays) * 24 * time.Hour)
+		deletedJobs, perr := s.Sched.PruneTerminalBefore(ctx, jobCutoff)
+		if perr != nil {
+			return rep, fmt.Errorf("prune scheduler terminal jobs: %w", perr)
+		}
+		rep.SchedulerJobsDeleted = deletedJobs
+		runCutoff := now.Add(-time.Duration(ops.SchedulerRunRetentionDays) * 24 * time.Hour)
+		deletedRuns, perr := s.Sched.PruneRunsBefore(ctx, runCutoff)
+		if perr != nil {
+			return rep, fmt.Errorf("prune scheduler runs: %w", perr)
+		}
+		rep.SchedulerRunsDeleted = deletedRuns
+	}
+	if err := s.addRetentionDeletedTotals(ctx, rep); err != nil {
+		return rep, fmt.Errorf("persist retention deleted totals: %w", err)
+	}
+	detail := fmt.Sprintf("archived=%s audit_retention_days=%d log_retention_days=%d audit_deleted=%d search_feedback_deleted=%d search_event_deleted=%d wiki_hint_event_deleted=%d scheduler_job_deleted=%d scheduler_run_deleted=%d scheduler_retention_days=%d scheduler_run_retention_days=%d",
+		path, ops.AuditRetentionDays, ops.LogRetentionDays, n, counts.SearchFeedback, counts.SearchEvents, counts.WikiHintEvents,
+		rep.SchedulerJobsDeleted, rep.SchedulerRunsDeleted, ops.SchedulerRetentionDays, ops.SchedulerRunRetentionDays)
 	_ = s.audit(ctx, "system", "retention_cleanup", "audit_log", "", "", "allow", detail)
-	return n, nil
+	return rep, nil
 }
 
 // ExpireKnowledge is the expiry-job entry point (R-03/R-16). It first opens

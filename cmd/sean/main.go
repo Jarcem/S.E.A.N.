@@ -140,153 +140,11 @@ func run() error {
 		return nil
 	}
 
-	jobs, err := scheduler.NewStore(ctx, st)
+	exec, err := setupScheduler(ctx, st, svc, schedulerBootstrapHooks{})
 	if err != nil {
 		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
-	svc.AttachScheduler(jobs)
-	exec := scheduler.NewExecutor(jobs, scheduler.ConfigFromEnv())
-	exec.Register("source_import", func(ctx context.Context, payload json.RawMessage) error {
-		var p service.ImportJobPayload
-		if err := json.Unmarshal(payload, &p); err != nil {
-			return err
-		}
-		return svc.ProcessImportJob(ctx, p.JobID)
-	})
-	exec.Register("distillation", func(ctx context.Context, payload json.RawMessage) error {
-		var p service.DistillTaskPayload
-		if err := json.Unmarshal(payload, &p); err != nil {
-			return err
-		}
-		return svc.ProcessDistillationTask(ctx, p.TaskID)
-	})
-	reconcileInterval := 5 * time.Minute
-	if v := os.Getenv("SEAN_RECONCILE_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			reconcileInterval = d
-		}
-	}
-	enqueueReconcile := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "reconcile", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(reconcileInterval)})
-	}
-	exec.Register("reconcile", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.ReconcileIndex(ctx); err != nil {
-			return err
-		}
-		return enqueueReconcile()
-	})
-	_ = enqueueReconcile()
-	promoteInterval := time.Minute
-	if v := os.Getenv("SEAN_PROMOTE_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			promoteInterval = d
-		}
-	}
-	enqueuePromote := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "promote_observations", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(promoteInterval)})
-	}
-	exec.Register("promote_observations", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.PromoteObservations(ctx); err != nil {
-			return err
-		}
-		return enqueuePromote()
-	})
-	_ = enqueuePromote()
-	activationMaintenanceInterval := time.Hour
-	if v := os.Getenv("SEAN_ACTIVATION_MAINTENANCE_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			activationMaintenanceInterval = d
-		}
-	}
-	enqueueActivationMaintenance := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "activation_maintenance", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(activationMaintenanceInterval)})
-	}
-	exec.Register("activation_maintenance", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.RunActivationMaintenance(ctx); err != nil {
-			return err
-		}
-		return enqueueActivationMaintenance()
-	})
-	_ = enqueueActivationMaintenance()
-	retentionInterval := 24 * time.Hour
-	if v := os.Getenv("SEAN_RETENTION_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			retentionInterval = d
-		}
-	}
-	enqueueRetention := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "retention", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(retentionInterval)})
-	}
-	exec.Register("retention", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.RunRetention(ctx); err != nil {
-			return err
-		}
-		return enqueueRetention()
-	})
-	_ = enqueueRetention()
-	expireInterval := time.Hour
-	if v := os.Getenv("SEAN_EXPIRE_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			expireInterval = d
-		}
-	}
-	enqueueExpire := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "expire_knowledge", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(expireInterval)})
-	}
-	exec.Register("expire_knowledge", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.ExpireKnowledge(ctx); err != nil {
-			return err
-		}
-		return enqueueExpire()
-	})
-	_ = enqueueExpire()
-	wikiReconcileInterval := time.Hour
-	if v := os.Getenv("SEAN_WIKI_RECONCILE_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			wikiReconcileInterval = d
-		}
-	}
-	enqueueWikiReconcile := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "wiki_reconcile", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(wikiReconcileInterval)})
-	}
-	exec.Register("wiki_reconcile", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.ReconcileWiki(ctx); err != nil {
-			return err
-		}
-		return enqueueWikiReconcile()
-	})
-	_ = enqueueWikiReconcile()
-	enqueueBackup := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "backup", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(svc.EffectiveBackupInterval(ctx))})
-	}
-	exec.Register("backup", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.RunScheduledBackup(ctx); err != nil {
-			return err
-		}
-		return enqueueBackup()
-	})
-	_ = enqueueBackup()
-	enqueueAlert := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "alert_eval", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(svc.EffectiveAlertInterval(ctx))})
-	}
-	exec.Register("alert_eval", func(ctx context.Context, payload json.RawMessage) error {
-		if err := svc.RunAlertEvaluation(ctx, "system"); err != nil {
-			return err
-		}
-		return enqueueAlert()
-	})
-	_ = enqueueAlert()
-	enqueueWikiMaintenance := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "wiki_maintenance", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(svc.WikiMaintenancePollInterval(ctx))})
-	}
-	exec.Register("wiki_maintenance", func(ctx context.Context, payload json.RawMessage) error {
-		if _, err := svc.RunWikiMaintenance(ctx); err != nil {
-			return err
-		}
-		return enqueueWikiMaintenance()
-	})
-	_ = enqueueWikiMaintenance()
 	exec.Start(ctx)
 	defer exec.Stop()
 
@@ -382,6 +240,181 @@ func run() error {
 		}
 		return err
 	}
+}
+
+// schedulerBootstrapHooks lets tests observe the scheduler startup sequence
+// without changing production behavior (Stage is nil in production).
+type schedulerBootstrapHooks struct {
+	Stage func(stage string)
+}
+
+func (h schedulerBootstrapHooks) step(stage string) {
+	if h.Stage != nil {
+		h.Stage(stage)
+	}
+}
+
+// setupScheduler wires the scheduler store, registrations, one-time legacy
+// migration and executor in the order required by the storage-growth design:
+//
+//	NewStore (tables/columns/normal indexes)
+//	-> register oneshot + periodic jobs
+//	-> ConsolidateLegacyPeriodic
+//	-> EnsurePeriodic
+//	-> EnsurePeriodicConstraint (partial unique index last)
+//
+// Execution starts only after this returns; main calls exec.Start(ctx).
+func setupScheduler(ctx context.Context, st *store.Store, svc *service.Service, hooks schedulerBootstrapHooks) (*scheduler.Executor, error) {
+	jobs, err := scheduler.NewStore(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	hooks.step("store_ready")
+	svc.AttachScheduler(jobs)
+
+	cfg := scheduler.ConfigFromEnv()
+	// Both knobs are read at runtime: the run-history switch on every claim
+	// and periodic failure callbacks for audit/alert consumption.
+	cfg.RunHistoryEnabled = func(ctx context.Context) bool {
+		ops, err := svc.LoadOperationsConfig(ctx)
+		if err != nil {
+			return true
+		}
+		return ops.SchedulerRunHistoryEnabled
+	}
+	cfg.OnPeriodicFailure = func(ctx context.Context, job scheduler.Job, cause error) {
+		if err := svc.RecordSchedulerPeriodicFailure(ctx, job, cause); err != nil {
+			log.Printf("scheduler: record periodic failure for %s: %v", job.ID, err)
+		}
+	}
+	exec := scheduler.NewExecutor(jobs, cfg)
+	exec.Register("source_import", func(ctx context.Context, payload json.RawMessage) error {
+		var p service.ImportJobPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return err
+		}
+		return svc.ProcessImportJob(ctx, p.JobID)
+	})
+	exec.Register("distillation", func(ctx context.Context, payload json.RawMessage) error {
+		var p service.DistillTaskPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return err
+		}
+		return svc.ProcessDistillationTask(ctx, p.TaskID)
+	})
+	registerPeriodicJobs(exec, svc)
+	hooks.step("periodic_registered")
+
+	now := time.Now().UTC()
+	ops, err := svc.LoadOperationsConfig(ctx)
+	if err != nil {
+		ops = service.DefaultOperationsConfig()
+	}
+	retentionDays := ops.SchedulerRetentionDays
+	if retentionDays <= 0 {
+		retentionDays = service.DefaultOperationsConfig().SchedulerRetentionDays
+	}
+	terminalBefore := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	cleanupRes, err := jobs.ConsolidateLegacyPeriodic(ctx, exec.PeriodicTypes(), now, scheduler.WithTerminalBefore(terminalBefore))
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: consolidate legacy periodic jobs: %w", err)
+	}
+	hooks.step("legacy_consolidated")
+	if _, err := jobs.EnsurePeriodic(ctx, exec.PeriodicTypes(), now); err != nil {
+		return nil, fmt.Errorf("scheduler: ensure periodic jobs: %w", err)
+	}
+	hooks.step("periodic_ensured")
+	if err := jobs.EnsurePeriodicConstraint(ctx); err != nil {
+		return nil, fmt.Errorf("scheduler: ensure periodic constraint: %w", err)
+	}
+	hooks.step("constraint_ensured")
+	if err := svc.RecordSchedulerLegacyCleanup(ctx, cleanupRes); err != nil {
+		log.Printf("scheduler: record legacy cleanup audit: %v", err)
+	}
+	if cleanupRes.DeletedLegacyRows > 0 || cleanupRes.PrunedTerminalRows > 0 || cleanupRes.CreatedPeriodicRows > 0 {
+		log.Printf("scheduler: legacy cleanup deleted=%d periodic_created=%d periodic_kept=%d terminal_pruned=%d",
+			cleanupRes.DeletedLegacyRows, cleanupRes.CreatedPeriodicRows, cleanupRes.KeptPeriodicRows, cleanupRes.PrunedTerminalRows)
+	}
+	hooks.step("ready")
+	return exec, nil
+}
+
+// registerPeriodicJobs registers the 9 existing periodic job types with their
+// handlers and runtime interval readers. New periodic types (for example
+// lance_maintenance) are added by registering another PeriodicSpec; EnsurePeriodic
+// and ConsolidateLegacyPeriodic derive their type list from this registry.
+func registerPeriodicJobs(exec *scheduler.Executor, svc *service.Service) {
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "reconcile",
+		Interval: svc.EffectiveReconcileInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.ReconcileIndex(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "promote_observations",
+		Interval: svc.EffectivePromoteInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.PromoteObservations(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "activation_maintenance",
+		Interval: svc.EffectiveActivationMaintenanceInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.RunActivationMaintenance(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "retention",
+		Interval: svc.EffectiveRetentionInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.RunRetention(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "expire_knowledge",
+		Interval: svc.EffectiveExpireInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.ExpireKnowledge(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "wiki_reconcile",
+		Interval: svc.EffectiveWikiReconcileInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.ReconcileWiki(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "backup",
+		Interval: svc.EffectiveBackupInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.RunScheduledBackup(ctx)
+			return err
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "alert_eval",
+		Interval: svc.EffectiveAlertInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			return svc.RunAlertEvaluation(ctx, "system")
+		},
+	})
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "wiki_maintenance",
+		Interval: svc.WikiMaintenancePollInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			_, err := svc.RunWikiMaintenance(ctx)
+			return err
+		},
+	})
 }
 
 // startUpdateChecker schedules the startup + periodic update check from the

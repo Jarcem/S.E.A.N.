@@ -49,6 +49,63 @@ func (s *Service) EffectiveAlertInterval(ctx context.Context) time.Duration {
 	return 30 * time.Second
 }
 
+// EffectiveReconcileInterval returns the scheduler cadence for the periodic
+// index reconcile job. SEAN_RECONCILE_INTERVAL remains the deployment override
+// (default 5 minutes); the interval is re-read on every completion so it can be
+// changed without a restart.
+func (s *Service) EffectiveReconcileInterval(ctx context.Context) time.Duration {
+	if d, ok := envDuration("SEAN_RECONCILE_INTERVAL"); ok {
+		return d
+	}
+	return 5 * time.Minute
+}
+
+// EffectivePromoteInterval returns the scheduler cadence for promoting observed
+// knowledge. SEAN_PROMOTE_INTERVAL overrides the default of 1 minute.
+func (s *Service) EffectivePromoteInterval(ctx context.Context) time.Duration {
+	if d, ok := envDuration("SEAN_PROMOTE_INTERVAL"); ok {
+		return d
+	}
+	return time.Minute
+}
+
+// EffectiveActivationMaintenanceInterval returns the scheduler cadence for
+// activation maintenance. SEAN_ACTIVATION_MAINTENANCE_INTERVAL overrides the
+// default of 1 hour.
+func (s *Service) EffectiveActivationMaintenanceInterval(ctx context.Context) time.Duration {
+	if d, ok := envDuration("SEAN_ACTIVATION_MAINTENANCE_INTERVAL"); ok {
+		return d
+	}
+	return time.Hour
+}
+
+// EffectiveRetentionInterval returns the scheduler cadence for the retention
+// cleanup job. SEAN_RETENTION_INTERVAL overrides the default of 24 hours.
+func (s *Service) EffectiveRetentionInterval(ctx context.Context) time.Duration {
+	if d, ok := envDuration("SEAN_RETENTION_INTERVAL"); ok {
+		return d
+	}
+	return 24 * time.Hour
+}
+
+// EffectiveExpireInterval returns the scheduler cadence for knowledge expiry.
+// SEAN_EXPIRE_INTERVAL overrides the default of 1 hour.
+func (s *Service) EffectiveExpireInterval(ctx context.Context) time.Duration {
+	if d, ok := envDuration("SEAN_EXPIRE_INTERVAL"); ok {
+		return d
+	}
+	return time.Hour
+}
+
+// EffectiveWikiReconcileInterval returns the scheduler cadence for wiki
+// reconciliation. SEAN_WIKI_RECONCILE_INTERVAL overrides the default of 1 hour.
+func (s *Service) EffectiveWikiReconcileInterval(ctx context.Context) time.Duration {
+	if d, ok := envDuration("SEAN_WIKI_RECONCILE_INTERVAL"); ok {
+		return d
+	}
+	return time.Hour
+}
+
 // RescheduleOperationsJobs updates pending backup/alert_eval jobs after
 // operations config is saved so changed intervals take effect immediately
 // (without waiting for the previous schedule or a restart). Running jobs keep

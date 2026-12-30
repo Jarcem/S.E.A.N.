@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -37,17 +39,22 @@ func (s Status) Valid() bool {
 func (s Status) Terminal() bool { return s == StatusDone || s == StatusFailed }
 
 // Job is a unit of scheduled work. Payload is the raw JSON handed to the
-// registered handler.
+// registered handler. Kind is "oneshot" for random-ID retryable work and
+// "periodic" for singleton periodic rows (ID periodic:<type>). RunToken and
+// LeaseUntil identify the single active execution of a running job.
 type Job struct {
-	ID        string          `json:"id"`
-	Type      string          `json:"type"`
-	Payload   json.RawMessage `json:"payload"`
-	Status    Status          `json:"status"`
-	Attempt   int             `json:"attempt"`
-	LastError string          `json:"last_error,omitempty"`
-	NextRunAt time.Time       `json:"next_run_at"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	ID         string          `json:"id"`
+	Type       string          `json:"type"`
+	Payload    json.RawMessage `json:"payload"`
+	Status     Status          `json:"status"`
+	Attempt    int             `json:"attempt"`
+	LastError  string          `json:"last_error,omitempty"`
+	NextRunAt  time.Time       `json:"next_run_at"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	Kind       string          `json:"kind,omitempty"`
+	RunToken   string          `json:"run_token,omitempty"`
+	LeaseUntil *time.Time      `json:"lease_until,omitempty"`
 }
 
 // HandlerFunc executes one attempt of a job and returns an error to trigger
@@ -60,6 +67,8 @@ type Config struct {
 	// MaxAttempts is the maximum number of handler executions before a job is
 	// marked failed. Default 5. A handler error implementing AttemptBudget can
 	// override this limit for that job (for example distillation retries).
+	// For periodic jobs MaxAttempts is the per-cycle retry budget: exhausting
+	// it keeps the job alive until its next interval instead of failing.
 	MaxAttempts int
 	// BaseBackoff is the delay after the first failed attempt. It doubles on
 	// each subsequent failure up to MaxBackoff. Default 1s.
@@ -68,11 +77,20 @@ type Config struct {
 	MaxBackoff time.Duration
 	// ScanInterval is how often the executor polls for runnable jobs. Default 1s.
 	ScanInterval time.Duration
-	// StaleRunningAfter is how long a job may remain running before it is
-	// requeued as pending after an abrupt process exit. Default 30s.
+	// StaleRunningAfter is the lease TTL for a running job: Claim sets
+	// lease_until = now + StaleRunningAfter and the executor renews the lease
+	// every StaleRunningAfter/3 while the handler runs. Default 30s.
 	StaleRunningAfter time.Duration
 	// Now returns the current time; injectable for tests. Defaults to time.Now.
 	Now func() time.Time
+	// RunHistoryEnabled is read at every claim to decide whether scheduler_run
+	// rows are recorded. Nil defaults to true.
+	RunHistoryEnabled func(ctx context.Context) bool
+	// OnPeriodicFailure is invoked after a periodic job exhausts its retry
+	// budget for the current cycle and is kept alive until the next interval.
+	// The callback receives the persisted final job state (pending, attempt
+	// reset, last_error retained, next_run_at at the next cycle) and the cause.
+	OnPeriodicFailure func(ctx context.Context, job Job, cause error)
 }
 
 // Executor scans for runnable jobs on an interval and drives them through
@@ -81,6 +99,9 @@ type Executor struct {
 	store    *Store
 	cfg      Config
 	handlers map[string]HandlerFunc
+	periodic map[string]PeriodicSpec
+	// periodicOrder keeps registration order for reproducible startup migration.
+	periodicOrder []string
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -96,12 +117,14 @@ func NewExecutor(st *Store, cfg Config) *Executor {
 		store:    st,
 		cfg:      cfg.withDefaults(),
 		handlers: map[string]HandlerFunc{},
+		periodic: map[string]PeriodicSpec{},
 		Log:      log.New(io.Discard, "", 0),
 	}
 }
 
 // Register associates a handler with a job type. Registering a nil handler is
-// a no-op; a job whose type has no handler is marked failed without retry.
+// a no-op; a job whose type has no handler is marked failed without retry
+// (oneshot) or kept alive for its next cycle (periodic).
 func (e *Executor) Register(jobType string, h HandlerFunc) {
 	if h == nil {
 		return
@@ -115,6 +138,14 @@ func (e *Executor) logf(format string, args ...any) {
 	if e.Log != nil {
 		e.Log.Printf(format, args...)
 	}
+}
+
+func (e *Executor) claimOptions(ctx context.Context) ClaimOptions {
+	record := true
+	if e.cfg.RunHistoryEnabled != nil {
+		record = e.cfg.RunHistoryEnabled(ctx)
+	}
+	return ClaimOptions{LeaseTTL: e.cfg.StaleRunningAfter, RecordHistory: record}
 }
 
 // ProcessOnce performs a single scan: it lists pending jobs whose next_run_at
@@ -131,9 +162,17 @@ func (e *Executor) ProcessOnce(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		claimed, ok, err := e.store.Claim(ctx, job.ID, now)
+		// Lease arithmetic starts at claim time (not scan start): a slow batch
+		// must not shorten the lease of a job claimed later in the scan.
+		claimNow := e.now()
+		claimed, ok, err := e.store.ClaimWithOptions(ctx, job.ID, claimNow, e.claimOptions(ctx))
 		if err != nil {
-			return ran, err
+			if !ok {
+				return ran, err
+			}
+			// Claim succeeded but recording run history failed; the job is
+			// already running, so execute it and surface the error via logs.
+			e.logf("scheduler: claim %s: %v", job.ID, err)
 		}
 		if !ok {
 			continue
@@ -144,19 +183,109 @@ func (e *Executor) ProcessOnce(ctx context.Context) (int, error) {
 	return ran, nil
 }
 
-func (e *Executor) runOne(ctx context.Context, job Job) {
-	h, ok := e.handlers[job.Type]
-	if !ok {
-		_ = e.store.MarkFailed(ctx, job.ID, "scheduler: no handler registered for job type "+job.Type)
-		return
+// invokeHandler runs the handler while a heartbeat renews the job's lease
+// every StaleRunningAfter/3. Panics are recovered and converted into an error
+// so both oneshot retries and periodic keepalive handle them uniformly.
+func (e *Executor) invokeHandler(ctx context.Context, job Job, h HandlerFunc) (err error) {
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	if job.RunToken != "" && e.cfg.StaleRunningAfter > 0 {
+		interval := e.cfg.StaleRunningAfter / 3
+		if interval <= 0 {
+			interval = time.Millisecond
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					now := e.now()
+					ok, rerr := e.store.RenewLease(ctx, job.ID, job.RunToken, now.Add(e.cfg.StaleRunningAfter), now)
+					if rerr != nil {
+						e.logf("scheduler: heartbeat %s: %v", job.ID, rerr)
+						continue
+					}
+					if !ok {
+						// The attempt lost its lease (reclaimed or superseded);
+						// stop renewing rather than fighting recovery.
+						return
+					}
+				}
+			}
+		}()
 	}
-	err := h(ctx, job.Payload)
+	defer func() {
+		close(stop)
+		wg.Wait()
+	}()
+	defer func() {
+		if r := recover(); r != nil {
+			e.logf("scheduler: panic in %s job %s: %v\n%s", job.Type, job.ID, r, debug.Stack())
+			err = fmt.Errorf("scheduler: panic in job %s (%s): %v", job.ID, job.Type, r)
+		}
+	}()
+	return h(ctx, job.Payload)
+}
+
+func (e *Executor) runOne(ctx context.Context, job Job) {
+	periodic := job.Kind == KindPeriodic
+	h, hasHandler := e.handlers[job.Type]
+	var err error
+	if !hasHandler {
+		err = fmt.Errorf("scheduler: no handler registered for job type %s", job.Type)
+	} else {
+		err = e.invokeHandler(ctx, job, h)
+	}
+	now := e.now()
+
 	if err == nil {
-		if derr := e.store.MarkDone(ctx, job.ID); derr != nil {
-			e.logf("scheduler: mark done %s: %v", job.ID, derr)
+		if periodic {
+			next := now.Add(e.periodicInterval(ctx, job.Type))
+			ok, uerr := e.store.CompletePeriodicForRun(ctx, job.ID, job.RunToken, next, now)
+			if uerr != nil {
+				e.logf("scheduler: complete periodic %s: %v", job.ID, uerr)
+			} else if !ok {
+				// Reclaimed/replaced by another attempt: ignore the late write.
+				e.logf("scheduler: periodic completion ignored for %s (stale run token)", job.ID)
+				return
+			}
+			return
+		}
+		ok, uerr := e.store.MarkDoneForRun(ctx, job.ID, job.RunToken, now)
+		if uerr != nil {
+			e.logf("scheduler: mark done %s: %v", job.ID, uerr)
+		} else if !ok {
+			e.logf("scheduler: completion ignored for %s (stale run token)", job.ID)
+			return
 		}
 		return
 	}
+
+	// A periodic row whose type has no handler must still never become
+	// terminal: keep it alive until its next cycle.
+	if periodic && !hasHandler {
+		e.keepPeriodicAlive(ctx, job, err, now)
+		return
+	}
+	if !hasHandler {
+		// Oneshot jobs without a handler fail immediately, as before.
+		ok, ferr := e.store.MarkFailedForRun(ctx, job.ID, job.RunToken, err.Error(), now)
+		if ferr != nil {
+			e.logf("scheduler: mark failed %s: %v", job.ID, ferr)
+		} else if !ok {
+			e.logf("scheduler: failure ignored for %s (stale run token)", job.ID)
+			return
+		}
+		return
+	}
+
 	// A deferred error asks for a soft retry: put the job back to pending after
 	// the requested delay and refund the attempt charged by Claim, so waiting
 	// for an external condition (for example a busy lease) never consumes the
@@ -165,12 +294,17 @@ func (e *Executor) runOne(ctx context.Context, job Job) {
 		if after <= 0 {
 			after = e.cfg.BaseBackoff
 		}
-		next := e.now().Add(after)
-		if _, rerr := e.store.RescheduleSoft(ctx, job.ID, next, err.Error()); rerr != nil {
+		next := now.Add(after)
+		casOK, rerr := e.store.RescheduleSoftForRun(ctx, job.ID, job.RunToken, next, err.Error(), now)
+		if rerr != nil {
 			e.logf("scheduler: soft reschedule %s: %v", job.ID, rerr)
+		} else if !casOK {
+			e.logf("scheduler: soft reschedule ignored for %s (stale run token)", job.ID)
+			return
 		}
 		return
 	}
+
 	maxAttempts := e.cfg.MaxAttempts
 	var budget AttemptBudget
 	if errors.As(err, &budget) {
@@ -178,15 +312,68 @@ func (e *Executor) runOne(ctx context.Context, job Job) {
 			maxAttempts = n
 		}
 	}
-	if job.Attempt >= maxAttempts {
-		if ferr := e.store.MarkFailed(ctx, job.ID, err.Error()); ferr != nil {
-			e.logf("scheduler: mark failed %s: %v", job.ID, ferr)
+	exhausted := job.Attempt >= maxAttempts
+
+	if periodic {
+		if exhausted {
+			e.keepPeriodicAlive(ctx, job, err, now)
+			return
+		}
+		next := now.Add(e.cfg.delay(job.Attempt))
+		casOK, rerr := e.store.RescheduleForRun(ctx, job.ID, job.RunToken, next, err.Error(), now)
+		if rerr != nil {
+			e.logf("scheduler: reschedule periodic %s: %v", job.ID, rerr)
+		} else if !casOK {
+			e.logf("scheduler: periodic reschedule ignored for %s (stale run token)", job.ID)
+			return
 		}
 		return
 	}
-	next := e.now().Add(e.cfg.delay(job.Attempt))
-	if _, rerr := e.store.Reschedule(ctx, job.ID, next, err.Error()); rerr != nil {
+
+	if exhausted {
+		casOK, ferr := e.store.MarkFailedForRun(ctx, job.ID, job.RunToken, err.Error(), now)
+		if ferr != nil {
+			e.logf("scheduler: mark failed %s: %v", job.ID, ferr)
+		} else if !casOK {
+			e.logf("scheduler: failure ignored for %s (stale run token)", job.ID)
+			return
+		}
+		return
+	}
+	next := now.Add(e.cfg.delay(job.Attempt))
+	casOK, rerr := e.store.RescheduleForRun(ctx, job.ID, job.RunToken, next, err.Error(), now)
+	if rerr != nil {
 		e.logf("scheduler: reschedule %s: %v", job.ID, rerr)
+	} else if !casOK {
+		e.logf("scheduler: reschedule ignored for %s (stale run token)", job.ID)
+		return
+	}
+}
+
+// keepPeriodicAlive resets an exhausted periodic job to pending for its next
+// cycle, retains last_error, records the failed run and invokes the audit/alert
+// callback. The job row never enters done/failed.
+func (e *Executor) keepPeriodicAlive(ctx context.Context, job Job, cause error, now time.Time) {
+	next := now.Add(e.periodicInterval(ctx, job.Type))
+	ok, kerr := e.store.KeepPeriodicForRun(ctx, job.ID, job.RunToken, next, cause.Error(), now)
+	if kerr != nil {
+		e.logf("scheduler: keep periodic %s alive: %v", job.ID, kerr)
+		return
+	}
+	if !ok {
+		e.logf("scheduler: periodic keepalive ignored for %s (stale run token)", job.ID)
+		return
+	}
+	final := job
+	final.Status = StatusPending
+	final.Attempt = 0
+	final.LastError = cause.Error()
+	final.NextRunAt = next
+	final.RunToken = ""
+	final.LeaseUntil = nil
+	final.UpdatedAt = now
+	if e.cfg.OnPeriodicFailure != nil {
+		e.cfg.OnPeriodicFailure(ctx, final, cause)
 	}
 }
 

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"os"
 	"strconv"
 	"time"
@@ -38,6 +39,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.RunHistoryEnabled == nil {
+		c.RunHistoryEnabled = func(context.Context) bool { return true }
 	}
 	return c
 }

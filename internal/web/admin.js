@@ -721,6 +721,9 @@
     resetModelConfigForm();
     resetStorageConfigForm();
     syncScopeIdState();
+    if (window.SeanConfigUI && typeof window.SeanConfigUI.reset === 'function') {
+      window.SeanConfigUI.reset();
+    }
     if ($('review-status')) $('review-status').value = 'open';
 
     ['monitor-refresh', 'sources-refresh', 'keys-refresh', 'acls-refresh', 'knowledge-refresh', 'content-refresh', 'review-refresh', 'audit-refresh',
@@ -2970,6 +2973,15 @@
   // ===========================================================================
   // 配置：MVP 参数
   // ===========================================================================
+  // 管理台布局改版：通知配置页状态机完成加载 / 保存（未加载新模块时静默忽略）。
+  function notifyConfigState(kind, formId) {
+    try {
+      if (window.SeanConfigUI && typeof window.SeanConfigUI[kind] === 'function') {
+        window.SeanConfigUI[kind](formId);
+      }
+    } catch (e) { /* 配置页增强不应影响现有保存流程 */ }
+  }
+
   function hasMvpKeys(obj) {
     if (!isObj(obj)) return false;
     for (var i = 0; i < MVP_FIELDS.length; i++) {
@@ -3023,6 +3035,7 @@
       var known = hasMvpKeys(cfg);
       if ($('mvp-note')) $('mvp-note').textContent = known ? '' : '响应中未识别到 MVP 配置字段，请检查服务端 /api/config/mvp 返回。';
       state.loaded.mvp = known;
+      if (known) notifyConfigState('markLoaded', 'mvp-form');
       return known;
     } catch (err) {
       if (epoch !== authEpoch || (err && err.status === 401)) return false;
@@ -3159,6 +3172,7 @@
         state.mvpRaw = res;
         populateMvp(cfg);
         if ($('mvp-note')) $('mvp-note').textContent = (cfg.version !== undefined ? '已保存 · 版本 v' + s(cfg.version) : '已保存');
+        notifyConfigState('markSaved', 'mvp-form');
       }
     } catch (err) {
       if (epoch === authEpoch && err && err.status !== 401) showFormError('mvp-error', '保存失败：' + ((err && err.message) || '未知错误'));
@@ -3287,6 +3301,7 @@
       state.activation = cfg;
       if ($('activation-note')) $('activation-note').textContent = activationMetaText(cfg);
       state.loaded.activation = true;
+      notifyConfigState('markLoaded', 'activation-form');
       return true;
     } catch (err) {
       if (epoch !== authEpoch || (err && err.status === 401)) return false;
@@ -3364,6 +3379,7 @@
         if ($('activation-note')) $('activation-note').textContent = activationMetaText(cfg);
       }
       if ($('activation-note') && activationMetaText(cfg) === '') $('activation-note').textContent = '已保存 · scope ' + scopeType + (scopeId ? ':' + scopeId : '');
+      notifyConfigState('markSaved', 'activation-form');
     } catch (err) {
       if (epoch === authEpoch && err && err.status !== 401) showFormError('activation-error', '保存失败：' + ((err && err.message) || '未知错误'));
     } finally {
@@ -3481,6 +3497,7 @@
       populateModelConfig(data);
       if ($('model-note')) $('model-note').textContent = '';
       state.loaded.models = true;
+      notifyConfigState('markLoaded', 'model-form');
       return true;
     } catch (err) {
       if (epoch !== authEpoch || (err && err.status === 401)) return false;
@@ -3573,6 +3590,7 @@
       if (epoch !== authEpoch) return;
       var saved = isObj(res) ? res : null;
       if (saved) { state.modelConfig = saved; populateModelConfig(saved); }
+      notifyConfigState('markSaved', 'model-form');
       var restart = !!(saved && saved.restart_required === true);
       var auto = restart && saved && saved.auto_restart === true;
       if (auto) {
@@ -3709,6 +3727,7 @@
       populateStorageConfig(data);
       if ($('storage-note')) $('storage-note').textContent = '';
       state.loaded.storage = true;
+      notifyConfigState('markLoaded', 'storage-form');
       return true;
     } catch (err) {
       if (epoch !== authEpoch || (err && err.status === 401)) return false;
@@ -3756,6 +3775,7 @@
       var res = await api('/api/config/storage', { method: 'POST', json: payload });
       if (epoch !== authEpoch) return;
       if (isObj(res)) populateStorageConfig(res);
+      notifyConfigState('markSaved', 'storage-form');
       var restart = !!(isObj(res) && res.restart_required === true);
       var auto = restart && isObj(res) && res.auto_restart === true;
       if (auto) {
@@ -3807,6 +3827,7 @@
       var data = await api(g.path);
       populateDesignGroup(name, data);
       if ($(g.noteId)) $(g.noteId).textContent = '已读取';
+      notifyConfigState('markLoaded', g.form);
       return true;
     } catch (err) {
       if (err && err.status === 401) return false;
@@ -3888,6 +3909,7 @@
       if (epoch !== authEpoch) return;
       populateDesignGroup(name, res);
       if ($(g.noteId)) $(g.noteId).textContent = '已保存';
+      notifyConfigState('markSaved', g.form);
       toast(g.label + '已保存。', 'success');
     } catch (err) {
       if (epoch === authEpoch && err && err.status !== 401) showFormError(g.errorId, '保存失败：' + ((err && err.message) || '未知错误'));
@@ -3966,6 +3988,7 @@
       }
       fillWikiPlanForm(chosen);
       if ($('wiki-plan-note')) $('wiki-plan-note').textContent = '已读取 ' + state.wikiPlans.length + ' 个计划';
+      notifyConfigState('markLoaded', 'wiki-plan-form');
       return true;
     } catch (err) {
       if (err && err.status === 401) return false;
@@ -4009,6 +4032,7 @@
       renderWikiPlans();
       if ($('wiki-plan-pick')) $('wiki-plan-pick').value = domain;
       if ($('wiki-plan-note')) $('wiki-plan-note').textContent = '已保存';
+      notifyConfigState('markSaved', 'wiki-plan-form');
       toast('Wiki 维护计划已保存。', 'success');
     } catch (err) {
       if (epoch === authEpoch && err && err.status !== 401) showFormError('wiki-plan-error', '保存失败：' + ((err && err.message) || '未知错误'));
@@ -4027,6 +4051,7 @@
       renderWikiPlans();
       fillWikiPlanForm(null);
       if ($('wiki-plan-pick')) $('wiki-plan-pick').value = '';
+      notifyConfigState('markSaved', 'wiki-plan-form');
       toast('Wiki 维护计划已删除。', 'success');
     } catch (err) {
       if (err && err.status !== 401) showFormError('wiki-plan-error', '删除失败：' + ((err && err.message) || '未知错误'));
@@ -5536,6 +5561,18 @@
       renderLoadError(root, '运行监控响应为空或格式无法识别。', function () { loadMonitor(); });
       return;
     }
+    // 管理台布局改版：监控页由 admin-monitor.js 渲染（无该模块时保留旧渲染兜底）。
+    if (window.SeanMonitorUI && typeof window.SeanMonitorUI.render === 'function') {
+      root.setAttribute('aria-busy', 'false');
+      window.SeanMonitorUI.render(root, m, {
+        systemStatus: state.systemStatus || null,
+        monitorError: state.monitorError || '',
+        reloadMonitor: function () { loadMonitor(); },
+        api: api,
+        toast: toast
+      });
+      return;
+    }
     var kpiSection = el('section', { class: 'card', id: 'monitor-metrics', 'aria-label': '关键指标' },
       el('div', { class: 'card-head' },
         el('h2', null, '关键指标'),
@@ -5762,11 +5799,39 @@
     fillHostMarkers();
     bindEvents();
     bindGuideJumps();
+    if (window.SeanConfigUI && typeof window.SeanConfigUI.init === 'function') {
+      window.SeanConfigUI.init();
+    }
     fillAclSelect($('import-acl'));
     fillAclSelect($('key-acl'));
     syncScopeIdState();
     checkSession();
   }
+
+  // 供新的监控 / 配置前端模块复用现有 API 与工具（不暴露任何密钥或内部状态写入能力）。
+  window.SeanAdmin = {
+    $: $,
+    s: s,
+    isObj: isObj,
+    pick: pick,
+    hasOwn: hasOwn,
+    el: el,
+    badge: badge,
+    statusBadge: statusBadge,
+    safeLink: safeLink,
+    formatTime: formatTime,
+    formatBytes: formatBytes,
+    formatConfidence: formatConfidence,
+    prettyJson: prettyJson,
+    emptyBox: emptyBox,
+    errorBox: errorBox,
+    api: api,
+    toast: toast,
+    activateTab: activateTab,
+    loadMonitor: loadMonitor,
+    loadConfigTab: loadConfigTab,
+    getState: function () { return state; }
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

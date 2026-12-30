@@ -147,3 +147,107 @@ func TestAdminStorageGovernanceWired(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminConsoleRedesignWired guards the 2026-12-31 admin console layout
+// redesign: the monitor is rendered by admin-monitor.js (12 KPIs, 8 quality
+// rings, storage/gate cards, full-width recent runs and error-citation review),
+// and the configuration page is reorganized by admin-config.js into 5 tabs
+// with search, dirty tracking, tooltips and unsaved-change guards while keeping
+// the 13 existing forms and their handlers untouched.
+func TestAdminConsoleRedesignWired(t *testing.T) {
+	html := readAsset(t, "admin.html")
+	js := readAsset(t, "admin.js")
+	monitor := readAsset(t, "admin-monitor.js")
+	config := readAsset(t, "admin-config.js")
+	consoleCSS := readAsset(t, "admin-console.css")
+	configCSS := readAsset(t, "admin-config.css")
+
+	// The shell must load the redesign modules before admin.js and never use
+	// inline style attributes (CSP style-src 'self').
+	for _, asset := range []string{
+		`href="./admin-console.css"`, `href="./admin-config.css"`,
+		`src="./admin-monitor.js"`, `src="./admin-config.js"`, `src="./admin.js"`,
+		`class="icon-sprite"`, `id="monitor-head-pill"`,
+	} {
+		if !strings.Contains(html, asset) {
+			t.Errorf("admin.html missing redesign asset/hook %q", asset)
+		}
+	}
+	if strings.Contains(html, `style="`) {
+		t.Error("admin.html must not contain inline style attributes under CSP style-src 'self'")
+	}
+	monitorAt := strings.Index(html, `src="./admin-monitor.js"`)
+	configAt := strings.Index(html, `src="./admin-config.js"`)
+	adminAt := strings.Index(html, `src="./admin.js"`)
+	if monitorAt == -1 || configAt == -1 || adminAt == -1 || !(monitorAt < adminAt && configAt < adminAt) {
+		t.Error("admin-monitor.js and admin-config.js must load before admin.js")
+	}
+
+	// admin.js delegates monitor rendering and wires the config state machine
+	// and save/load hooks. The admin page still derives data from the existing
+	// endpoints; no new backend API is introduced.
+	for _, needle := range []string{
+		"window.SeanMonitorUI.render(root, m, {",
+		"window.SeanConfigUI.init()",
+		"window.SeanConfigUI.reset()",
+		"notifyConfigState('markLoaded', 'mvp-form')",
+		"notifyConfigState('markSaved', 'mvp-form')",
+		"notifyConfigState('markSaved', 'model-form')",
+		"notifyConfigState('markSaved', 'wiki-plan-form')",
+		"window.SeanAdmin = {",
+	} {
+		if !strings.Contains(js, needle) {
+			t.Errorf("admin.js missing redesign integration hook %q", needle)
+		}
+	}
+
+	// Monitor module: new layout sections and preserved review form.
+	for _, needle := range []string{
+		"window.SeanMonitorUI = { render: render }",
+		"id: 'monitor-status'", "id: 'monitor-metrics'", "id: 'monitor-quality'",
+		"id: 'monitor-storage'", "id: 'monitor-gate'", "id: 'monitor-knowledge'",
+		"id: 'monitor-queue'", "id: 'monitor-feedback'", "id: 'monitor-usage'",
+		"id: 'monitor-activation'", "id: 'monitor-reconcile'", "id: 'monitor-runs'",
+		"id: 'monitor-traces'", "id: 'monitor-audit'",
+		"12 项", "mon-tip", "mon-ring", "buildRuns", "RUNS_DEFAULT",
+		"error-citation-form", "/api/admin/error-citation/reviews",
+		"data-config-tab", "data-details-key",
+	} {
+		if !strings.Contains(monitor, needle) {
+			t.Errorf("admin-monitor.js missing redesign hook %q", needle)
+		}
+	}
+
+	// Config module: tabs, search, dirty state, tooltips and guards.
+	for _, needle := range []string{
+		"window.SeanConfigUI = {", "role", "aria-selected", "cfg-tab",
+		"id: 'search'", "id: 'models'", "id: 'governance'", "id: 'feedback'", "id: 'operations'",
+		"cfg-field-grid", "cfg-group", "cfg-tip", "config-search",
+		"cfg-floating-dirty", "cfg-save-state", "beforeunload",
+		"sessionStorage", "markSaved", "markLoaded", "gotoConfigTab",
+	} {
+		if !strings.Contains(config, needle) {
+			t.Errorf("admin-config.js missing redesign hook %q", needle)
+		}
+	}
+
+	for _, needle := range []string{"#panel-monitor", ".mon-kpi", ".mon-ring", "@media", "prefers-reduced-motion"} {
+		if !strings.Contains(consoleCSS, needle) {
+			t.Errorf("admin-console.css missing style hook %q", needle)
+		}
+	}
+	for _, needle := range []string{"#panel-config", ".cfg-tab", ".cfg-card", ".cfg-field-grid", ".cfg-tip-pop", ".cfg-floating-dirty", "@media", "prefers-reduced-motion"} {
+		if !strings.Contains(configCSS, needle) {
+			t.Errorf("admin-config.css missing style hook %q", needle)
+		}
+	}
+}
+
+func readAsset(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := Assets.ReadFile(name)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(raw)
+}

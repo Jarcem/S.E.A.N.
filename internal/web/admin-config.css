@@ -1,0 +1,1048 @@
+/*
+ * SEAN 管理台 · 配置页布局改版
+ * 所有选择器均限定在 #panel-config 下；复用 admin.css 的变量与原子样式。
+ * CSP style-src 'self'：不依赖内联 style 属性；JS 仅设置 CSS 自定义属性与 tooltip 坐标。
+ */
+
+#panel-config {
+  --cfg-amber: #d97706;
+  --cfg-amber-soft: #fffbeb;
+  --cfg-amber-border: #fcd34d;
+  --cfg-card-radius: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#panel-config > .panel-head { margin-bottom: 2px; }
+#panel-config > .panel-head p.muted { max-width: 82ch; }
+
+/* ---------- Tab 工具栏（≥1024 吸顶在顶栏下方） ---------- */
+#panel-config .cfg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 6px 0;
+  margin: -2px 0 0;
+}
+
+@media (min-width: 1024px) {
+  #panel-config .cfg-toolbar {
+    position: sticky;
+    top: var(--cfg-sticky-top, 62px);
+    z-index: 30;
+    padding: 8px 2px;
+    margin: 0 -2px;
+    background: rgba(242, 245, 251, 0.93);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+}
+
+#panel-config .cfg-tabs {
+  flex: 1 1 520px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+#panel-config .cfg-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+#panel-config .cfg-tab .ico { width: 15px; height: 15px; }
+#panel-config .cfg-tab:hover { background: var(--surface-soft); color: var(--text); }
+#panel-config .cfg-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#panel-config .cfg-tab.is-active {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.1);
+}
+#panel-config .cfg-tab-label { display: inline-block; }
+#panel-config .cfg-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+#panel-config .cfg-tab.is-active .cfg-tab-count {
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--primary-strong);
+}
+#panel-config .cfg-tab-dirty {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: #f59e0b;
+  display: none;
+}
+#panel-config .cfg-tab.has-dirty .cfg-tab-dirty { display: inline-block; }
+
+/* 搜索框 */
+#panel-config .cfg-search {
+  position: relative;
+  flex: 0 1 260px;
+  min-width: 170px;
+}
+#panel-config .cfg-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  margin-top: -7.5px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+#panel-config .cfg-search-input {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 6px 56px 6px 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#panel-config .cfg-search-input::-webkit-search-cancel-button,
+#panel-config .cfg-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+#panel-config .cfg-search-input::placeholder { color: #94a3b8; }
+#panel-config .cfg-search-input:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+#panel-config .cfg-search kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+#panel-config .cfg-search.has-value kbd { display: none; }
+#panel-config .cfg-search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+#panel-config .cfg-search.has-value .cfg-search-clear { display: inline-flex; }
+#panel-config .cfg-search-clear-glyph { font-size: 17px; line-height: 1; }
+#panel-config .cfg-search-clear:hover { background: var(--surface-soft); color: var(--text); }
+#panel-config .cfg-search-clear:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+#panel-config .cfg-sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Tab 面板与简介 ---------- */
+#panel-config .cfg-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+#panel-config .cfg-tab-panel[hidden] { display: none !important; }
+
+#panel-config .cfg-tab-intro {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+  min-width: 0;
+}
+#panel-config .cfg-tab-intro-main { min-width: 0; }
+#panel-config .cfg-tab-intro h2 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+#panel-config .cfg-tab-intro p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-tab-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#panel-config .cfg-dot-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #cbd5e1;
+}
+
+/* ---------- 卡片 12 列栅格 ---------- */
+#panel-config [data-cfg-grid] {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+#panel-config .cfg-card {
+  grid-column: span 12;
+  min-width: 0;
+  padding: 13px 14px 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--cfg-card-radius);
+  box-shadow: var(--shadow-sm);
+  scroll-margin-top: calc(var(--cfg-sticky-top, 62px) + var(--cfg-toolbar-h, 0px) + 16px);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#panel-config .cfg-card[data-cfg-span="5"] { grid-column: span 5; }
+#panel-config .cfg-card[data-cfg-span="7"] { grid-column: span 7; }
+#panel-config .cfg-card[data-cfg-span="12"] { grid-column: span 12; }
+#panel-config .cfg-card.is-dirty {
+  border-color: var(--cfg-amber-border);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.08), var(--shadow-sm);
+}
+#panel-config .cfg-card.is-hidden { display: none; }
+
+/* 卡片头 */
+#panel-config .cfg-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+#panel-config .cfg-card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+#panel-config .cfg-card-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+#panel-config .cfg-card-icon .ico { width: 16px; height: 16px; }
+#panel-config .cfg-card.is-dirty .cfg-card-icon { background: var(--cfg-amber-soft); color: var(--cfg-amber); }
+#panel-config .cfg-card-heading { min-width: 0; }
+#panel-config .cfg-card h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-card-desc {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+#panel-config .cfg-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#panel-config .cfg-save-state .ico { width: 12px; height: 12px; }
+#panel-config .cfg-save-state.is-dirty { color: #b45309; font-weight: 600; }
+#panel-config .cfg-reload {
+  flex: none;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  border-radius: 8px;
+}
+
+#panel-config .cfg-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 9px;
+}
+#panel-config .cfg-card-badges .badge { font-size: 11px; }
+
+/* 当前生效配置（模型 / 存储） */
+#panel-config .model-active-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 14px;
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+#panel-config .model-active-item { min-width: 0; }
+#panel-config .model-active-item dt {
+  margin: 0 0 2px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+#panel-config .model-active-item dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* callout */
+#panel-config .cfg-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--info-border);
+  border-radius: 10px;
+  background: var(--info-bg);
+  color: #075985;
+  font-size: 12px;
+  line-height: 1.55;
+}
+#panel-config .cfg-callout-warn {
+  border-color: var(--warn-border);
+  background: var(--cfg-amber-soft);
+  color: #92400e;
+}
+#panel-config .cfg-callout-icon { width: 14px; height: 14px; margin-top: 2px; }
+#panel-config .cfg-callout-body { min-width: 0; overflow-wrap: anywhere; }
+#panel-config .cfg-callout code {
+  padding: 1px 4px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* 卡片级说明（现有说明原文保持可见） */
+#panel-config .cfg-card-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  min-width: 0;
+}
+#panel-config .cfg-card-notes .field-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-card-notes .field-hint code { font-size: 11px; }
+#panel-config .cfg-card-notes .model-hints,
+#panel-config .cfg-card-notes .storage-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+}
+
+/* ---------- 分组 ---------- */
+#panel-config .cfg-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+#panel-config .cfg-group { min-width: 0; }
+#panel-config .cfg-group + .cfg-group {
+  padding-top: 11px;
+  border-top: 1px dashed var(--border);
+}
+#panel-config .cfg-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 7px;
+  min-width: 0;
+}
+#panel-config .cfg-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.4;
+  color: #64748b;
+}
+#panel-config .cfg-group-title::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: #93c5fd;
+}
+#panel-config .cfg-group-sub {
+  margin: -2px 0 7px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-group > .switch-hint {
+  margin: 7px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 字段网格 ---------- */
+#panel-config .cfg-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 10px;
+  align-items: start;
+  min-width: 0;
+}
+#panel-config .cfg-field-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 8px; }
+#panel-config .cfg-field-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px 8px; }
+
+#panel-config .cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#panel-config .cfg-span-2 { grid-column: span 2; }
+#panel-config .cfg-span-3 { grid-column: span 3; }
+#panel-config .cfg-span-4 { grid-column: span 4; }
+
+#panel-config .cfg-field-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 1px 2px;
+  min-width: 0;
+}
+#panel-config .cfg-field-head > .cfg-tip { margin-top: -3px; }
+#panel-config .cfg-field-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+#panel-config .cfg-field-label code {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 3px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.55;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#panel-config .cfg-lock {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: #94a3b8;
+}
+#panel-config .cfg-lock .ico { width: 12px; height: 12px; }
+
+/* ⓘ tooltip 触发器（视觉 15px，热区 24px） */
+#panel-config .cfg-tip {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #94a3b8;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+#panel-config .cfg-tip .ico { width: 15px; height: 15px; }
+#panel-config .cfg-tip:hover { color: var(--primary); background: var(--primary-soft); }
+#panel-config .cfg-tip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* 输入控件 */
+#panel-config .cfg-field input[type="text"],
+#panel-config .cfg-field input[type="number"],
+#panel-config .cfg-field input[type="password"],
+#panel-config .cfg-field input[type="url"],
+#panel-config .cfg-field select,
+#panel-config .cfg-field textarea {
+  width: 100%;
+  height: 34px;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#panel-config .cfg-field textarea {
+  height: auto;
+  min-height: 62px;
+  padding: 7px 9px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+#panel-config .cfg-field input:focus-visible,
+#panel-config .cfg-field select:focus-visible,
+#panel-config .cfg-field textarea:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+#panel-config .cfg-field input[readonly],
+#panel-config .cfg-field input:disabled,
+#panel-config .cfg-field select:disabled,
+#panel-config .cfg-field textarea:disabled {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+#panel-config .cfg-field input[readonly] { border-style: dashed; }
+#panel-config .cfg-field input::placeholder,
+#panel-config .cfg-field textarea::placeholder { color: #94a3b8; }
+
+#panel-config .cfg-readonly-value {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-readonly-value .cfg-lock { color: #94a3b8; }
+
+#panel-config .cfg-field > .field-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-field > .field-hint code { font-size: 11px; }
+#panel-config #act-reachability {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+#panel-config .cfg-hint-short {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+#panel-config .cfg-field .model-key-clear {
+  align-self: flex-start;
+  width: auto;
+  margin-top: 1px;
+  padding: 4px 7px;
+  font-size: 11.5px;
+}
+
+/* 自定义开关 */
+#panel-config .cfg-switch-field { min-width: 0; }
+#panel-config .cfg-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+#panel-config .cfg-switch-row:hover { border-color: var(--border-strong); }
+#panel-config .cfg-switch-row.is-on,
+#panel-config .cfg-switch-row:has(input:checked) {
+  border-color: #bfdbfe;
+  background: #f5f9ff;
+}
+#panel-config .cfg-switch-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+#panel-config .cfg-switch-text {
+  display: block;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-switch-row.is-on .cfg-switch-text { color: var(--primary-strong); }
+#panel-config .cfg-switch-text code {
+  display: inline-block;
+  max-width: 100%;
+  margin-left: 2px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #64748b;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+#panel-config .cfg-switch-toggle {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex: none;
+  display: inline-block;
+}
+#panel-config .cfg-switch-toggle input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+#panel-config .cfg-switch-ui {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #cbd5e1;
+  pointer-events: none;
+  transition: background 0.15s ease;
+}
+#panel-config .cfg-switch-ui::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.24);
+  transition: transform 0.15s ease;
+}
+#panel-config .cfg-switch-toggle input:checked + .cfg-switch-ui { background: var(--primary); }
+#panel-config .cfg-switch-toggle input:checked + .cfg-switch-ui::after { transform: translateX(14px); }
+#panel-config .cfg-switch-toggle input:focus-visible + .cfg-switch-ui {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* ---------- Tooltip 浮层（挂在字段内，position: fixed 避免溢出裁剪） ---------- */
+#panel-config .cfg-tip-pop {
+  position: fixed;
+  z-index: 130;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  box-shadow: 0 18px 36px -12px rgba(15, 23, 42, 0.6);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+#panel-config .cfg-tip-pop[hidden] { display: none !important; }
+#panel-config .cfg-tip-title {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff;
+}
+#panel-config .cfg-tip-code {
+  display: block;
+  margin-bottom: 4px;
+  padding: 0;
+  background: transparent;
+  color: #93c5fd;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  word-break: break-all;
+}
+#panel-config .cfg-tip-body { color: #e2e8f0; }
+#panel-config .cfg-tip-body .field-hint {
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-tip-body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.22);
+  color: #bfdbfe;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-tip-extra { display: block; margin-top: 4px; color: #cbd5e1; }
+#panel-config .cfg-tip-extra:first-child { margin-top: 0; }
+
+/* ---------- 卡片底部 / 原始 JSON ---------- */
+#panel-config .cfg-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+#panel-config .cfg-foot-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#panel-config .cfg-foot-note .ico { width: 12px; height: 12px; flex: none; }
+#panel-config .cfg-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+#panel-config .cfg-form-actions .field-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#panel-config .cfg-form-actions .field-hint:empty { display: none; }
+#panel-config .cfg-save-btn {
+  min-width: 86px;
+  justify-content: center;
+  padding: 7px 12px;
+  font-size: 12px;
+  border-radius: 9px;
+}
+#panel-config .cfg-card-raw { margin-top: 6px; min-width: 0; }
+#panel-config .cfg-card-raw .raw-details { margin-top: 4px; font-size: 12px; }
+#panel-config .cfg-card-raw .raw-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+#panel-config .cfg-card-raw .code-block {
+  max-height: 260px;
+  margin-top: 6px;
+  overflow: auto;
+}
+
+/* 搜索无结果 */
+#panel-config .cfg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 34px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--muted);
+  text-align: center;
+}
+#panel-config .cfg-empty[hidden] { display: none !important; }
+#panel-config .cfg-empty strong { color: var(--text-soft); font-size: 14px; }
+#panel-config .cfg-empty p { margin: 0; font-size: 12px; }
+
+/* 右下角未保存浮动按钮 */
+#panel-config .cfg-floating-dirty {
+  position: fixed;
+  right: 20px;
+  bottom: 72px;
+  z-index: 120;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: 999px;
+  background: #fffdf5;
+  color: #92400e;
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+#panel-config .cfg-floating-dirty:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.4);
+}
+#panel-config .cfg-floating-dirty:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#panel-config .cfg-floating-dirty .ico { width: 14px; height: 14px; flex: none; }
+#panel-config .cfg-floating-dirty[hidden] { display: none !important; }
+
+/* ---------- 响应式：按设计稿 §6 ---------- */
+
+/* 1024–1180：卡片占满 12 列；Tab 栏仍吸顶（见 min-width:1024 规则） */
+@media (max-width: 1180px) {
+  #panel-config .cfg-card[data-cfg-span] { grid-column: 1 / -1; }
+}
+
+/* 901–1023：Tab 栏随页面滚动 */
+@media (max-width: 1023px) {
+  #panel-config .cfg-toolbar {
+    position: static;
+    top: auto;
+    z-index: auto;
+    padding: 2px 0 0;
+    margin: 0;
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  #panel-config .cfg-card { scroll-margin-top: 16px; }
+  #panel-config .cfg-search { flex-basis: 220px; }
+}
+
+/* 721–900：字段降为 2 列（4 列 / 3 列分组） */
+@media (max-width: 900px) {
+  #panel-config .cfg-card { padding: 12px 12px 10px; }
+  #panel-config .cfg-field-grid.cols-3,
+  #panel-config .cfg-field-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #panel-config .cfg-span-3,
+  #panel-config .cfg-span-4 { grid-column: span 2; }
+  #panel-config .cfg-search { flex-basis: 210px; }
+}
+
+/* ≤720：Tab 横滚、搜索占满整行、字段单列、卡片内边距收紧、输入框 16px */
+@media (max-width: 720px) {
+  #panel-config .cfg-toolbar { gap: 6px; }
+  #panel-config .cfg-tabs { flex: 1 1 100%; }
+  #panel-config .cfg-tab { padding: 8px 9px; font-size: 12px; }
+  #panel-config .cfg-search { flex: 1 1 100%; min-width: 0; }
+  #panel-config .cfg-search kbd { display: none; }
+  #panel-config .cfg-tab-intro { align-items: flex-start; }
+  #panel-config .cfg-tab-intro h2 { font-size: 16px; }
+  #panel-config .cfg-tab-meta { white-space: normal; }
+  #panel-config .cfg-card { padding: 11px 11px 9px; border-radius: 12px; }
+  #panel-config .cfg-card-head { flex-wrap: wrap; }
+  #panel-config .cfg-card-actions { margin-left: auto; }
+  #panel-config .cfg-field-grid,
+  #panel-config .cfg-field-grid.cols-3,
+  #panel-config .cfg-field-grid.cols-4 { grid-template-columns: 1fr; }
+  #panel-config .cfg-span-2,
+  #panel-config .cfg-span-3,
+  #panel-config .cfg-span-4 { grid-column: span 1; }
+  #panel-config .cfg-field input[type="text"],
+  #panel-config .cfg-field input[type="number"],
+  #panel-config .cfg-field input[type="password"],
+  #panel-config .cfg-field input[type="url"],
+  #panel-config .cfg-field select,
+  #panel-config .cfg-field textarea { font-size: 16px; }
+  #panel-config .cfg-field textarea { min-height: 72px; font-size: 16px; }
+  #panel-config .cfg-search-input { font-size: 16px; }
+  #panel-config .cfg-form-actions { width: 100%; margin-left: 0; }
+  #panel-config .cfg-form-actions .btn { flex: 1 1 auto; }
+  #panel-config .cfg-card-notes .field-hint { font-size: 12px; }
+  #panel-config .cfg-floating-dirty { right: 10px; bottom: 62px; font-size: 11.5px; }
+  #panel-config .model-active-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 560px) {
+  #panel-config .cfg-card-head { gap: 6px; }
+  #panel-config .cfg-card-title { gap: 7px; }
+  #panel-config .cfg-card-actions { gap: 4px; }
+  #panel-config .cfg-reload { padding: 5px 8px; font-size: 11px; }
+  #panel-config .cfg-foot-note { font-size: 11px; }
+  #panel-config .cfg-card h2 { font-size: 14.5px; }
+}
+
+/* 降级动效 */
+@media (prefers-reduced-motion: reduce) {
+  #panel-config *,
+  #panel-config *::before,
+  #panel-config *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  #panel-config .cfg-card,
+  #panel-config .cfg-tab,
+  #panel-config .cfg-tip,
+  #panel-config .cfg-switch-row,
+  #panel-config .cfg-switch-ui,
+  #panel-config .cfg-switch-ui::after,
+  #panel-config .cfg-floating-dirty {
+    transition: none !important;
+  }
+}

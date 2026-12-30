@@ -25,6 +25,18 @@ func (s *Server) registerWeb() {
 	s.Mux.HandleFunc("GET /admin/admin.js", func(w http.ResponseWriter, r *http.Request) {
 		s.serveWebAsset(w, r, "admin.js", "application/javascript; charset=utf-8")
 	})
+	s.Mux.HandleFunc("GET /admin/admin-monitor.js", func(w http.ResponseWriter, r *http.Request) {
+		s.serveWebAsset(w, r, "admin-monitor.js", "application/javascript; charset=utf-8")
+	})
+	s.Mux.HandleFunc("GET /admin/admin-config.js", func(w http.ResponseWriter, r *http.Request) {
+		s.serveWebAsset(w, r, "admin-config.js", "application/javascript; charset=utf-8")
+	})
+	s.Mux.HandleFunc("GET /admin/admin-console.css", func(w http.ResponseWriter, r *http.Request) {
+		s.serveWebAsset(w, r, "admin-console.css", "text/css; charset=utf-8")
+	})
+	s.Mux.HandleFunc("GET /admin/admin-config.css", func(w http.ResponseWriter, r *http.Request) {
+		s.serveWebAsset(w, r, "admin-config.css", "text/css; charset=utf-8")
+	})
 }
 
 func (s *Server) serveWebAsset(w http.ResponseWriter, r *http.Request, name, contentType string) {

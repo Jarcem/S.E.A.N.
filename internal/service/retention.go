@@ -1,14 +1,18 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/Jarcem/SEAN/internal/archive"
 	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/wiki"
 )
 
 // Retention matrix (R-05 / R-12)
@@ -35,8 +39,10 @@ import (
 //     backup job/pruner; RunRetention never touches backup files.
 
 // DeleteKnowledge removes one knowledge item end-to-end (right to erasure): the
-// search index is dropped, the knowledge row and its derived data are deleted,
-// and an audit event records the erase.
+// search index is dropped, the knowledge row and every residual reference are
+// deleted in one transaction, the LLM-Wiki page is unlinked, the raw source
+// file is removed when the last knowledge reference to its source document is
+// gone, and an audit event records the erase.
 func (s *Service) DeleteKnowledge(ctx context.Context, id, actor string) error {
 	k, err := s.St.GetKnowledge(ctx, id)
 	if err != nil {
@@ -45,10 +51,44 @@ func (s *Service) DeleteKnowledge(ctx context.Context, id, actor string) error {
 	if s.Search != nil {
 		_ = s.Search.DeleteKnowledge(ctx, []string{id})
 	}
-	if err := s.St.DeleteKnowledgeByID(ctx, id); err != nil {
+	res, err := s.St.EraseKnowledge(ctx, id)
+	if err != nil {
 		return err
 	}
-	_ = s.audit(ctx, actor, "knowledge_delete", "knowledge", id, k.ACLPolicyID, "allow", "")
+	var wikiErr, fileErr error
+	wikiDeleted := false
+	if s.Wiki != nil && res.NodeID != "" {
+		if derr := s.Wiki.Delete(res.NodeID); derr != nil {
+			if !errors.Is(derr, wiki.ErrNotFound) {
+				wikiErr = derr
+			}
+		} else {
+			wikiDeleted = true
+		}
+	}
+	sourceFileRemoved := false
+	if res.SourceDocumentDeleted && res.RawFileRef != "" {
+		if rerr := os.Remove(res.RawFileRef); rerr != nil && !os.IsNotExist(rerr) {
+			fileErr = rerr
+		} else {
+			sourceFileRemoved = true
+		}
+	}
+	detail := fmt.Sprintf("source_document_deleted=%t source_file_removed=%t wiki_page_deleted=%t search_refs_scrubbed=%d hint_refs_scrubbed=%d",
+		res.SourceDocumentDeleted, sourceFileRemoved, wikiDeleted, res.SearchRefsScrubbed, res.HintRefsScrubbed)
+	if wikiErr != nil {
+		detail += " wiki_delete_error=" + wikiErr.Error()
+	}
+	if fileErr != nil {
+		detail += " source_file_error=" + fileErr.Error()
+	}
+	_ = s.audit(ctx, actor, "knowledge_delete", "knowledge", id, k.ACLPolicyID, "allow", detail)
+	if wikiErr != nil {
+		return fmt.Errorf("delete wiki page for %s: %w", id, wikiErr)
+	}
+	if fileErr != nil {
+		return fmt.Errorf("delete source file for %s: %w", id, fileErr)
+	}
 	return nil
 }
 
@@ -72,10 +112,37 @@ func (s *Service) RunRetention(ctx context.Context) (int64, error) {
 	auditCutoff := now.Add(-time.Duration(ops.AuditRetentionDays) * 24 * time.Hour).Format(time.RFC3339Nano)
 	logCutoff := now.Add(-time.Duration(ops.LogRetentionDays) * 24 * time.Hour).Format(time.RFC3339Nano)
 
-	archiveDir := filepath.Join(s.Cfg.DataDir, "audit-archive")
-	path, n, err := s.St.ArchiveAuditBefore(ctx, auditCutoff, archiveDir)
+	archiver, err := s.archiverFor(ctx)
 	if err != nil {
 		return 0, err
+	}
+	rows, err := s.St.ListAuditBefore(ctx, auditCutoff)
+	if err != nil {
+		return 0, err
+	}
+	var path string
+	var n int64
+	if len(rows) > 0 {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		for _, e := range rows {
+			if err := enc.Encode(e); err != nil {
+				return 0, err
+			}
+		}
+		// Nanosecond precision keeps two retention runs in the same second from
+		// overwriting an earlier archive before its rows have been deleted.
+		name := "audit-" + now.Format("20060102T150405.000000000Z") + ".ndjson"
+		path, err = archiver.Store(ctx, archive.AuditKind, name, buf.Bytes())
+		if err != nil {
+			// Archive failed (for example the reserved OSS stub): keep every
+			// audit row and skip operational cleanup so nothing is lost.
+			return 0, fmt.Errorf("archive audit rows: %w", err)
+		}
+		n, err = s.St.DeleteAuditBefore(ctx, auditCutoff)
+		if err != nil {
+			return 0, err
+		}
 	}
 	counts, err := s.St.DeleteOperationalLogsBefore(ctx, logCutoff)
 	if err != nil {

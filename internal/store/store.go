@@ -86,7 +86,14 @@ func (s *Store) Close() error { return s.DB.Close() }
 
 // q converts ? placeholders to PostgreSQL positional parameters.
 func (s *Store) q(query string) string {
-	if s.Backend != "postgres" {
+	return qForBackend(s.Backend, query)
+}
+
+// qForBackend converts ? placeholders to PostgreSQL positional parameters for
+// callers that execute inside an explicit transaction and only know the
+// backend name.
+func qForBackend(backend, query string) string {
+	if backend != "postgres" {
 		return query
 	}
 	var b strings.Builder

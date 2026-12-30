@@ -12,36 +12,6 @@ import (
 	"github.com/Jarcem/SEAN/internal/domain"
 )
 
-// DeleteKnowledgeByID hard-deletes one knowledge item and its derived rows:
-// evidence, chunks, version history, activation edges/nodes and any open
-// decision ticket. It implements the right-to-erasure path (R-05).
-func (s *Store) DeleteKnowledgeByID(ctx context.Context, id string) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	stmts := []struct {
-		q    string
-		args []any
-	}{
-		{"DELETE FROM evidence WHERE knowledge_id = ?", []any{id}},
-		{"DELETE FROM knowledge_chunk WHERE knowledge_id = ?", []any{id}},
-		{"DELETE FROM knowledge_version_chunk WHERE knowledge_id = ?", []any{id}},
-		{"DELETE FROM knowledge_version WHERE knowledge_id = ?", []any{id}},
-		{"DELETE FROM activation_edge WHERE src_id = ? OR dst_id = ?", []any{id, id}},
-		{"DELETE FROM activation_node WHERE node_id = ?", []any{id}},
-		{"DELETE FROM decision_ticket WHERE knowledge_id = ?", []any{id}},
-		{"DELETE FROM knowledge WHERE id = ?", []any{id}},
-	}
-	for _, st := range stmts {
-		if _, err := tx.ExecContext(ctx, s.q(st.q), st.args...); err != nil {
-			return fmt.Errorf("delete knowledge %s: %w", id, err)
-		}
-	}
-	return tx.Commit()
-}
-
 // ClearTurnConclusionContent removes the long-lived raw assistant text after a
 // turn has been distilled, keeping only the conclusion digest (R-05).
 func (s *Store) ClearTurnConclusionContent(ctx context.Context, id string) error {
@@ -49,25 +19,35 @@ func (s *Store) ClearTurnConclusionContent(ctx context.Context, id string) error
 	return err
 }
 
+// ListAuditBefore returns audit events older than cutoff (RFC3339 text), oldest
+// first, for archive-before-delete retention. Callers must archive the rows
+// before calling DeleteAuditBefore.
+func (s *Store) ListAuditBefore(ctx context.Context, cutoff string) ([]domain.AuditEvent, error) {
+	rows, err := s.query(ctx, "SELECT id,ts,actor,actor_type,action,resource_type,resource_id,acl_policy_id,decision,detail,ip FROM audit_log WHERE ts < ? ORDER BY ts, id", cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := []domain.AuditEvent{}
+	for rows.Next() {
+		var e domain.AuditEvent
+		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.ActorType, &e.Action, &e.ResourceType, &e.ResourceID, &e.ACLPolicyID, &e.Decision, &e.Detail, &e.IP); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
 // DeleteAuditBefore removes audit events older than cutoff (RFC3339) and returns
 // the number of rows removed (R-05 retention cleanup).
 // ArchiveAuditBefore writes audit rows older than cutoff to an NDJSON file under
 // destDir and then deletes them. It never deletes unless the archive file is non-empty.
+// It is kept for compatibility with existing callers/tests; RunRetention now
+// archives through archive.Archiver (R-05) so the OSS reservation is enforced.
 func (s *Store) ArchiveAuditBefore(ctx context.Context, cutoff, destDir string) (string, int64, error) {
-	rows, err := s.query(ctx, "SELECT id,ts,actor,actor_type,action,resource_type,resource_id,acl_policy_id,decision,detail,ip FROM audit_log WHERE ts < ? ORDER BY ts, id", cutoff)
+	events, err := s.ListAuditBefore(ctx, cutoff)
 	if err != nil {
-		return "", 0, err
-	}
-	defer rows.Close()
-	var events []domain.AuditEvent
-	for rows.Next() {
-		var e domain.AuditEvent
-		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.ActorType, &e.Action, &e.ResourceType, &e.ResourceID, &e.ACLPolicyID, &e.Decision, &e.Detail, &e.IP); err != nil {
-			return "", 0, err
-		}
-		events = append(events, e)
-	}
-	if err := rows.Err(); err != nil {
 		return "", 0, err
 	}
 	if len(events) == 0 {

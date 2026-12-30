@@ -36,10 +36,28 @@ type SourceImportInput struct {
 
 func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
+// lookupIPFunc resolves a hostname to candidate IPs. net.DefaultResolver's
+// LookupIPAddr has this shape; tests inject deterministic resolvers.
+type lookupIPFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
+
+// dialContextFunc dials one already-resolved address. Tests inject a recorder
+// dialer to prove the hardened transport connects only to a validated public IP
+// literal rather than re-resolving the hostname.
+type dialContextFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+func defaultSourceDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return d.DialContext(ctx, network, addr)
+}
+
 // validatePublicSourceURL blocks SSRF: only http(s) to public addresses with no
 // embedded credentials and no non-standard port. It resolves hostnames and
 // rejects any resolved address that is not globally routable.
 func validatePublicSourceURL(ctx context.Context, u *url.URL) error {
+	return validatePublicSourceURLWith(ctx, u, net.DefaultResolver.LookupIPAddr)
+}
+
+func validatePublicSourceURLWith(ctx context.Context, u *url.URL, lookup lookupIPFunc) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.New("source_url must use http or https")
 	}
@@ -53,19 +71,98 @@ func validatePublicSourceURL(ctx context.Context, u *url.URL) error {
 	if port := u.Port(); port != "" && port != "80" && port != "443" {
 		return fmt.Errorf("source_url port %q is not allowed", port)
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	_, err := resolvePublicSourceIPs(ctx, lookup, host)
+	return err
+}
+
+// resolvePublicSourceIPs resolves host (or accepts an IP literal without DNS)
+// and rejects the request when any answer is not publicly routable. It returns
+// the validated IPs in resolver order so the dialer can pin to them.
+func resolvePublicSourceIPs(ctx context.Context, lookup lookupIPFunc, host string) ([]net.IP, error) {
+	if ip := net.ParseIP(host); ip != nil {
+		if !isPublicIP(ip) {
+			return nil, fmt.Errorf("source_url resolves to non-public address %s", ip)
+		}
+		return []net.IP{ip}, nil
+	}
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupIPAddr
+	}
+	ips, err := lookup(ctx, host)
 	if err != nil {
-		return fmt.Errorf("resolve source_url host: %w", err)
+		return nil, fmt.Errorf("resolve source_url host: %w", err)
 	}
 	if len(ips) == 0 {
-		return errors.New("source_url host resolved to no addresses")
+		return nil, errors.New("source_url host resolved to no addresses")
 	}
+	out := make([]net.IP, 0, len(ips))
 	for _, a := range ips {
 		if !isPublicIP(a.IP) {
-			return fmt.Errorf("source_url resolves to non-public address %s", a.IP)
+			return nil, fmt.Errorf("source_url resolves to non-public address %s", a.IP)
 		}
+		out = append(out, a.IP)
 	}
-	return nil
+	return out, nil
+}
+
+// publicOnlyDialContext returns an http.Transport DialContext that re-resolves
+// the hostname at dial time, validates every answer is public and then dials
+// the validated IP literal. Because the connection target is an IP literal,
+// net.Dialer never performs another lookup: the IP that passed validation is
+// exactly the IP connected to, closing the DNS-rebinding window between URL
+// validation and the actual connection.
+func publicOnlyDialContext(lookup lookupIPFunc, dial dialContextFunc) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if dial == nil {
+		dial = defaultSourceDialContext
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid source dial address %q: %w", addr, err)
+		}
+		ips, err := resolvePublicSourceIPs(ctx, lookup, host)
+		if err != nil {
+			return nil, err
+		}
+		var lastErr error
+		for _, ip := range ips {
+			// Pin the dial to the validated IP literal; no second DNS lookup.
+			conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		return nil, fmt.Errorf("dial public source %s: %w", host, lastErr)
+	}
+}
+
+// newPublicSourceTransport builds the hardened download transport. Proxy is
+// deliberately nil so HTTP(S)_PROXY environment variables cannot reroute the
+// connection past the public-IP dial check.
+func newPublicSourceTransport(lookup lookupIPFunc, dial dialContextFunc) *http.Transport {
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           publicOnlyDialContext(lookup, dial),
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+}
+
+// sourceCheckRedirect validates every redirect hop with the same public-IP
+// policy (and the bounded redirect count) instead of trusting the redirect
+// target. The transport's DialContext independently re-validates and pins the
+// destination at connect time.
+func sourceCheckRedirect(lookup lookupIPFunc) func(req *http.Request, via []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		return validatePublicSourceURLWith(req.Context(), req.URL, lookup)
+	}
 }
 
 // isPublicIP reports whether ip is globally routable (not loopback, private,
@@ -220,6 +317,12 @@ func (s *Service) StartSourceImport(ctx context.Context, in SourceImportInput) (
 }
 
 func downloadSource(ctx context.Context, rawURL string) ([]byte, string, string, error) {
+	return downloadSourceWith(ctx, rawURL, net.DefaultResolver.LookupIPAddr, defaultSourceDialContext)
+}
+
+// downloadSourceWith is downloadSource with injectable name resolution and
+// dialing for tests. Production passes the system resolver and net.Dialer.
+func downloadSourceWith(ctx context.Context, rawURL string, lookup lookupIPFunc, dial dialContextFunc) ([]byte, string, string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("invalid source_url: %w", err)
@@ -227,15 +330,14 @@ func downloadSource(ctx context.Context, rawURL string) ([]byte, string, string,
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, "", "", errors.New("source_url must use http or https")
 	}
-	if err := validatePublicSourceURL(ctx, u); err != nil {
+	if err := validatePublicSourceURLWith(ctx, u, lookup); err != nil {
 		return nil, "", "", err
 	}
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many redirects")
-		}
-		return validatePublicSourceURL(req.Context(), req.URL)
-	}}
+	client := &http.Client{
+		Timeout:       30 * time.Second,
+		Transport:     newPublicSourceTransport(lookup, dial),
+		CheckRedirect: sourceCheckRedirect(lookup),
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", "", err

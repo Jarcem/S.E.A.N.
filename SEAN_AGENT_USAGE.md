@@ -5,6 +5,8 @@ SEAN is a shared-memory service exposed over MCP and HTTP. The contract version 
 ## Endpoints
 Agent endpoints use `Authorization: Bearer <AGENT_KEY>` (or `X-API-Key`) and the same role/ACL/scope checks and ACL filtering as MCP. `GET /api/agent/guide` returns the machine-readable contract, tool descriptions, endpoint list and platform snippets (no secrets).
 
+`search_feedback` (MCP) and `POST /api/search/feedback` require the `feedback` action on `knowledge/*` (`rd-agent`, `reviewer` and `web-user` are granted; `admin` is covered by wildcard; `maintenance-bot` is not). Scopes may use `feedback`, `knowledge:feedback`, `search_feedback` or `knowledge:*`; existing keys scoped to `search` or `knowledge:search` remain accepted for feedback only, and `feedback` alone does not grant `search_knowledge`.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/agent/guide` | Contract, tool descriptions, endpoints, selftest guidance and platform snippets. |
@@ -60,7 +62,7 @@ When you produce a durable, reusable conclusion, call `propose_knowledge` (or le
 - `401 E4011`: missing, invalid, revoked or expired key (including selftest).
 - `403 E4031`: the key lacks the required permission or ACL domain; unauthorized knowledge is never returned. Feedback for another key's `search_id` is also `403`.
 - `400 E4001`: malformed JSON or invalid parameter (`query` / `user_message` is required and must be non-empty; wrong Content-Type).
-- `429 E4291`: rate limit exceeded on `/api/agent/search`, `/api/agent/recall` or `/api/agent/wiki-hint`.
+- `429 E4291`: rate limit exceeded on `/api/agent/search`, `/api/agent/recall` or `/api/agent/wiki-hint` (per-IP), or on the per-API-key QPS/burst/concurrency budget shared by all authenticated HTTP API and MCP calls.
 - `404`: the feedback `search_id` was not found. `500 E5001`: unexpected server or search-backend error; retry later.
 - `GET /api/agent/guide` and `POST /api/agent/selftest` are safe to call during adapter setup and troubleshooting.
 
@@ -75,6 +77,8 @@ SEAN 是通过 MCP 与 HTTP 暴露的共享记忆服务。契约版本仍为 **v
 
 ## 端点
 Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），角色 / ACL / scope 校验与 ACL 过滤均与 MCP 相同。`GET /api/agent/guide` 返回机器可读的契约、工具说明、端点列表与平台提示片段（不含密钥）。
+
+`search_feedback`（MCP）与 `POST /api/search/feedback` 需要 `knowledge/*` 上的独立 `feedback` 动作（授予 `rd-agent`、`reviewer`、`web-user`；`admin` 由通配规则覆盖；`maintenance-bot` 不授予）。scopes 可使用 `feedback`、`knowledge:feedback`、`search_feedback` 或 `knowledge:*`；既有 `search` / `knowledge:search` scope 仍可提交反馈，但仅限反馈，`feedback` 本身不会授予 `search_knowledge`。
 
 | 端点 | 用途 |
 |---|---|
@@ -131,7 +135,7 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 - `401 E4011`：Key 缺失、无效、已吊销或已过期（包括 selftest）。
 - `403 E4031`：Key 缺少所需权限或 ACL 域；未授权知识绝不返回。为其他 Key 的 `search_id` 提交反馈也会返回 `403`。
 - `400 E4001`：JSON 格式错误或参数非法（`query` / `user_message` 必填且不能为空；Content-Type 错误）。
-- `429 E4291`：`/api/agent/search`、`/api/agent/recall` 或 `/api/agent/wiki-hint` 超过限流。
+- `429 E4291`：`/api/agent/search`、`/api/agent/recall` 或 `/api/agent/wiki-hint` 触发 per-IP 限流，或所有认证 HTTP API 与 MCP 调用共享的 per-API-key QPS/burst/并发预算超限。
 - `404`：反馈的 `search_id` 不存在。`500 E5001`：服务端或检索后端异常，稍后重试。
 - `GET /api/agent/guide` 与 `POST /api/agent/selftest` 可在适配器安装与排障时安全调用。
 

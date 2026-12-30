@@ -456,6 +456,8 @@ POST /api/events/turn-concluded
 
 `adopted` 表示 Agent 明确使用了该条知识；`rejected` 表示明确判断为错误或不相关；`unused` 表示返回但未使用。反馈 items 中未列出的返回项默认按 `unused` 记；对同一 search 重新提交会整体替换上次判定。未提交反馈的检索不计入采纳率/噪声率分母（但仍计入总检索数，用于反馈覆盖率）。这些是自选的观察性样本，不是随机 A/B 对照。
 
+**权限与审计**：`search_feedback`（MCP）与 `POST /api/search/feedback` 需要 `knowledge/*` 上的独立 `feedback` 动作；预置角色 `rd-agent`、`reviewer`、`web-user` 被授予，`admin` 由通配规则覆盖，`maintenance-bot` 不授予。scopes 可使用 `feedback`、`knowledge:feedback`、`search_feedback` 或 `knowledge:*`。为兼容既有 Key，scopes 含 `search` 或 `knowledge:search` 仍可调用 `search_feedback`（HTTP 与 MCP 均适用，含绑定 ACL 检索），而 `feedback` 不会授予 `search_knowledge`，其它工具行为不变。审计动作保持 `search_feedback`。
+
 ### 配置卡片
 
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；保存后若与当前生效配置不同，服务会自动无感重启生效（无需手动重启；Embedding 模型 / 维度变更还需重建索引）。
@@ -708,7 +710,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/agent/selftest` | 只读能力自检（不写事件、不泄露 Key） |
 | POST | `/api/agent/wiki-hint` | Wiki-Hint 不可引用概要提示（不写 `search_event`；限流 240 次/分钟/IP） |
 | POST | `/api/agent/turn` | 平台 hook 上报 turn（Wiki-Hint 覆盖分母，幂等） |
-| POST | `/api/search/feedback` | 对 `search_id` 提交 `search_feedback` 判定（Bearer；search scope） |
+| POST | `/api/search/feedback` | 对 `search_id` 提交 `search_feedback` 判定（Bearer；`knowledge/*` + `feedback` 动作，或兼容旧 `search`/`knowledge:search` scope） |
 | POST | `/mcp` | Streamable HTTP MCP 端点 |
 | GET | `/admin/` | 内嵌管理控制台 |
 
@@ -751,6 +753,17 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | 重试退避上限 |
 | `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | 队列扫描间隔 |
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | `running` 超过此时间的任务将被重新入队 |
+| `SEAN_KEY_RATE_LIMIT_QPS` | `100` | 认证后 HTTP API 与 MCP 的按 API Key 令牌桶速率 |
+| `SEAN_KEY_RATE_LIMIT_BURST` | `200` | 按 API Key 令牌桶突发容量 |
+| `SEAN_KEY_MAX_CONCURRENT` | `32` | 按 API Key 最大并发请求数 |
+| `SEAN_ADMIN_RATE_LIMIT_PER_MIN` | `600` | 管理端点共享 per-IP 限流（登录另有 per-IP 20/min） |
+| `SEAN_LOGIN_MAX_FAILURES` | `5` | 同一 IP 登录失败锁定阈值 |
+| `SEAN_LOGIN_LOCK_SECONDS` | `900` | 登录失败锁定持续秒数 |
+| `SEAN_TRUST_PROXY` | `false` | 是否信任 `X-Forwarded-For`/`X-Real-IP` 第一跳合法 IP；仅在可信反向代理后设为 true |
+| `SEAN_COOKIE_SECURE` | `false` | 强制管理员会话 Cookie 设置 `Secure`（TLS 连接下自动设置） |
+| `SEAN_MAX_UPLOAD_MB` | `512` | 单请求总上传上限（MiB；单文件仍为 100MiB、最多 20 文件） |
+
+**输入边界（M1.1-A R-06）**：认证后的 HTTP API 与 MCP 请求按 API Key ID（`principal.ID`，缺失时用 subject）共享一个令牌桶（QPS/burst）与并发槽；超限返回 `429 E4291`（MCP 同样返回 JSON 错误），无效凭据不消耗 Key 预算，不同 Key 相互独立。管理端点共享 per-IP 预算；登录保留 per-IP 20/min，并在同一窗口内失败达到 `SEAN_LOGIN_MAX_FAILURES` 后按 `SEAN_LOGIN_LOCK_SECONDS` 锁定该 IP（成功登录会重置计数），锁定期间的请求返回 `429 E4291`、清晰提示与 `Retry-After`。`clientIP` 默认使用 `RemoteAddr`；仅 `SEAN_TRUST_PROXY=true` 时依次取 `X-Forwarded-For` 第一跳合法 IP、`X-Real-IP`、`RemoteAddr`，用于登录/导入/Agent/管理限流与审计 IP。管理员会话 Cookie 保持 `HttpOnly` + `SameSite=Lax`，并在 `r.TLS != nil` 或 `SEAN_COOKIE_SECURE=true` 时设置 `Secure`。超过总上传上限返回 `400 E4001`；单文件 100MiB、20 文件与扩展名白名单保持不变。`source_url` 下载保留 scheme/userinfo/port/公网 IP 校验与逐跳重定向校验，并通过自定义 `DialContext` 在拨号时重新解析、校验所有解析 IP 均为公网后只连接已校验的 IP 字面量，消除校验与连接之间的 DNS rebinding 窗口。
 
 Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型配置**）编辑，并持久化到 `model_config` 设置；下次启动时它会覆盖这些环境变量。API Key 只写不回显：控制台保存后只显示掩码提示。
 

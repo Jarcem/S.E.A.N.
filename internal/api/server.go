@@ -40,6 +40,14 @@ type Server struct {
 	// seamless self-restart for config changes that cannot apply in place
 	// (model providers, storage backend/paths). API tests leave it nil.
 	RestartFunc func(reason string)
+
+	// Input-boundary controls (M1.1-A R-06). keyLimiter is shared by the
+	// authenticated HTTP API and MCP; adminLimiter is the single per-IP budget
+	// shared by every adminHandler route; loginGuard locks an IP out after
+	// repeated failed admin logins.
+	keyLimiter   *keyLimiter
+	adminLimiter *ipLimiter
+	loginGuard   *loginFailureGuard
 }
 
 type ctxKey string
@@ -58,8 +66,14 @@ func unauthorized(msg string) error { return &apiError{401, "E4011", msg} }
 func forbidden(msg string) error    { return &apiError{403, "E4031", msg} }
 func notFound(msg string) error     { return &apiError{404, "E4041", msg} }
 func conflict(msg string) error     { return &apiError{409, "E4091", msg} }
+func tooManyRequests(msg string) error {
+	return &apiError{http.StatusTooManyRequests, "E4291", msg}
+}
 
 func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.Config) (*Server, error) {
+	// Keep direct Config literals (tests, tools) on the documented defaults;
+	// config.Load already applies the same values from SEAN_* environment vars.
+	cfg = cfg.WithDefaults()
 	acls, err := st.ListACLs(ctx)
 	if err != nil {
 		return nil, err
@@ -89,7 +103,12 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 	if err := enf.ReplaceRoleBindings(bindings); err != nil {
 		return nil, fmt.Errorf("load role bindings into enforcer: %w", err)
 	}
-	s := &Server{Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux(), Metrics: newMetricSet()}
+	s := &Server{
+		Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux(), Metrics: newMetricSet(),
+		keyLimiter:   newKeyLimiter(cfg.KeyRateLimitQPS, cfg.KeyRateLimitBurst, cfg.KeyMaxConcurrent),
+		adminLimiter: newIPLimiter(time.Minute, cfg.AdminRateLimitPerMin),
+		loginGuard:   newLoginFailureGuard(cfg.LoginMaxFailures, time.Duration(cfg.LoginLockSeconds)*time.Second),
+	}
 	s.register()
 	if err := s.ensureBootstrapAdmin(ctx); err != nil {
 		return nil, err
@@ -190,7 +209,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /health", s.handleHealth)
 	s.Mux.HandleFunc("GET /ready", s.handleReady)
 	s.Mux.HandleFunc("GET /metrics", s.handleMetrics)
-	s.Mux.HandleFunc("POST /api/admin/session", rateLimit(20, time.Minute, s.handleLogin))
+	s.Mux.HandleFunc("POST /api/admin/session", s.rateLimit(20, time.Minute, s.handleLogin))
 	s.Mux.HandleFunc("DELETE /api/admin/session", s.handleLogout)
 	s.Mux.HandleFunc("GET /api/admin/me", s.adminHandler(adminIdentityScope, s.handleMe))
 	s.Mux.HandleFunc("GET /api/admin/api-keys", s.adminHandler(adminIAMScope, s.handleListKeys))
@@ -203,7 +222,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/admin/acl-policies", s.adminHandler(adminIAMScope, s.handleListACLs))
 	s.Mux.HandleFunc("POST /api/admin/acl-policies", s.adminHandler(adminIAMScope, s.handleCreateACL))
 	s.Mux.HandleFunc("GET /api/sources", s.authHandler(s.handleListSources))
-	s.Mux.HandleFunc("POST /api/sources/import", rateLimit(30, time.Minute, s.authHandler(s.handleImport)))
+	s.Mux.HandleFunc("POST /api/sources/import", s.rateLimit(30, time.Minute, s.authHandler(s.handleImport)))
 	s.Mux.HandleFunc("GET /api/sources/imports/{id}", s.authHandler(s.handleGetImportJob))
 	s.Mux.HandleFunc("POST /api/sources/{id}/reindex", s.authHandler(s.handleReindex))
 	s.Mux.HandleFunc("GET /api/knowledge", s.authHandler(s.handleListKnowledge))
@@ -290,10 +309,10 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/agent/guide", s.handleAgentGuide)
 	// Agent HTTP entrypoints: dedicated per-IP fixed-window limits on search,
 	// recall and wiki-hint (E4291/429). Selftest and turn are not rate-limited.
-	s.Mux.HandleFunc("POST /api/agent/search", rateLimit(AgentSearchRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleAgentSearch)))
-	s.Mux.HandleFunc("POST /api/agent/recall", rateLimit(AgentRecallRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleAgentRecall)))
+	s.Mux.HandleFunc("POST /api/agent/search", s.rateLimit(AgentSearchRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleAgentSearch)))
+	s.Mux.HandleFunc("POST /api/agent/recall", s.rateLimit(AgentRecallRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleAgentRecall)))
 	s.Mux.HandleFunc("POST /api/agent/selftest", s.authHandler(s.handleAgentSelftest))
-	s.Mux.HandleFunc("POST /api/agent/wiki-hint", rateLimit(AgentWikiHintRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleWikiHint)))
+	s.Mux.HandleFunc("POST /api/agent/wiki-hint", s.rateLimit(AgentWikiHintRateLimitPerMinute, AgentRateLimitWindow, s.authHandler(s.handleWikiHint)))
 	s.Mux.HandleFunc("POST /api/agent/turn", s.authHandler(s.handleAgentTurn))
 	s.Mux.HandleFunc("GET /api/admin/experiments/report", s.adminHandler(adminKnowledgeReadScope, s.handleExperimentReport))
 	s.registerMCP()
@@ -330,11 +349,22 @@ func (s *Server) authHandler(next func(http.ResponseWriter, *http.Request, auth.
 			s.writeAuthError(w, err)
 			return
 		}
+		// Per-key budget: authentication runs first so invalid credentials
+		// never consume a valid key's tokens or concurrency slot.
+		release, ok := s.acquireKeySlot(w, p)
+		if !ok {
+			return
+		}
+		defer release()
 		next(w, r, p)
 	}
 }
+
+// adminHandler wraps an admin-only handler with the shared per-IP admin budget
+// and then the common authHandler. The per-key limiter is therefore applied
+// exactly once (inside authHandler), never double-counted here.
 func (s *Server) adminHandler(scope adminScope, next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
-	return s.authHandler(func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	authed := s.authHandler(func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if !p.IsGlobalAdmin() {
 			writeError(w, forbidden("admin role required"))
 			return
@@ -345,6 +375,10 @@ func (s *Server) adminHandler(scope adminScope, next func(http.ResponseWriter, *
 		}
 		next(w, r, p)
 	})
+	if s.adminLimiter == nil {
+		return authed
+	}
+	return s.withIPLimiter(s.adminLimiter, authed)
 }
 func (s *Server) writeAuthError(w http.ResponseWriter, err error) {
 	writeError(w, unauthorized("invalid or missing credentials"))
@@ -403,11 +437,12 @@ func (s *Server) can(p auth.Principal, obj, act, tool string) bool {
 		return true
 	}
 	// A dynamic role binding may be the only place the principal holds a role
-	// in another ACL domain. Read/search callers filter each object through
-	// allowedACLIDs (which honors bindings); other actions remain scoped to the
-	// key's own ACL so a binding in another domain can never authorize a write
-	// into the base ACL.
-	if act == auth.ActionSearch || act == auth.ActionRead {
+	// in another ACL domain. Read/search/feedback callers filter each object
+	// through allowedACLIDs (which honors bindings); other actions remain
+	// scoped to the key's own ACL so a binding in another domain can never
+	// authorize a write into the base ACL. Feedback follows search so a search
+	// performed in a bound ACL can be fed back.
+	if act == auth.ActionSearch || act == auth.ActionRead || act == auth.ActionFeedback {
 		for _, dom := range p.BindingDomains() {
 			if s.canInDomain(p, dom, obj, act, tool) {
 				return true

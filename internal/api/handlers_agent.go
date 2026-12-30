@@ -114,9 +114,13 @@ func (s *Server) canAgentSearch(p auth.Principal) bool {
 }
 
 // canAgentFeedback is the search_feedback permission check shared by the MCP
-// tool and POST /api/search/feedback.
+// tool and POST /api/search/feedback. It uses the independent feedback action
+// on knowledge/* (role matrix: rd-agent/reviewer/web-user, admin wildcard;
+// maintenance-bot is not granted) so feedback can be granted without search.
+// Legacy scopes "search"/"knowledge:search" still satisfy the scope half via
+// ScopeSet.Allows; explicit feedback scopes do not grant search.
 func (s *Server) canAgentFeedback(p auth.Principal) bool {
-	return s.can(p, "knowledge/*", "search", "search_feedback")
+	return s.can(p, "knowledge/*", auth.ActionFeedback, "search_feedback")
 }
 
 // handleAgentSearch serves POST /api/agent/search. It calls the exact same
@@ -175,7 +179,7 @@ func (s *Server) handleAgentSearch(w http.ResponseWriter, r *http.Request, p aut
 	// Audit detail deliberately carries only the requested top_k; the query text
 	// is never copied into the audit log. The search event (with session_id) is
 	// written by service.SearchKnowledge itself.
-	_ = s.St.InsertAudit(r.Context(), domainAuditFromPrincipal(p, "http_search", "knowledge", out.SearchID, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", in.TopK)))
+	_ = s.St.InsertAudit(r.Context(), s.actorAuditAtIP(r, p, "http_search", "knowledge", out.SearchID, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", in.TopK)))
 	writeSelfReinforcementHeader(w, out)
 	writeJSON(w, http.StatusOK, out)
 }
@@ -226,7 +230,7 @@ func (s *Server) handleAgentRecall(w http.ResponseWriter, r *http.Request, p aut
 		writeError(w, err)
 		return
 	}
-	_ = s.St.InsertAudit(r.Context(), domainAuditFromPrincipal(p, "http_recall", "knowledge", out.SearchID, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", in.TopK)))
+	_ = s.St.InsertAudit(r.Context(), s.actorAuditAtIP(r, p, "http_recall", "knowledge", out.SearchID, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", in.TopK)))
 	writeSelfReinforcementHeader(w, out)
 	writeJSON(w, http.StatusOK, out)
 }
@@ -281,7 +285,7 @@ func (s *Server) handleAgentSelftest(w http.ResponseWriter, r *http.Request, p a
 	feedbackOK := s.canAgentFeedback(p)
 	feedbackDetail := "search feedback allowed"
 	if !feedbackOK {
-		feedbackDetail = "missing feedback permission (needs knowledge search scope and ACL)"
+		feedbackDetail = "missing feedback permission (needs knowledge feedback scope/role; legacy search scope also works)"
 	}
 	add("feedback_permission", feedbackOK, feedbackDetail)
 

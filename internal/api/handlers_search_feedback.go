@@ -10,10 +10,12 @@ import (
 )
 
 // handleSearchFeedback accepts the HTTP form of search_feedback for agents that
-// do not use MCP. It shares validation, storage and audit with the MCP tool.
+// do not use MCP. It shares the feedback permission check (knowledge/* +
+// feedback action), validation, storage and search_feedback audit with the MCP
+// tool.
 func (s *Server) handleSearchFeedback(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !s.can(p, "knowledge/*", "search", "search_feedback") {
-		writeError(w, forbidden("search permission required"))
+	if !s.canAgentFeedback(p) {
+		writeError(w, forbidden("feedback permission required"))
 		return
 	}
 	var in service.SearchFeedbackInput

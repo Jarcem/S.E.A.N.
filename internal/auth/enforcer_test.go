@@ -48,13 +48,16 @@ func expectedRoleAllowed(role, action, obj string) bool {
 	case RoleAdmin:
 		return true
 	case RoleRDAgent:
-		return isOneOfString([]string{ActionSearch, ActionRead, ActionPropose}, action) &&
+		if action == ActionFeedback {
+			return strings.HasPrefix(obj, "knowledge/")
+		}
+		return isOneOfString([]string{ActionSearch, ActionRead, ActionPropose, ActionFeedback}, action) &&
 			(strings.HasPrefix(obj, "knowledge/") || strings.HasPrefix(obj, "code_repo/"))
 	case RoleReviewer:
-		return isOneOfString([]string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove}, action) &&
+		return isOneOfString([]string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionFeedback}, action) &&
 			strings.HasPrefix(obj, "knowledge/")
 	case RoleWebUser:
-		return isOneOfString([]string{ActionSearch, ActionRead, ActionPropose}, action) &&
+		return isOneOfString([]string{ActionSearch, ActionRead, ActionPropose, ActionFeedback}, action) &&
 			strings.HasPrefix(obj, "knowledge/")
 	case RoleMaintenanceBot:
 		return isOneOfString([]string{ActionSearch, ActionRead, ActionMaintain}, action) &&
@@ -93,7 +96,7 @@ func TestVocabularies(t *testing.T) {
 	if IsPresetRole("superuser") || IsPresetRole("") {
 		t.Error("unknown roles must not be preset")
 	}
-	if got := AllActions(); !reflect.DeepEqual(got, []string{"search", "read", "propose", "publish", "approve", "config", "maintain", "manage"}) {
+	if got := AllActions(); !reflect.DeepEqual(got, []string{"search", "read", "propose", "publish", "approve", "config", "maintain", "manage", "feedback"}) {
 		t.Fatalf("AllActions() = %v", got)
 	}
 	for _, act := range AllActions() {
@@ -144,9 +147,9 @@ func TestDefaultRoleMatrixShape(t *testing.T) {
 		objects []string
 		global  bool
 	}{
-		{RoleRDAgent, []string{ActionSearch, ActionRead, ActionPropose}, []string{"knowledge/*", "code_repo/*"}, false},
-		{RoleReviewer, []string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove}, []string{"knowledge/*"}, false},
-		{RoleWebUser, []string{ActionSearch, ActionRead, ActionPropose}, []string{"knowledge/*"}, false},
+		{RoleRDAgent, []string{ActionSearch, ActionRead, ActionPropose, ActionFeedback}, []string{"knowledge/*", "code_repo/*"}, false},
+		{RoleReviewer, []string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionFeedback}, []string{"knowledge/*"}, false},
+		{RoleWebUser, []string{ActionSearch, ActionRead, ActionPropose, ActionFeedback}, []string{"knowledge/*"}, false},
 		{RoleMaintenanceBot, []string{ActionSearch, ActionRead, ActionMaintain}, []string{"knowledge/*", "system/*"}, false},
 		{RoleAdmin, AllActions(), []string{"*"}, true},
 	}
@@ -178,8 +181,8 @@ func TestDefaultRoleMatrixAuthorization(t *testing.T) {
 			t.Fatalf("NewEnforcer: %v", err)
 		}
 		rows := DefaultPolicyRowsForDomains(dom)
-		if len(rows) != 21 {
-			t.Fatalf("DefaultPolicyRowsForDomains returned %d rows, want 21", len(rows))
+		if len(rows) != 24 {
+			t.Fatalf("DefaultPolicyRowsForDomains returned %d rows, want 24", len(rows))
 		}
 		if err := e.Reload(rows, nil); err != nil {
 			t.Fatalf("Reload(default rows): %v", err)
@@ -235,8 +238,8 @@ func TestEnsureDomainAndDefaultPolicies(t *testing.T) {
 	if err := e.EnsureDomain("acl_1"); err != nil {
 		t.Fatalf("EnsureDomain: %v", err)
 	}
-	if got := len(e.Policies()); got != 21 {
-		t.Fatalf("policy count after EnsureDomain = %d, want 21", got)
+	if got := len(e.Policies()); got != 24 {
+		t.Fatalf("policy count after EnsureDomain = %d, want 24", got)
 	}
 	if ok, err := e.Enforce(RoleSubject(RoleRDAgent), "acl_1", "knowledge/project-alpha", ActionSearch); err != nil || !ok {
 		t.Fatalf("rd-agent in ensured domain: ok=%v err=%v", ok, err)
@@ -245,8 +248,8 @@ func TestEnsureDomainAndDefaultPolicies(t *testing.T) {
 	if err := e.EnsureDomain("acl_1"); err != nil {
 		t.Fatalf("EnsureDomain (second call): %v", err)
 	}
-	if got := len(e.Policies()); got != 21 {
-		t.Fatalf("policy count after repeated EnsureDomain = %d, want 21", got)
+	if got := len(e.Policies()); got != 24 {
+		t.Fatalf("policy count after repeated EnsureDomain = %d, want 24", got)
 	}
 	// EnsureDomain never disturbs custom policies.
 	if ok, err := e.AddPolicy(Allow("key:key_custom", "acl_1", "knowledge/*", ActionRead)); err != nil || !ok {
@@ -255,18 +258,18 @@ func TestEnsureDomainAndDefaultPolicies(t *testing.T) {
 	if err := e.EnsureDomain("acl_1"); err != nil {
 		t.Fatalf("EnsureDomain after custom policy: %v", err)
 	}
-	if got := len(e.Policies()); got != 22 {
-		t.Fatalf("policy count after custom + EnsureDomain = %d, want 22", got)
+	if got := len(e.Policies()); got != 25 {
+		t.Fatalf("policy count after custom + EnsureDomain = %d, want 25", got)
 	}
 	if ok, err := e.Enforce("key:key_custom", "acl_1", "knowledge/project-alpha", ActionRead); err != nil || !ok {
 		t.Fatalf("custom policy lost after EnsureDomain: ok=%v err=%v", ok, err)
 	}
-	// A second domain receives its own 20 role rules; the admin rule is shared.
+	// A second domain receives its own 23 role rules; the admin rule is shared.
 	if err := e.EnsureDomain("acl_2"); err != nil {
 		t.Fatalf("EnsureDomain(acl_2): %v", err)
 	}
-	if got := len(e.Policies()); got != 42 {
-		t.Fatalf("policy count after second domain = %d, want 42", got)
+	if got := len(e.Policies()); got != 48 {
+		t.Fatalf("policy count after second domain = %d, want 48", got)
 	}
 	if ok, err := e.Enforce(RoleSubject(RoleWebUser), "acl_2", "knowledge/project-alpha", ActionPropose); err != nil || !ok {
 		t.Fatalf("web-user in acl_2: ok=%v err=%v", ok, err)
@@ -276,8 +279,8 @@ func TestEnsureDomainAndDefaultPolicies(t *testing.T) {
 	}
 
 	rules := DefaultPoliciesForDomain("acl_x")
-	if len(rules) != 21 {
-		t.Fatalf("DefaultPoliciesForDomain returned %d rules, want 21", len(rules))
+	if len(rules) != 24 {
+		t.Fatalf("DefaultPoliciesForDomain returned %d rules, want 24", len(rules))
 	}
 	for _, rule := range rules {
 		if err := rule.Validate(); err != nil {
@@ -297,11 +300,11 @@ func TestEnsureDomainAndDefaultPolicies(t *testing.T) {
 	if rows := DefaultPolicyRowsForDomains(); len(rows) != 1 || rows[0].V0 != RoleSubject(RoleAdmin) || rows[0].ACLPolicyID != "" || rows[0].V1 != "*" || rows[0].V2 != "*" || rows[0].V3 != EffectAllow {
 		t.Fatalf("DefaultPolicyRowsForDomains() = %+v, want only the global admin row", rows)
 	}
-	if rows := DefaultPolicyRowsForDomains("d1", "d2"); len(rows) != 41 {
-		t.Fatalf("DefaultPolicyRowsForDomains(d1,d2) returned %d rows, want 41", len(rows))
+	if rows := DefaultPolicyRowsForDomains("d1", "d2"); len(rows) != 47 {
+		t.Fatalf("DefaultPolicyRowsForDomains(d1,d2) returned %d rows, want 47", len(rows))
 	}
-	if rows := DefaultPolicyRowsForDomains("d1", "d1"); len(rows) != 21 {
-		t.Fatalf("DefaultPolicyRowsForDomains(d1,d1) returned %d rows, want 21", len(rows))
+	if rows := DefaultPolicyRowsForDomains("d1", "d1"); len(rows) != 24 {
+		t.Fatalf("DefaultPolicyRowsForDomains(d1,d1) returned %d rows, want 24", len(rows))
 	}
 }
 
@@ -543,8 +546,8 @@ func TestPolicyRowsAndBindingSubjectHelpers(t *testing.T) {
 	if global.ACLPolicyID != "" || global.V0 != "role:admin" || global.V1 != "*" || global.V2 != "*" || global.V3 != "allow" {
 		t.Fatalf("global PolicyRowFromRule = %+v", global)
 	}
-	if rules := DefaultPoliciesForDomain(""); len(rules) != 21 {
-		t.Fatalf("DefaultPoliciesForDomain(empty) returned %d rules, want 21 global-template rules", len(rules))
+	if rules := DefaultPoliciesForDomain(""); len(rules) != 24 {
+		t.Fatalf("DefaultPoliciesForDomain(empty) returned %d rules, want 24 global-template rules", len(rules))
 	}
 
 	subjects := []struct {

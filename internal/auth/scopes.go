@@ -102,6 +102,19 @@ type ScopeRequest struct {
 // request names a resource ("knowledge", "code_repo", ...) it must match the
 // entry's resource; an empty or "*" resource places no resource constraint.
 //
+// search_feedback is a special case for backwards compatibility: it is now
+// authorized by the independent feedback action, but keys created before the
+// split carry only "search" or "knowledge:search" in their scope whitelist.
+// Those two legacy entries (and only those) still allow search_feedback; they
+// do not allow feedback on other resources and feedback entries never grant
+// search. New keys can use "feedback", "knowledge:feedback", the
+// "search_feedback" tool name, or "knowledge:*".
+//
+// The legacy feedback alias is limited to requests for the feedback action on
+// the knowledge resource (tool "" or "search_feedback", resource "" or
+// "knowledge"). It therefore leaves search_knowledge, search_code and every
+// other tool's scope behavior unchanged.
+//
 // When only an action is checked (Tool and Resource empty), "knowledge:read"
 // matches action "read".
 func (s ScopeSet) Allows(req ScopeRequest) bool {
@@ -121,12 +134,21 @@ func (s ScopeSet) Allows(req ScopeRequest) bool {
 			}
 		}
 	}
+	// Legacy compatibility: before feedback became an independent action,
+	// search_feedback was authorized by the search action. Limit the alias to
+	// feedback on knowledge so it never grants search or code-repo tools.
+	legacyFeedbackCompat := action == ActionFeedback &&
+		(tool == "" || tool == "search_feedback") &&
+		(resource == "" || resource == ResourceKnowledge)
 	for _, raw := range s {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
 			continue
 		}
 		if entry == "*" {
+			return true
+		}
+		if legacyFeedbackCompat && (entry == ActionSearch || entry == ResourceKnowledge+":"+ActionSearch) {
 			return true
 		}
 		if tool != "" && entry == tool {
@@ -210,7 +232,7 @@ type ToolSpec struct {
 // intentionally absent; callers can still pass an explicit action to Allows.
 var toolSpecs = map[string]ToolSpec{
 	"search_knowledge":         {Action: ActionSearch, Resource: ResourceKnowledge},
-	"search_feedback":          {Action: ActionSearch, Resource: ResourceKnowledge},
+	"search_feedback":          {Action: ActionFeedback, Resource: ResourceKnowledge},
 	"search_code":              {Action: ActionSearch, Resource: ResourceCodeRepo},
 	"get_knowledge":            {Action: ActionRead, Resource: ResourceKnowledge},
 	"get_evidence":             {Action: ActionRead, Resource: ResourceKnowledge},

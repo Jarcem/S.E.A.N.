@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/config"
 	"github.com/Jarcem/SEAN/internal/domain"
 	"github.com/Jarcem/SEAN/internal/store"
 )
@@ -37,9 +38,9 @@ type aclIsolationFixture struct {
 	keyBItem domain.APIKey
 }
 
-func newACLIsolationFixture(t *testing.T) *aclIsolationFixture {
+func newACLIsolationFixture(t *testing.T, mutate ...func(*config.Config)) *aclIsolationFixture {
 	t.Helper()
-	srv, st, _, adminKey := testAPIServer(t)
+	srv, st, _, adminKey := testAPIServer(t, mutate...)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	f := &aclIsolationFixture{srv: srv, st: st, ts: ts, adminKey: adminKey}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,18 @@ import (
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	now := time.Now()
+	if remaining, locked := s.loginGuard.locked(ip, now); locked {
+		retry := int(math.Ceil(remaining.Seconds()))
+		if retry < 1 {
+			retry = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		_ = s.St.InsertAudit(r.Context(), domain.AuditEvent{Actor: "anonymous", ActorType: string(auth.ActorTypeUser), Action: "admin_login", ResourceType: "iam", ResourceID: "session", Decision: "deny", Detail: "login locked after repeated failures", IP: ip})
+		writeError(w, tooManyRequests(fmt.Sprintf("too many failed login attempts; login is locked, try again in %d seconds", retry)))
+		return
+	}
 	var in struct {
 		APIKey string `json:"api_key"`
 	}
@@ -32,6 +45,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := s.authenticateKey(r.Context(), raw)
 	if err != nil {
+		lockedNow := s.loginGuard.recordFailure(ip, now)
+		detail := "invalid credentials"
+		if lockedNow {
+			detail = "invalid credentials; failure lock engaged"
+		}
+		_ = s.St.InsertAudit(r.Context(), domain.AuditEvent{Actor: "anonymous", ActorType: string(auth.ActorTypeUser), Action: "admin_login", ResourceType: "iam", ResourceID: "session", Decision: "deny", Detail: detail, IP: ip})
 		s.writeAuthError(w, err)
 		return
 	}
@@ -39,20 +58,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, forbidden("admin role required"))
 		return
 	}
+	// A successful admin login clears the IP's failure counter and lock.
+	s.loginGuard.reset(ip)
 	sess, err := s.Sessions.Create(p)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sess.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(time.Until(sess.ExpiresAt).Seconds())})
-	_ = s.St.InsertAudit(r.Context(), actorAudit(p, "admin_login", "iam", "session", "", "allow", ""))
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sess.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.cookieSecure(r), MaxAge: int(time.Until(sess.ExpiresAt).Seconds())})
+	_ = s.St.InsertAudit(r.Context(), s.actorAuditAtIP(r, p, "admin_login", "iam", "session", "", "allow", ""))
 	writeJSON(w, 200, map[string]any{"authenticated": true, "role": p.Role, "expires_at": sess.ExpiresAt.Format(time.RFC3339)})
 }
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.Sessions.Delete(c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1, SameSite: http.SameSiteLaxMode, Secure: s.cookieSecure(r)})
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -72,6 +93,22 @@ func actorAudit(p auth.Principal, action, resType, resID, acl, decision, detail 
 }
 func systemAudit(action, resType, resID, acl, decision, detail string) domain.AuditEvent {
 	return domain.AuditEvent{Actor: "system", ActorType: "system", Action: action, ResourceType: resType, ResourceID: resID, ACLPolicyID: acl, Decision: decision, Detail: detail}
+}
+
+// actorAuditAtIP projects p for an audit event and records the effective
+// client IP (trust-proxy aware). Entrypoints that have an *http.Request use
+// this so login/import/agent audit rows carry the same IP as the rate limits.
+func (s *Server) actorAuditAtIP(r *http.Request, p auth.Principal, action, resType, resID, acl, decision, detail string) domain.AuditEvent {
+	e := actorAudit(p, action, resType, resID, acl, decision, detail)
+	e.IP = s.clientIP(r)
+	return e
+}
+
+// cookieSecure reports whether the admin session cookie must carry Secure:
+// always over TLS, or when SEAN_COOKIE_SECURE=true (e.g. TLS terminated by a
+// trusted reverse proxy). HttpOnly and SameSite=Lax are always set.
+func (s *Server) cookieSecure(r *http.Request) bool {
+	return (r != nil && r.TLS != nil) || s.Cfg.CookieSecure
 }
 
 func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request, p auth.Principal) {

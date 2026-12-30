@@ -36,19 +36,26 @@ const (
 	ActionConfig   = "config"
 	ActionMaintain = "maintain"
 	ActionManage   = "manage"
+	// ActionFeedback is the independent action for search_feedback. It is
+	// separate from ActionSearch so feedback can be granted (or withheld)
+	// without granting search, and search can be granted without feedback.
+	// Legacy keys whose scopes carry "search" or "knowledge:search" remain
+	// allowed to call search_feedback; see ScopeSet.Allows.
+	ActionFeedback = "feedback"
 
 	ActionWildcard = "*"
 )
 
-// AllActions returns the eight action verbs from design §4.1 in order.
+// AllActions returns the nine action verbs from design §4.1 plus the M1.1-A
+// independent feedback action, in order.
 func AllActions() []string {
-	return []string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionConfig, ActionMaintain, ActionManage}
+	return []string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionConfig, ActionMaintain, ActionManage, ActionFeedback}
 }
 
-// IsAction reports whether action is one of the eight canonical actions.
+// IsAction reports whether action is one of the nine canonical actions.
 func IsAction(action string) bool {
 	switch action {
-	case ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionConfig, ActionMaintain, ActionManage:
+	case ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionConfig, ActionMaintain, ActionManage, ActionFeedback:
 		return true
 	}
 	return false
@@ -115,27 +122,32 @@ type RoleGrant struct {
 // §4.3. As the table specifies one "default obj range" per role, every listed
 // action applies to every listed object pattern of that role:
 //
-//	rd-agent        search/read/propose      on knowledge/* and code_repo/*
-//	reviewer        search/read/propose/publish/approve on knowledge/*
-//	web-user        search/read/propose      on knowledge/*
+//	rd-agent        search/read/propose/feedback on knowledge/* and code_repo/*
+//	reviewer        search/read/propose/publish/approve/feedback on knowledge/*
+//	web-user        search/read/propose/feedback on knowledge/*
 //	maintenance-bot search/read/maintain     on knowledge/* and system/*
 //	admin           all actions              on * in every domain
+//
+// feedback is granted to rd-agent, reviewer and web-user on knowledge/* only
+// and deliberately not to maintenance-bot. rd-agent's other actions cover both
+// of its object ranges; defaultDomainPolicies restricts feedback to
+// knowledge/* so the grant is not widened to code_repo/*.
 func DefaultRoleMatrix() []RoleGrant {
 	return []RoleGrant{
 		{
 			Role:    RoleRDAgent,
 			Objects: []string{"knowledge/*", "code_repo/*"},
-			Actions: []string{ActionSearch, ActionRead, ActionPropose},
+			Actions: []string{ActionSearch, ActionRead, ActionPropose, ActionFeedback},
 		},
 		{
 			Role:    RoleReviewer,
 			Objects: []string{"knowledge/*"},
-			Actions: []string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove},
+			Actions: []string{ActionSearch, ActionRead, ActionPropose, ActionPublish, ActionApprove, ActionFeedback},
 		},
 		{
 			Role:    RoleWebUser,
 			Objects: []string{"knowledge/*"},
-			Actions: []string{ActionSearch, ActionRead, ActionPropose},
+			Actions: []string{ActionSearch, ActionRead, ActionPropose, ActionFeedback},
 		},
 		{
 			Role:    RoleMaintenanceBot,
@@ -168,6 +180,12 @@ func defaultDomainPolicies(dom string) []PolicyRule {
 		}
 		for _, obj := range g.Objects {
 			for _, act := range g.Actions {
+				// feedback is a knowledge-only action: rd-agent's grant also
+				// lists code_repo/* for its other actions, so skip feedback
+				// there instead of widening it beyond the role matrix.
+				if act == ActionFeedback && obj != "knowledge/*" {
+					continue
+				}
 				rules = append(rules, PolicyRule{
 					Sub: RoleSubject(g.Role),
 					Dom: dom,

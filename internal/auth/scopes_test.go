@@ -124,6 +124,24 @@ func TestScopeSetAllows(t *testing.T) {
 		{"manage tool without action", ScopeSet{"manage"}, ScopeRequest{Tool: "manage_api_key"}, false},
 		{"unmatched entry", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "get_evidence", Action: "read", Resource: "knowledge"}, false},
 		{"tool entries do not leak across tools", ScopeSet{"get_evidence"}, ScopeRequest{Tool: "get_knowledge", Action: "read"}, false},
+
+		// search_feedback has its own feedback action. New scopes grant it
+		// without granting search; legacy "search"/"knowledge:search" keep
+		// working for search_feedback only.
+		{"feedback tool entry", ScopeSet{"search_feedback"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"bare feedback allows feedback", ScopeSet{"feedback"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"resource feedback allows feedback", ScopeSet{"knowledge:feedback"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"bare feedback denies search", ScopeSet{"feedback"}, ScopeRequest{Tool: "search_knowledge", Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"resource feedback denies search", ScopeSet{"knowledge:feedback"}, ScopeRequest{Tool: "search_knowledge", Action: ActionSearch, Resource: ResourceKnowledge}, false},
+		{"legacy bare search allows feedback", ScopeSet{"search"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"legacy knowledge:search allows feedback", ScopeSet{"knowledge:search"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"legacy search allows search_feedback without explicit action", ScopeSet{"search"}, ScopeRequest{Tool: "search_feedback"}, true},
+		{"legacy search denies feedback on code_repo", ScopeSet{"search"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceCodeRepo}, false},
+		{"legacy search keeps search_knowledge unaffected", ScopeSet{"search"}, ScopeRequest{Tool: "search_knowledge", Action: ActionSearch, Resource: ResourceKnowledge}, true},
+		{"legacy search keeps search_code unaffected", ScopeSet{"search"}, ScopeRequest{Tool: "search_code", Action: ActionSearch, Resource: ResourceCodeRepo}, true},
+		{"legacy search denies code_repo tool", ScopeSet{"knowledge:search"}, ScopeRequest{Tool: "search_code", Action: ActionSearch, Resource: ResourceCodeRepo}, false},
+		{"search_knowledge tool entry does not grant feedback", ScopeSet{"search_knowledge"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, false},
+		{"read scope does not grant feedback", ScopeSet{"read"}, ScopeRequest{Tool: "search_feedback", Action: ActionFeedback, Resource: ResourceKnowledge}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,6 +205,11 @@ func TestScopeSetAllowsResourceType(t *testing.T) {
 		{"bare read denies knowledge search", ScopeSet{"read"}, ScopeRequest{Action: ActionSearch, Resource: ResourceKnowledge}, false},
 		{"knowledge:read allows knowledge read via get_knowledge", ScopeSet{"knowledge:read"}, ScopeRequest{Tool: "get_knowledge", Action: ActionRead, Resource: ResourceKnowledge}, true},
 		{"knowledge:* allows knowledge search", ScopeSet{"knowledge:*"}, ScopeRequest{Tool: "search_knowledge", Action: ActionSearch, Resource: ResourceKnowledge}, true},
+		{"bare feedback allows knowledge feedback", ScopeSet{"feedback"}, ScopeRequest{Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"knowledge:feedback allows knowledge feedback", ScopeSet{"knowledge:feedback"}, ScopeRequest{Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"legacy search allows knowledge feedback", ScopeSet{"search"}, ScopeRequest{Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"legacy knowledge:search allows knowledge feedback", ScopeSet{"knowledge:search"}, ScopeRequest{Action: ActionFeedback, Resource: ResourceKnowledge}, true},
+		{"legacy search denies code_repo feedback", ScopeSet{"search"}, ScopeRequest{Action: ActionFeedback, Resource: ResourceCodeRepo}, false},
 
 		// Empty or wildcard resources impose no resource-type constraint.
 		{"search_code entry allows unspecified resource", ScopeSet{"search_code"}, ScopeRequest{Action: ActionSearch}, true},
@@ -240,6 +263,15 @@ func TestScopeResourceBoundariesThroughAllowed(t *testing.T) {
 		{"action-only read allows knowledge read", []string{"read"}, "knowledge/project-alpha", ActionRead, "get_knowledge", true},
 		{"resource:action read allows knowledge read", []string{"knowledge:read"}, "knowledge/project-alpha", ActionRead, "get_knowledge", true},
 		{"resource:action search allows knowledge search", []string{"knowledge:search"}, "knowledge/project-alpha", ActionSearch, "", true},
+		{"search_feedback tool allows feedback", []string{"search_feedback"}, "knowledge/project-alpha", ActionFeedback, "search_feedback", true},
+		{"feedback action allows feedback", []string{"feedback"}, "knowledge/project-alpha", ActionFeedback, "search_feedback", true},
+		{"knowledge:feedback allows feedback", []string{"knowledge:feedback"}, "knowledge/project-alpha", ActionFeedback, "search_feedback", true},
+		{"feedback action denies search", []string{"feedback"}, "knowledge/project-alpha", ActionSearch, "search_knowledge", false},
+		{"legacy search allows feedback", []string{"search"}, "knowledge/project-alpha", ActionFeedback, "search_feedback", true},
+		{"legacy knowledge:search allows feedback", []string{"knowledge:search"}, "knowledge/project-alpha", ActionFeedback, "search_feedback", true},
+		{"legacy search still allows search", []string{"search"}, "knowledge/project-alpha", ActionSearch, "search_knowledge", true},
+		{"legacy search denies code_repo tool", []string{"knowledge:search"}, "code_repo/12", ActionSearch, "search_code", false},
+		{"read scope denies feedback", []string{"read"}, "knowledge/project-alpha", ActionFeedback, "search_feedback", false},
 		{"resource wildcard allows knowledge search", []string{"knowledge:*"}, "knowledge/project-alpha", ActionSearch, "search_knowledge", true},
 		{"resource wildcard denies code_repo search", []string{"knowledge:*"}, "code_repo/12", ActionSearch, "search_code", false},
 	}
@@ -314,6 +346,12 @@ func TestScopeSetAllowsAction(t *testing.T) {
 		{"bare action not search", ScopeSet{"read"}, ActionSearch, false},
 		{"tool entry read", ScopeSet{"get_knowledge"}, ActionRead, true},
 		{"tool entry read not search", ScopeSet{"get_knowledge"}, ActionSearch, false},
+		{"feedback allows feedback action", ScopeSet{"feedback"}, ActionFeedback, true},
+		{"knowledge:feedback allows feedback action", ScopeSet{"knowledge:feedback"}, ActionFeedback, true},
+		{"feedback does not allow search action", ScopeSet{"feedback"}, ActionSearch, false},
+		{"legacy search allows feedback action", ScopeSet{"search"}, ActionFeedback, true},
+		{"legacy knowledge:search allows feedback action", ScopeSet{"knowledge:search"}, ActionFeedback, true},
+		{"search_feedback tool allows feedback action", ScopeSet{"search_feedback"}, ActionFeedback, true},
 		{"wildcard", ScopeSet{"*"}, ActionManage, true},
 	}
 	for _, tc := range cases {
@@ -347,6 +385,13 @@ func TestScopeSetAllowsTool(t *testing.T) {
 		{"tool entry does not cover evidence", ScopeSet{"get_knowledge"}, "get_evidence", false},
 		{"tool action pair", ScopeSet{"get_knowledge:read"}, "get_knowledge", true},
 		{"tool action pair does not cover evidence", ScopeSet{"get_knowledge:read"}, "get_evidence", false},
+		{"feedback covers search_feedback", ScopeSet{"feedback"}, "search_feedback", true},
+		{"knowledge:feedback covers search_feedback", ScopeSet{"knowledge:feedback"}, "search_feedback", true},
+		{"feedback does not cover search_knowledge", ScopeSet{"feedback"}, "search_knowledge", false},
+		{"search_feedback tool entry covers itself", ScopeSet{"search_feedback"}, "search_feedback", true},
+		{"legacy search covers search_feedback", ScopeSet{"search"}, "search_feedback", true},
+		{"legacy knowledge:search covers search_feedback", ScopeSet{"knowledge:search"}, "search_feedback", true},
+		{"legacy search keeps search_knowledge covered", ScopeSet{"search"}, "search_knowledge", true},
 	}
 	for _, tc := range cases {
 		if got := tc.scopes.AllowsTool(tc.tool); got != tc.want {
@@ -358,6 +403,7 @@ func TestScopeSetAllowsTool(t *testing.T) {
 func TestLookupTool(t *testing.T) {
 	want := map[string]ToolSpec{
 		"search_knowledge":         {Action: ActionSearch, Resource: ResourceKnowledge},
+		"search_feedback":          {Action: ActionFeedback, Resource: ResourceKnowledge},
 		"search_code":              {Action: ActionSearch, Resource: ResourceCodeRepo},
 		"get_knowledge":            {Action: ActionRead, Resource: ResourceKnowledge},
 		"get_evidence":             {Action: ActionRead, Resource: ResourceKnowledge},

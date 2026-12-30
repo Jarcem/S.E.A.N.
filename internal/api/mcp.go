@@ -80,7 +80,7 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		return nil, out, nil
 	})
 	mcp.AddTool[service.SearchFeedbackInput, any](srv, &mcp.Tool{Name: "search_feedback", Description: "Call after finishing the task to report which returned knowledge items were adopted, rejected, or unused for a prior search_knowledge or POST /api/agent/search call. Pass the search_id from its response; omitted returned items are recorded as unused."}, func(ctx context.Context, req *mcp.CallToolRequest, args service.SearchFeedbackInput) (*mcp.CallToolResult, any, error) {
-		if !s.can(p, "knowledge/*", "search", "search_feedback") {
+		if !s.canAgentFeedback(p) {
 			return nil, nil, errors.New("E4031: no permission to submit search feedback")
 		}
 		out, err := s.Svc.SubmitSearchFeedback(ctx, args, p.ID, p.Subject())
@@ -109,6 +109,14 @@ func (s *Server) withPrincipal(next http.Handler) http.Handler {
 			writeError(w, unauthorized("invalid or missing credentials"))
 			return
 		}
+		// MCP requests share the per-key token bucket and concurrency budget
+		// with authenticated HTTP API calls; invalid credentials never reach
+		// this point and therefore never consume a key's budget.
+		release, ok := s.acquireKeySlot(w, p)
+		if !ok {
+			return
+		}
+		defer release()
 		ctx := context.WithValue(r.Context(), principalKey, p)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

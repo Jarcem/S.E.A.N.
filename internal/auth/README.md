@@ -50,15 +50,18 @@ admin 基础角色或全局 admin 绑定保持全局，不受自身 `ACLPolicyID
 
 | 角色 | 动作 | 默认 obj 范围 |
 |---|---|---|
-| `rd-agent` | search / read / propose | `knowledge/*`、`code_repo/*` |
-| `reviewer` | search / read / propose / publish / approve | `knowledge/*` |
-| `web-user` | search / read / propose | `knowledge/*` |
+| `rd-agent` | search / read / propose / feedback | `knowledge/*`、`code_repo/*` |
+| `reviewer` | search / read / propose / publish / approve / feedback | `knowledge/*` |
+| `web-user` | search / read / propose / feedback | `knowledge/*` |
 | `maintenance-bot` | search / read / maintain | `knowledge/*`、`system/*` |
-| `admin` | 全部 8 个动作 | `*`（所有域，全局） |
+| `admin` | 全部 9 个动作 | `*`（所有域，全局） |
 
-说明：设计 §4.3 每行只给一个“默认 obj 范围”，因此该角色的每个动作作用于其全部 obj 范围。
+说明：设计 §4.3 每行只给一个“默认 obj 范围”，因此该角色的每个动作作用于其全部 obj 范围
+（`feedback` 例外：仅作用于 `knowledge/*`，不会扩展到 `rd-agent` 的 `code_repo/*`）。
 `admin` 是一条全局通配规则 `p, role:admin, *, *, *, allow`。默认矩阵之外的请求一律默认拒绝。
 `knowledge_domain` 是设计 §4.2 的资源词汇，但预置角色未默认授予（仅 admin 通配覆盖）。
+`feedback` 是 `search_feedback` 的独立动作：授予 `rd-agent`、`reviewer`、`web-user`（`knowledge/*`），
+`maintenance-bot` 不授予，`admin` 由通配规则覆盖；`feedback` 与 `search` 互不蕴含。
 
 ## API Key 与 key_hash
 
@@ -83,7 +86,10 @@ kh, err := auth.ParseKeyHash(stored) // kh.Fingerprint / kh.PHC
 
 - 条目可以是工具名（`search_knowledge`）、`resource:action`（`knowledge:read`，动作可为 `*`）、动作词（`read`）或 `*`；
 - `scope.Allows(ScopeRequest{Tool, Action, Resource})`；工具名/动作可通过内置 `LookupTool` 映射补齐
-  （`search_knowledge`→search/knowledge、`get_evidence`→read/knowledge、`commit_knowledge`→publish/knowledge 等，共 14 个文档工具）；
+  （`search_knowledge`→search/knowledge、`search_feedback`→feedback/knowledge、`get_evidence`→read/knowledge、`commit_knowledge`→publish/knowledge 等，共 15 个文档工具）；
+- `search_feedback` 现在由独立动作 `feedback` 授权：`feedback`、`knowledge:feedback`、`search_feedback`、`knowledge:*` 均可放行；
+  为兼容拆分前的旧 Key，`search` 与 `knowledge:search` 仍可放行 `search_feedback`（仅限 knowledge 资源的 feedback 请求），
+  但 `feedback` 不会放行 `search_knowledge`，旧 `search` 也不会影响 `search_code` 等其它工具；
 - `Enforcer.Allowed(p, dom, obj, act, tool)` = `p.Scopes.Allows(...)` && `EnforcePrincipal(...)`；
 - 文档未给动作映射的 M2 工具（如 `analyze_change_impact`）不在 `LookupTool` 表中，请显式传 `act` 或使用工具名条目；
 - `ParseScopes([]byte)` 拒绝非字符串成员（如 `[null]`、`[1]`）。
@@ -132,7 +138,7 @@ err := enf.Reload(rows, bindings) // 原子替换全部策略；校验失败时�
 ## 关键常量
 
 - 角色：`RoleRDAgent`、`RoleReviewer`、`RoleWebUser`、`RoleMaintenanceBot`、`RoleAdmin`；
-- 动作：`ActionSearch`、`ActionRead`、`ActionPropose`、`ActionPublish`、`ActionApprove`、`ActionConfig`、`ActionMaintain`、`ActionManage`；
+- 动作：`ActionSearch`、`ActionRead`、`ActionPropose`、`ActionPublish`、`ActionApprove`、`ActionConfig`、`ActionMaintain`、`ActionManage`、`ActionFeedback`；
 - 资源：`ResourceKnowledge`、`ResourceCodeRepo`、`ResourceConfig`、`ResourceIAM`、`ResourceAudit`、`ResourceSystem`、`ResourceKnowledgeDomain`。
 
 ## 测试
@@ -193,15 +199,17 @@ An admin base role or a global admin binding remains global and is not limited b
 
 | Role | Actions | Default obj range |
 |---|---|---|
-| `rd-agent` | search / read / propose | `knowledge/*`, `code_repo/*` |
-| `reviewer` | search / read / propose / publish / approve | `knowledge/*` |
-| `web-user` | search / read / propose | `knowledge/*` |
+| `rd-agent` | search / read / propose / feedback | `knowledge/*`, `code_repo/*` |
+| `reviewer` | search / read / propose / publish / approve / feedback | `knowledge/*` |
+| `web-user` | search / read / propose / feedback | `knowledge/*` |
 | `maintenance-bot` | search / read / maintain | `knowledge/*`, `system/*` |
-| `admin` | all 8 actions | `*` (all domains, global) |
+| `admin` | all 9 actions | `*` (all domains, global) |
 
-Notes: design §4.3 gives one default obj range per row, so each action of that role applies to all of its obj ranges.
+Notes: design §4.3 gives one default obj range per row, so each action of that role applies to all of its obj ranges
+(the exception is `feedback`, which applies to `knowledge/*` only and is not widened to `rd-agent`'s `code_repo/*`).
 `admin` is a global wildcard rule `p, role:admin, *, *, *, allow`. Requests outside the default matrix are denied by default.
 `knowledge_domain` is a resource vocabulary in design §4.2 but is not granted to built-in roles by default (only the admin wildcard covers it).
+`feedback` is the independent action for `search_feedback`: granted to `rd-agent`, `reviewer` and `web-user` on `knowledge/*`, not granted to `maintenance-bot`, and covered for `admin` by the wildcard. `feedback` and `search` never imply each other.
 
 ## API Key and key_hash
 
@@ -225,7 +233,8 @@ kh, err := auth.ParseKeyHash(stored) // kh.Fingerprint / kh.PHC
 `ScopeSet` (`api_key.scopes`, `[]string`) empty/`nil` or containing `"*"` -> no extra restriction; otherwise it can only narrow:
 
 - Entries can be a tool name (`search_knowledge`), `resource:action` (`knowledge:read`, action may be `*`), an action word (`read`) or `*`;
-- `scope.Allows(ScopeRequest{Tool, Action, Resource})`; tool names/actions can be completed via the built-in `LookupTool` mapping (`search_knowledge`->search/knowledge, `get_evidence`->read/knowledge, `commit_knowledge`->publish/knowledge, etc.; 14 documented tools);
+- `scope.Allows(ScopeRequest{Tool, Action, Resource})`; tool names/actions can be completed via the built-in `LookupTool` mapping (`search_knowledge`->search/knowledge, `search_feedback`->feedback/knowledge, `get_evidence`->read/knowledge, `commit_knowledge`->publish/knowledge, etc.; 15 documented tools);
+- `search_feedback` is now authorized by the independent `feedback` action: `feedback`, `knowledge:feedback`, `search_feedback` and `knowledge:*` all allow it. For compatibility with pre-split keys, `search` and `knowledge:search` also allow `search_feedback` (limited to feedback requests on the knowledge resource), while `feedback` never allows `search_knowledge` and legacy `search` entries leave `search_code` and other tools unchanged;
 - `Enforcer.Allowed(p, dom, obj, act, tool)` = `p.Scopes.Allows(...)` && `EnforcePrincipal(...)`;
 - M2 tools without an action mapping in the docs (e.g. `analyze_change_impact`) are not in the `LookupTool` table; pass `act` explicitly or use a tool-name entry;
 - `ParseScopes([]byte)` rejects non-string members (e.g. `[null]`, `[1]`).
@@ -273,7 +282,7 @@ err := enf.Reload(rows, bindings) // atomically replaces all policies; keeps old
 ## Key constants
 
 - Roles: `RoleRDAgent`, `RoleReviewer`, `RoleWebUser`, `RoleMaintenanceBot`, `RoleAdmin`;
-- Actions: `ActionSearch`, `ActionRead`, `ActionPropose`, `ActionPublish`, `ActionApprove`, `ActionConfig`, `ActionMaintain`, `ActionManage`;
+- Actions: `ActionSearch`, `ActionRead`, `ActionPropose`, `ActionPublish`, `ActionApprove`, `ActionConfig`, `ActionMaintain`, `ActionManage`, `ActionFeedback`;
 - Resources: `ResourceKnowledge`, `ResourceCodeRepo`, `ResourceConfig`, `ResourceIAM`, `ResourceAudit`, `ResourceSystem`, `ResourceKnowledgeDomain`.
 
 ## Tests

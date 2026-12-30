@@ -22,10 +22,15 @@ import (
 	"github.com/Jarcem/SEAN/internal/store"
 )
 
-func testAPIServer(t *testing.T) (*Server, *store.Store, string, string) {
+func testAPIServer(t *testing.T, mutate ...func(*config.Config)) (*Server, *store.Store, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Config{DataDir: dir, DBBackend: "sqlite", SQLitePath: filepath.Join(dir, "sean.db"), ConfigSeed: 77, EmbeddingDim: 32, SearchBackend: "embedded", Addr: ":0"}
+	for _, m := range mutate {
+		if m != nil {
+			m(&cfg)
+		}
+	}
 	st, err := store.Open(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -88,12 +88,31 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, p auth.Pri
 		writeError(w, forbidden("propose permission required"))
 		return
 	}
+	// Total request cap (default 512 MiB, SEAN_MAX_UPLOAD_MB): reject early
+	// when Content-Length is already over budget, and wrap the body so chunked
+	// or mis-declared requests cannot exceed it either. Per-file (100 MiB),
+	// file-count (20) and extension limits below are unchanged.
+	maxBytes := s.Cfg.MaxUploadBytes()
+	maxMiB := s.Cfg.MaxUploadMB
+	if maxMiB <= 0 {
+		maxMiB = 512
+	}
+	if r.ContentLength > maxBytes {
+		writeError(w, badRequest(fmt.Sprintf("upload exceeds maximum total size of %d MiB", maxMiB)))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	var docs []domain.SourceDocument
 	var jobs []domain.SourceImportJob
 	projectID, domainName, aclID := "", "", ""
 	if strings.HasPrefix(ct, "multipart/form-data") {
 		if e := r.ParseMultipartForm(100 << 20); e != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(e, &maxErr) || strings.Contains(e.Error(), "request body too large") {
+				writeError(w, badRequest(fmt.Sprintf("upload exceeds maximum total size of %d MiB", maxMiB)))
+				return
+			}
 			writeError(w, badRequest("invalid multipart form: "+e.Error()))
 			return
 		}
@@ -193,7 +212,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, p auth.Pri
 	for i := range docs {
 		items = append(items, map[string]any{"source": docs[i], "job": jobs[i]})
 	}
-	_ = s.St.InsertAudit(r.Context(), actorAudit(p, "source_import_create", "source_document", docs[0].ID, docs[0].ACLPolicyID, "allow", fmt.Sprintf("jobs=%d", len(jobs))))
+	_ = s.St.InsertAudit(r.Context(), s.actorAuditAtIP(r, p, "source_import_create", "source_document", docs[0].ID, docs[0].ACLPolicyID, "allow", fmt.Sprintf("jobs=%d", len(jobs))))
 	writeJSON(w, 202, map[string]any{"job_id": jobs[0].ID, "items": items})
 }
 func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request, p auth.Principal) {

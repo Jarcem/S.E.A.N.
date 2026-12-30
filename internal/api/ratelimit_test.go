@@ -29,7 +29,7 @@ func TestRateLimitMiddleware(t *testing.T) {
 		calls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	h := rateLimit(2, time.Minute, next)
+	h := (&Server{}).rateLimit(2, time.Minute, next)
 	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/x", nil)
 		req.RemoteAddr = "10.0.0.1:1234"

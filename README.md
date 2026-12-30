@@ -456,6 +456,8 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 
 `adopted` means the agent explicitly used that knowledge item; `rejected` means it explicitly judged it wrong or irrelevant; `unused` means returned but not used. Items omitted from a feedback payload default to `unused`, and re-submitting feedback for a search replaces the previous verdict set. Searches without feedback are excluded from adoption/noise denominators (they still count in total searches for coverage). These are self-selected observational samples, not a randomized A/B test.
 
+**Permission and audit**: `search_feedback` (MCP) and `POST /api/search/feedback` require the independent `feedback` action on `knowledge/*`; the preset roles `rd-agent`, `reviewer` and `web-user` grant it, `admin` covers it via wildcard, and `maintenance-bot` does not. Scopes can use `feedback`, `knowledge:feedback`, `search_feedback` or `knowledge:*`. For compatibility, existing keys scoped to `search` or `knowledge:search` can still call `search_feedback` (both for HTTP and MCP, including bound-ACL searches), while `feedback` never grants `search_knowledge` and no non-feedback tool behavior changes. The stored audit action remains `search_feedback`.
+
 ### Configuration cards
 
 - **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; when the saved config differs from the active process it triggers a seamless automatic restart (no manual restart; embedding model/dimension changes also need a re-index).
@@ -708,7 +710,7 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/agent/selftest` | Read-only capability selftest (writes no events, reveals no key) |
 | POST | `/api/agent/wiki-hint` | Non-citable Wiki-Hint summary hints (no `search_event`; rate limit 240/min/IP) |
 | POST | `/api/agent/turn` | Platform-hook turn reporting (Wiki-Hint coverage denominator, idempotent) |
-| POST | `/api/search/feedback` | Submit `search_feedback` verdicts for a `search_id` (Bearer; search scope) |
+| POST | `/api/search/feedback` | Submit `search_feedback` verdicts for a `search_id` (Bearer; `knowledge/*` + `feedback` action, or legacy `search`/`knowledge:search` scope) |
 | POST | `/mcp` | Streamable HTTP MCP endpoint |
 | GET | `/admin/` | Embedded admin console |
 
@@ -751,6 +753,17 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | Retry backoff cap |
 | `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | Job queue scan interval |
 | `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Requeue a job that has been `running` longer than this |
+| `SEAN_KEY_RATE_LIMIT_QPS` | `100` | Per-API-key token-bucket refill rate for authenticated HTTP and MCP requests |
+| `SEAN_KEY_RATE_LIMIT_BURST` | `200` | Per-API-key token-bucket burst |
+| `SEAN_KEY_MAX_CONCURRENT` | `32` | Per-API-key maximum in-flight requests |
+| `SEAN_ADMIN_RATE_LIMIT_PER_MIN` | `600` | Shared per-IP budget for admin endpoints (login keeps its own 20/min per-IP limit) |
+| `SEAN_LOGIN_MAX_FAILURES` | `5` | Failed admin logins per IP before lockout |
+| `SEAN_LOGIN_LOCK_SECONDS` | `900` | Lockout duration after too many failed admin logins |
+| `SEAN_TRUST_PROXY` | `false` | Trust the first valid `X-Forwarded-For` / `X-Real-IP` hop; leave `false` unless behind a trusted reverse proxy |
+| `SEAN_COOKIE_SECURE` | `false` | Force the `Secure` flag on the admin session cookie (always set over TLS) |
+| `SEAN_MAX_UPLOAD_MB` | `512` | Total per-request upload cap in MiB (per-file cap stays 100 MiB, max 20 files) |
+
+**Input boundaries (M1.1-A R-06)**: authenticated HTTP API and MCP requests consume one token bucket (`QPS`/`burst`) and a concurrency slot keyed by API key ID (`principal.ID`, fallback subject); exceeding either returns `429 E4291` (MCP uses the same JSON error) and invalid credentials consume no key budget. Different keys are independent. The admin endpoints share one per-IP budget; login keeps 20/min per IP and additionally locks an IP for `SEAN_LOGIN_LOCK_SECONDS` after `SEAN_LOGIN_MAX_FAILURES` failures within that window (a successful login resets the counter); locked attempts return `429 E4291` with a clear message and `Retry-After`. `clientIP` uses `RemoteAddr` unless `SEAN_TRUST_PROXY=true`, in which case the first valid `X-Forwarded-For` hop, then `X-Real-IP`, then `RemoteAddr` is used for login/import/agent/admin limits and audit IP. Admin session cookies keep `HttpOnly` + `SameSite=Lax` and add `Secure` when `r.TLS != nil` or `SEAN_COOKIE_SECURE=true`. Requests over the total upload cap are rejected with `400 E4001`; the 100 MiB per-file, 20-file and extension-whitelist limits remain. Source URL downloads keep scheme/userinfo/port/public-IP validation and per-hop redirect checks, and use a custom `DialContext` that re-resolves the host at dial time, validates every resolved IP is public and dials the validated IP literal so DNS rebinding cannot swap the target between check and connect.
 
 The embedding and LLM provider settings are also editable in the admin console (**Configuration → Model providers**) and are persisted in the `model_config` setting, which overrides these environment variables on the next start. API keys are write-only: the console stores them and shows only a masked hint.
 

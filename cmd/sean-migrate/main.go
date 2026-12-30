@@ -12,8 +12,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Jarcem/SEAN/internal/config"
+	"github.com/Jarcem/SEAN/internal/domain"
 	"github.com/Jarcem/SEAN/internal/scheduler"
 	"github.com/Jarcem/SEAN/internal/store"
 )
@@ -36,7 +38,76 @@ var tables = []string{
 	"error_citation_review",
 	"knowledge_conflict", "knowledge_classification", "wiki_change_event",
 	"wiki_draft", "wiki_summary_card", "wiki_hint_event", "agent_turn",
-	"scheduler_job",
+	"scheduler_job", "scheduler_run",
+}
+
+// migratePeriodicTypes mirrors the periodic job registry in cmd/sean. The
+// intervals are only used when migration must create a canonical row for a
+// type that has no legacy pending row; the running service reads the live
+// intervals again on every completion.
+func migratePeriodicTypes() []scheduler.PeriodicType {
+	envOr := func(key string, def time.Duration) func(context.Context) time.Duration {
+		return func(context.Context) time.Duration {
+			if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+				if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+					return d
+				}
+			}
+			return def
+		}
+	}
+	return []scheduler.PeriodicType{
+		{Type: "reconcile", Interval: envOr("SEAN_RECONCILE_INTERVAL", 5*time.Minute)},
+		{Type: "promote_observations", Interval: envOr("SEAN_PROMOTE_INTERVAL", time.Minute)},
+		{Type: "activation_maintenance", Interval: envOr("SEAN_ACTIVATION_MAINTENANCE_INTERVAL", time.Hour)},
+		{Type: "retention", Interval: envOr("SEAN_RETENTION_INTERVAL", 24*time.Hour)},
+		{Type: "expire_knowledge", Interval: envOr("SEAN_EXPIRE_INTERVAL", time.Hour)},
+		{Type: "wiki_reconcile", Interval: envOr("SEAN_WIKI_RECONCILE_INTERVAL", time.Hour)},
+		{Type: "backup", Interval: envOr("SEAN_BACKUP_INTERVAL", 24*time.Hour)},
+		{Type: "alert_eval", Interval: envOr("SEAN_ALERT_EVAL_INTERVAL", 30*time.Second)},
+		{Type: "wiki_maintenance", Interval: envOr("SEAN_WIKI_MAINTENANCE_INTERVAL", time.Hour)},
+		{Type: "lance_maintenance", Interval: envOr("SEAN_VECTOR_MAINTENANCE_INTERVAL", time.Hour)},
+	}
+}
+
+// mergedSchedulerJobCount estimates the scheduler_job row count after the
+// startup/migration merge: one canonical periodic row per registered type plus
+// every non-periodic row except expired terminal one-shot history.
+func mergedSchedulerJobCount(ctx context.Context, st *store.Store, types []scheduler.PeriodicType, cutoff time.Time) (int64, error) {
+	if len(types) == 0 {
+		return 0, nil
+	}
+	args := make([]any, 0, len(types)+1)
+	marks := make([]string, 0, len(types))
+	for _, pt := range types {
+		marks = append(marks, "?")
+		args = append(args, pt.Type)
+	}
+	args = append(args, cutoff.UTC().Format(time.RFC3339Nano))
+	q := "SELECT COUNT(*) FROM scheduler_job WHERE job_type NOT IN (" + strings.Join(marks, ",") + ") AND NOT (status IN ('done','failed') AND updated_at < ?)"
+	var n int64
+	if err := st.DB.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n + int64(len(types)), nil
+}
+
+// mergeSchedulerAfterCopy consolidates the copied legacy periodic chains, makes
+// sure every registered periodic type has its canonical row, and only then
+// creates the partial unique index. Running this after copying avoids a unique
+// conflict against the legacy duplicate pending rows.
+func mergeSchedulerAfterCopy(ctx context.Context, st *store.Store, jobs *scheduler.Store, types []scheduler.PeriodicType, now time.Time) (scheduler.ConsolidateResult, error) {
+	res, err := jobs.ConsolidateLegacyPeriodic(ctx, types, now)
+	if err != nil {
+		return res, err
+	}
+	if _, err := jobs.EnsurePeriodic(ctx, types, now); err != nil {
+		return res, err
+	}
+	if err := jobs.EnsurePeriodicConstraint(ctx); err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func main() {
@@ -60,12 +131,31 @@ func main() {
 	// scheduler_job lives outside schema.sql and is created lazily when the
 	// server boots. Ensure it exists on the source so old databases that never
 	// started the scheduler can still be checked/migrated.
-	if _, err := scheduler.NewStore(ctx, src); err != nil {
+	srcJobs, err := scheduler.NewStore(ctx, src)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "prepare source scheduler table:", err)
 		os.Exit(1)
 	}
+	periodicTypes := migratePeriodicTypes()
+	now := time.Now().UTC()
+	retentionCutoff := now.Add(-7 * 24 * time.Hour)
 
 	if *check {
+		var dst *store.Store
+		if *pgDSN != "" {
+			dstCfg := config.Config{DBBackend: "postgres", PostgresDSN: *pgDSN}
+			dst, err = store.Open(ctx, dstCfg)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "open target for check:", err)
+				os.Exit(1)
+			}
+			defer dst.Close()
+			_, err = scheduler.NewStore(ctx, dst)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "prepare target scheduler table for check:", err)
+				os.Exit(1)
+			}
+		}
 		for _, t := range tables {
 			n, err := countRows(ctx, src.DB, t)
 			if err != nil {
@@ -74,6 +164,45 @@ func main() {
 			}
 			fmt.Printf("%s: %d\n", t, n)
 		}
+		srcMerged, mergedErr := mergedSchedulerJobCount(ctx, src, periodicTypes, retentionCutoff)
+		if mergedErr != nil {
+			fmt.Fprintln(os.Stderr, "scheduler_job merged count:", mergedErr)
+			os.Exit(1)
+		}
+		fmt.Printf("scheduler_job_merged: %d\n", srcMerged)
+		if dst != nil {
+			mismatches := 0
+			for _, t := range tables {
+				srcN, serr := countRows(ctx, src.DB, t)
+				dstN, derr := countRows(ctx, dst.DB, t)
+				if serr != nil || derr != nil {
+					fmt.Fprintf(os.Stderr, "%s: source=%v target=%v\n", t, serr, derr)
+					mismatches++
+					continue
+				}
+				if t == "scheduler_job" {
+					continue // compared after merge below
+				}
+				if srcN != dstN {
+					fmt.Fprintf(os.Stderr, "%s row count mismatch: source=%d target=%d\n", t, srcN, dstN)
+					mismatches++
+				}
+			}
+			dstMerged, derr := mergedSchedulerJobCount(ctx, dst, periodicTypes, retentionCutoff)
+			if derr != nil {
+				fmt.Fprintln(os.Stderr, "target scheduler_job merged count:", derr)
+				os.Exit(1)
+			}
+			if srcMerged != dstMerged {
+				fmt.Fprintf(os.Stderr, "scheduler_job merged row count mismatch: source=%d target=%d\n", srcMerged, dstMerged)
+				mismatches++
+			}
+			if mismatches > 0 {
+				os.Exit(1)
+			}
+			fmt.Println("check: source and target merged row counts match")
+		}
+		_ = srcJobs
 		return
 	}
 
@@ -90,7 +219,8 @@ func main() {
 	defer dst.Close()
 	// The destination's store.Open creates the schema.sql tables but not the
 	// scheduler-owned table, so create it before copying scheduler_job.
-	if _, err := scheduler.NewStore(ctx, dst); err != nil {
+	dstJobs, err := scheduler.NewStore(ctx, dst)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "prepare target scheduler table:", err)
 		os.Exit(1)
 	}
@@ -98,6 +228,25 @@ func main() {
 	if err := migrateTables(ctx, src, dst, tables, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	// Copied legacy data may contain dozens of duplicate periodic chains. Merge
+	// them exactly like startup does, then create the partial unique index.
+	mergeRes, err := mergeSchedulerAfterCopy(ctx, dst, dstJobs, periodicTypes, now)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "scheduler merge after copy:", err)
+		os.Exit(1)
+	}
+	_ = dstJobs
+	_ = srcJobs
+	detail := fmt.Sprintf("deleted_legacy_rows=%d created_periodic_rows=%d kept_periodic_rows=%d pruned_terminal_rows=%d periodic_types=%d",
+		mergeRes.DeletedLegacyRows, mergeRes.CreatedPeriodicRows, mergeRes.KeptPeriodicRows, mergeRes.PrunedTerminalRows, mergeRes.PeriodicTypes)
+	_ = dst.InsertAudit(ctx, domain.AuditEvent{Actor: "system:migration", ActorType: "system", Action: "scheduler_legacy_cleanup", ResourceType: "scheduler_job", ResourceID: "migration", Decision: "allow", Detail: detail})
+	fmt.Printf("scheduler merge: %s\n", detail)
+	fmt.Printf("scheduler_job_merged: ")
+	if n, err := mergedSchedulerJobCount(ctx, dst, periodicTypes, retentionCutoff); err == nil {
+		fmt.Println(n)
+	} else {
+		fmt.Println("error:", err)
 	}
 }
 

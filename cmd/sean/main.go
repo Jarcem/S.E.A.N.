@@ -339,10 +339,10 @@ func setupScheduler(ctx context.Context, st *store.Store, svc *service.Service, 
 	return exec, nil
 }
 
-// registerPeriodicJobs registers the 9 existing periodic job types with their
-// handlers and runtime interval readers. New periodic types (for example
-// lance_maintenance) are added by registering another PeriodicSpec; EnsurePeriodic
-// and ConsolidateLegacyPeriodic derive their type list from this registry.
+// registerPeriodicJobs registers the periodic job types with their handlers and
+// runtime interval readers. New periodic types are added by registering another
+// PeriodicSpec; EnsurePeriodic and ConsolidateLegacyPeriodic derive their type
+// list from this registry.
 func registerPeriodicJobs(exec *scheduler.Executor, svc *service.Service) {
 	exec.RegisterPeriodic(scheduler.PeriodicSpec{
 		Type:     "reconcile",
@@ -413,6 +413,15 @@ func registerPeriodicJobs(exec *scheduler.Executor, svc *service.Service) {
 		Handler: func(ctx context.Context, _ json.RawMessage) error {
 			_, err := svc.RunWikiMaintenance(ctx)
 			return err
+		},
+	})
+	// LanceDB compaction/version cleanup (§5.3.4): single-row periodic job whose
+	// interval and wait bound are read from OperationsConfig at runtime.
+	exec.RegisterPeriodic(scheduler.PeriodicSpec{
+		Type:     "lance_maintenance",
+		Interval: svc.EffectiveVectorMaintenanceInterval,
+		Handler: func(ctx context.Context, _ json.RawMessage) error {
+			return svc.RunLanceMaintenance(ctx)
 		},
 	})
 }

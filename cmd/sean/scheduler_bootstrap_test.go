@@ -125,20 +125,21 @@ func TestSetupSchedulerStartupOrderAndLegacyCleanup(t *testing.T) {
 	if s.totalJobs != seededRows || s.canonical != 0 || s.uniqueIndex != 0 || s.cleanupAudits != 0 {
 		t.Fatalf("periodic_registered snapshot = %+v", s)
 	}
-	// Consolidation merges legacy chains and creates the 9 canonical rows, but
-	// the unique index is still deferred.
+	// Consolidation merges legacy chains and creates the canonical rows for all
+	// registered periodic types (9 original + lance_maintenance), but the unique
+	// index is still deferred.
 	s = snaps["legacy_consolidated"]
-	if s.legacyPeriodic != 0 || s.canonical != 9 || s.uniqueIndex != 0 || s.cleanupAudits != 0 {
+	if s.legacyPeriodic != 0 || s.canonical != 10 || s.uniqueIndex != 0 || s.cleanupAudits != 0 {
 		t.Fatalf("legacy_consolidated snapshot = %+v", s)
 	}
 	// EnsurePeriodic is idempotent and still before the constraint.
 	s = snaps["periodic_ensured"]
-	if s.canonical != 9 || s.uniqueIndex != 0 || s.legacyPeriodic != 0 {
+	if s.canonical != 10 || s.uniqueIndex != 0 || s.legacyPeriodic != 0 {
 		t.Fatalf("periodic_ensured snapshot = %+v", s)
 	}
 	// The partial unique index is created last.
 	s = snaps["constraint_ensured"]
-	if s.uniqueIndex != 1 || s.canonical != 9 {
+	if s.uniqueIndex != 1 || s.canonical != 10 {
 		t.Fatalf("constraint_ensured snapshot = %+v", s)
 	}
 	// Ready: legacy cleanup audit written; cleanup pruned the 30-day old
@@ -148,12 +149,12 @@ func TestSetupSchedulerStartupOrderAndLegacyCleanup(t *testing.T) {
 		t.Fatalf("ready snapshot = %+v", s)
 	}
 
-	// Exactly the 9 existing periodic types are registered; lance_maintenance is
-	// intentionally left for the lead to register after merge.
+	// All periodic types, including lance_maintenance, are registered in the
+	// executor's periodic registry.
 	types := exec.PeriodicTypes()
 	wantTypes := []string{
 		"reconcile", "promote_observations", "activation_maintenance", "retention", "expire_knowledge",
-		"wiki_reconcile", "backup", "alert_eval", "wiki_maintenance",
+		"wiki_reconcile", "backup", "alert_eval", "wiki_maintenance", "lance_maintenance",
 	}
 	if len(types) != len(wantTypes) {
 		t.Fatalf("registered periodic types = %d, want %d: %+v", len(types), len(wantTypes), types)
@@ -163,18 +164,13 @@ func TestSetupSchedulerStartupOrderAndLegacyCleanup(t *testing.T) {
 			t.Fatalf("periodic type[%d] = %+v, want %s with interval", i, types[i], want)
 		}
 	}
-	for _, pt := range types {
-		if pt.Type == "lance_maintenance" {
-			t.Fatal("lance_maintenance must not be registered by this branch")
-		}
-	}
 
 	jobs, err := svc.Sched.ListPeriodicJobs(ctx)
 	if err != nil {
 		t.Fatalf("ListPeriodicJobs: %v", err)
 	}
-	if len(jobs) != 9 {
-		t.Fatalf("canonical periodic rows = %d, want 9", len(jobs))
+	if len(jobs) != 10 {
+		t.Fatalf("canonical periodic rows = %d, want 10", len(jobs))
 	}
 	for _, j := range jobs {
 		if j.ID != scheduler.PeriodicID(j.Type) || j.Kind != scheduler.KindPeriodic || j.Status != scheduler.StatusPending {
@@ -207,7 +203,7 @@ func TestSetupSchedulerStartupOrderAndLegacyCleanup(t *testing.T) {
 	if err := st.DB.QueryRowContext(ctx, `SELECT detail FROM audit_log WHERE action='scheduler_legacy_cleanup'`).Scan(&detail); err != nil {
 		t.Fatalf("read cleanup audit: %v", err)
 	}
-	for _, want := range []string{"deleted_rows=5", "retained_periodic_rows=9", "created_periodic_rows=9", "pruned_terminal_rows=1"} {
+	for _, want := range []string{"deleted_rows=5", "retained_periodic_rows=10", "created_periodic_rows=10", "pruned_terminal_rows=1"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("cleanup audit detail %q missing %q", detail, want)
 		}

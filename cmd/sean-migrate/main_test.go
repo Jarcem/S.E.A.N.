@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jarcem/SEAN/internal/config"
 	"github.com/Jarcem/SEAN/internal/scheduler"
@@ -71,12 +73,15 @@ func TestMigrateTableListCoversSchema(t *testing.T) {
 			t.Errorf("migrate table list is missing schema.sql table %q", name)
 		}
 	}
-	// scheduler_job is created by internal/scheduler rather than schema.sql.
-	if !listed["scheduler_job"] {
-		t.Error("migrate table list is missing scheduler_job")
+	// scheduler_job and scheduler_run are created by internal/scheduler rather
+	// than schema.sql.
+	for _, schedulerTable := range []string{"scheduler_job", "scheduler_run"} {
+		if !listed[schedulerTable] {
+			t.Errorf("migrate table list is missing %s", schedulerTable)
+		}
 	}
 	for name := range listed {
-		if name == "scheduler_job" || schemaTables[name] {
+		if name == "scheduler_job" || name == "scheduler_run" || schemaTables[name] {
 			continue
 		}
 		t.Errorf("migrate table list contains unknown table %q", name)
@@ -107,7 +112,7 @@ func TestMigrateTableListCoversSchema(t *testing.T) {
 		}
 	}
 	for name := range live {
-		if name == "schema_migrations" || name == "scheduler_job" {
+		if name == "schema_migrations" || name == "scheduler_job" || name == "scheduler_run" {
 			continue
 		}
 		if !listed[name] {
@@ -295,6 +300,100 @@ func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
 	}
 	if dstVer != srcVer {
 		t.Errorf("schema version target=%q source=%q", dstVer, srcVer)
+	}
+}
+
+// TestMigrateMergesLegacyPeriodicChains verifies that sean-migrate copies the
+// raw scheduler_job rows and then performs the same merge/ensure/constraint
+// sequence as service startup, leaving one canonical row per periodic type.
+func TestMigrateMergesLegacyPeriodicChains(t *testing.T) {
+	ctx := context.Background()
+	src := openSQLiteStore(t, "source.db")
+	dst := openSQLiteStore(t, "target.db")
+	now := time.Date(2026, 12, 31, 2, 0, 0, 0, time.UTC)
+	earliest := now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
+	later := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	old := now.Add(-30 * 24 * time.Hour).Format(time.RFC3339Nano)
+	// 30 legacy duplicate reconcile chains plus one legacy done backup row.
+	for i := 0; i < 30; i++ {
+		next := later
+		if i == 17 {
+			next = earliest
+		}
+		if _, err := src.DB.ExecContext(ctx, `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			"legacy_reconcile_"+strconv.Itoa(i), "reconcile", "null", "pending", 0, "", next, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := src.DB.ExecContext(ctx, `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		"legacy_backup_done", "backup", "null", "done", 0, "", now.Format(time.RFC3339Nano), old, old); err != nil {
+		t.Fatal(err)
+	}
+	// One pending oneshot job must survive the merge, and one expired terminal
+	// oneshot job must be pruned.
+	if _, err := src.DB.ExecContext(ctx, `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		"oneshot_pending", "source_import", `{"job_id":"j1"}`, "pending", 1, "", now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.DB.ExecContext(ctx, `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		"oneshot_old_done", "distillation", "null", "done", 2, "", old, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := migrateTables(ctx, src, dst, tables, &out); err != nil {
+		t.Fatalf("migrateTables: %v", err)
+	}
+	// The raw copy temporarily carries the legacy duplicate rows.
+	if n, err := countRows(ctx, dst.DB, "scheduler_job"); err != nil || n != 33 {
+		t.Fatalf("target raw scheduler_job rows = %d, err=%v, want 33", n, err)
+	}
+	dstJobs, err := scheduler.NewStore(ctx, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	periodicTypes := migratePeriodicTypes()
+	if _, err := mergeSchedulerAfterCopy(ctx, dst, dstJobs, periodicTypes, now); err != nil {
+		t.Fatalf("mergeSchedulerAfterCopy: %v", err)
+	}
+	// One canonical row per registered periodic type plus the pending oneshot.
+	if n, err := countRows(ctx, dst.DB, "scheduler_job"); err != nil || n != int64(len(periodicTypes)+1) {
+		t.Fatalf("target merged scheduler_job rows = %d, err=%v, want %d", n, err, len(periodicTypes)+1)
+	}
+	var reconcileRows int
+	var reconcileNext string
+	if err := dst.DB.QueryRowContext(ctx, `SELECT COUNT(*), MIN(next_run_at) FROM scheduler_job WHERE job_type='reconcile' AND kind='periodic'`).Scan(&reconcileRows, &reconcileNext); err != nil {
+		t.Fatal(err)
+	}
+	if reconcileRows != 1 {
+		t.Fatalf("canonical reconcile rows = %d, want 1", reconcileRows)
+	}
+	if reconcileNext != earliest {
+		t.Fatalf("canonical reconcile next_run_at = %q, want earliest legacy pending %q", reconcileNext, earliest)
+	}
+	if n, err := countRows(ctx, dst.DB, "scheduler_job"); err != nil || n != int64(len(periodicTypes)+1) {
+		t.Fatalf("target merged scheduler_job rows = %d, err=%v", n, err)
+	}
+	// The partial unique index must exist after the merge.
+	var idxCount int
+	if err := dst.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='uq_scheduler_periodic_pending'`).Scan(&idxCount); err != nil {
+		t.Fatal(err)
+	}
+	if idxCount != 1 {
+		t.Fatalf("uq_scheduler_periodic_pending index count = %d, want 1", idxCount)
+	}
+	// mergedSchedulerJobCount predicts the post-merge count for -check.
+	retentionCutoff := now.Add(-7 * 24 * time.Hour)
+	srcMerged, err := mergedSchedulerJobCount(ctx, src, periodicTypes, retentionCutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstMerged, err := mergedSchedulerJobCount(ctx, dst, periodicTypes, retentionCutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srcMerged != dstMerged || dstMerged != int64(len(periodicTypes)+1) {
+		t.Fatalf("merged counts source=%d target=%d, want %d", srcMerged, dstMerged, len(periodicTypes)+1)
 	}
 }
 

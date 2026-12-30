@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.3.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.3.0">Release notes &amp; download</a></p>
+<p align="center"><strong>v1.3.1</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.3.1">Release notes &amp; download</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
 3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall, periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
-v1.3.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+v1.3.1 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
 
 `turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
 
@@ -83,6 +83,12 @@ v1.3.0 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-31 · v1.3.1: clearer reusability review reasons (v1.3.1)
+
+- **Separate review-hold reasons** — distillation review tickets now state the actual cause instead of a combined “LLM unavailable or low confidence” message: LLM not configured, LLM call failure, exhausted daily budget, or `reusable_confidence X is below threshold Y` with the observed value and configured threshold. A ticket can show both the `confidence` and `reusable_confidence` failures.
+- **Bounded failure logs** — an LLM call failure writes one server-log line with task, session, turn range and a flattened, length-limited error summary. Tickets point to the logs instead of embedding provider responses, prompts or API keys.
+- **Compatibility** — no database schema, HTTP/MCP API, configuration default or dependency changes; `schema_migrations` stays at v4 and the DSH turn-hook package remains at 1.2.0.
+
 ### 2026-12-30 · v1.3.0: cross-platform turn-end hooks for mainstream agents (v1.3.0)
 
 - **Cross-platform turn-end capture** — new `integrations/agent-turn-hook/` provides a stdlib-only collector, per-platform hook setups and Amp/OpenCode plugins for Claude Code, Codex, Gemini CLI, Qwen Code, Cursor/Grok Build, Trae, WorkBuddy/CodeBuddy, Windsurf, Kiro, Cline, GitHub Copilot CLI, OpenCode and Amp; Aider, Roo Code and Zed use wrapper/MCP fallbacks. Hooks fail open, read the key from the environment, omit optional project/domain by default and keep a contiguous per-session `turn_seq`.
@@ -95,12 +101,6 @@ v1.3.0 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Input boundaries and permissions** — per-API-key QPS/burst and concurrency limits, per-IP admin limiting and login lockout, trust-proxy awareness, a per-request upload cap and SSRF-safe downloads; feedback uses an independent `feedback` permission action. Archive config adds `local`/`oss`, with OSS remaining reserved only.
 - **Config hot reload fixes** — changing backup/alert intervals reschedules pending jobs; Wiki maintenance plans honor `enabled`/`interval_minutes`/`merge_window_seconds` at runtime; saving update-check config immediately wakes the checker and resets its timer.
 - **DSH plugin** — the DSH turn-hook package is bumped to `1.2.0` (docs correct the `minChars` default to 120 and clarify scope; runtime behavior is unchanged); the new API, scheduler and update-check regression tests run in CI's existing Go test job.
-
-### 2026-12-29 · v1.1.2: WebUI update-notice Release link fix (v1.1.2)
-
-- **Update-notice Release link** — the monitor status card's “查看 Release” anchor now uses `safeLink()`, so it carries a real `href` and opens the published GitHub Release in a new tab; previously `el('a', {href: ...})` silently dropped the destination because `el()` ignores raw `href`/`src`. A regression test guards the admin script.
-- **DSH turn-hook install notes** — README documents the prebuilt `sean-turn-hook-1.1.1.tgz` package from the v1.1.1 release and the source-install command; the plugin package is unchanged at 1.1.1.
-- **Documentation sync** — public README, CHANGELOG, release notes and evaluation-facing help/report text use neutral descriptions; technical boundaries remain.
 
 ## SEAN is for you if
 
@@ -570,7 +570,7 @@ In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose
 
 #### Automatic session-end capture
 
-For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.3.0; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.3.1; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
 
 ```yaml
 - id: sean-turn-hook
@@ -854,6 +854,14 @@ A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence
 A candidate must pass the automatic quality gate (fields, owner, verifiable evidence chain, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the global circuit breaker, and repeated conflict/duplicate outcomes in one session can open that session's auto-publish breaker (applied to distillation, `propose_knowledge` and observation promotion when a session is available), holding later publishable candidates as `provisional` for review.
 
 `propose_knowledge` never fabricates evidence: the server verifies caller evidence against an internal chunk/source document or turn digest, and self-attested or mismatched evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold and cannot bypass evidence verification.
+
+**Why does a review ticket mention LLM availability or reusability confidence?**
+Distillation has a separate reusability gate. Review tickets name the actual cause instead of using a combined “LLM unavailable or low confidence” message:
+
+- `LLM not configured`, `LLM call failed` or `LLM daily budget exhausted` means deterministic extraction was used and the item was held for review.
+- `reusable_confidence X is below threshold Y` means the LLM succeeded but judged the conclusion insufficiently reusable for auto-publication. The ticket shows both the observed value and the threshold, and can list the independent `confidence` threshold failure alongside it.
+
+When `LLM call failed` appears, server logs contain a `sean: distill LLM call failed (...)` line with a flattened, length-limited error summary. Prompts, turn content and API keys are not written to tickets.
 
 **How does knowledge version rollback work?**
 Every saved version stores a chunk snapshot (`knowledge_version_chunk`) in the same transaction as its `knowledge_version` row. `POST /api/admin/knowledge/{id}/rollback` with `{"version": N}` restores the target version's title, summary, status, version number and chunks; original chunk ids are kept so evidence links stay valid. An `active` target is re-indexed and republished to the LLM-Wiki, while any other target is removed from the search index. Version status `published` maps to `active`, and `rejected`/`expired` versions restore as `provisional`. Rollback does **not** restore `project_id`, `knowledge_domain`, `valid_to` or `confidence` (the version table does not record them), and versions newer than the target are trimmed so the chain stays contiguous; each rollback writes a `knowledge_version_rollback` audit event with the from/to versions. Legacy versions without a chunk snapshot fall back to restoring metadata and rebuilding chunk 0 from the restored summary (re-embedded) while keeping the other current chunks.

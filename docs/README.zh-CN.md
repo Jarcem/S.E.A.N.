@@ -23,7 +23,7 @@ SEAN（Spiking Emergence Associative Network）是面向 AI Agent 的开源共�
 
 ## 项目
 
-- [更新日志](../CHANGELOG.md) · [v1.3.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.3.0) · [Roadmap](../README.zh-CN.md#roadmap)
+- [更新日志](../CHANGELOG.md) · [v1.3.1 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.3.1) · [Roadmap](../README.zh-CN.md#roadmap)
 - [参与贡献](../README.zh-CN.md#contributing) · [商业授权](../COMMERCIAL.md)
 
 ## English docs
@@ -33,4 +33,4 @@ SEAN（Spiking Emergence Associative Network）是面向 AI Agent 的开源共�
 
 ---
 
-*最后核对：2026-12-30 · 适用于 v1.3.0*
+*最后核对：2026-12-31 · 适用于 v1.3.1*

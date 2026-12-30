@@ -1,6 +1,6 @@
 # 状态与边界
 
-> 最后更新：2026-12-30 · 适用于 v1.3.0
+> 最后更新：2026-12-31 · 适用于 v1.3.1
 
 SEAN 是一个早期、仍在积极开发的开源项目。本页公开列出「现在能用什么」和「还没做什么」。如果某篇发布稿、功能表或评论区与本页不一致，**以本页为准**。
 
@@ -19,19 +19,19 @@ SEAN 是一个早期、仍在积极开发的开源项目。本页公开列出「
 | 代码检索与变更影响分析 | **还没有（M2）** | `search_code`、`analyze_change_impact` 已声明，当前返回 `E3001`。 |
 | 托管 SaaS / 公开在线 demo | **还没有** | 仅自托管。有 15 秒预告片与 Docker 快速开始，但没有在线可玩实例。 |
 | 预构建容器镜像 | **还没有** | `docker compose up --build` 本地构建。Release 压缩包只含 Go 服务端；默认检索路径仍需要仓库里的 Python Worker。 |
-| 高可用 / 集群 | **还没有** | v1.3.0 是单应用容器 + 嵌入式存储 + 本地 Python Worker，没有 HA 或横向扩展方案。 |
+| 高可用 / 集群 | **还没有** | v1.3.1 是单应用容器 + 嵌入式存储 + 本地 Python Worker，没有 HA 或横向扩展方案。 |
 | 稳定 API / 弃用策略 | **还没有** | 早期项目：次版本之间接口与配置可能变化。生产试用请固定 release tag。 |
 | 维护 | **单一维护者** | 当前仓库由一位维护者维护，支持与审核都是尽力而为。 |
 
 ## 这里的「可用」指什么
 
-「可用」表示该能力在 v1.3.0 中存在，并在不同程度上被 Go 测试、CI 流程或文档中的手工检查覆盖。它**不**代表安全审计、合规认证、生产 SLA，也不代表已经在较大规模上验证过。请按你自己的威胁模型和故障要求评估。
+「可用」表示该能力在 v1.3.1 中存在，并在不同程度上被 Go 测试、CI 流程或文档中的手工检查覆盖。它**不**代表安全审计、合规认证、生产 SLA，也不代表已经在较大规模上验证过。请按你自己的威胁模型和故障要求评估。
 
 ## 现在还没做什么
 
 ### 代码检索与变更影响工具（M2）
 
-`search_code` 与 `analyze_change_impact` 已在 MCP 接口中声明，属于后续工作；当前调用返回 `E3001`。v1.3.0 没有代码索引或仓库图谱能力。已交付的范围是记忆闭环——通过 MCP 共享带证据的结论。
+`search_code` 与 `analyze_change_impact` 已在 MCP 接口中声明，属于后续工作；当前调用返回 `E3001`。v1.3.1 没有代码索引或仓库图谱能力。已交付的范围是记忆闭环——通过 MCP 共享带证据的结论。
 
 ### 托管服务与可交互 demo
 
@@ -43,7 +43,7 @@ SEAN 是一个早期、仍在积极开发的开源项目。本页公开列出「
 
 ### 高可用、集群与横向扩展
 
-SEAN v1.3.0 是一个应用容器 + 嵌入式 SQLite/LanceDB + 本地 Python Worker。支持 PostgreSQL 作为可选的业务数据库，但没有文档化的 HA 拓扑、复制方案或横向扩展基准。不要假设它具备分布式保证。
+SEAN v1.3.1 是一个应用容器 + 嵌入式 SQLite/LanceDB + 本地 Python Worker。支持 PostgreSQL 作为可选的业务数据库，但没有文档化的 HA 拓扑、复制方案或横向扩展基准。不要假设它具备分布式保证。
 
 ### 稳定的公开 API
 
@@ -55,7 +55,7 @@ SSO 列在后续（M3+）计划里，尚未实现。没有内置计费、租户�
 
 ### 文档客户端之外的集成
 
-MCP 接口面向任何会说 MCP 的客户端；README 提供了 Claude Code、Codex 与 DeepSeek Harness（DSH）的 MCP 接入说明。v1.3.0 新增跨平台 turn-end 采集器与各平台 hook 配置，覆盖 Claude Code、Codex CLI、Gemini CLI、Qwen Code、Cursor / Grok Build、Trae、WorkBuddy / CodeBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode、Amp，以及 Aider / Roo Code / Zed 的 wrapper 兜底。该采集器只负责 turn-end 采集；其它客户端的 MCP 配置可能可用，但并未全部测试，欢迎用 issue 或 discussion 反馈。
+MCP 接口面向任何会说 MCP 的客户端；README 提供了 Claude Code、Codex 与 DeepSeek Harness（DSH）的 MCP 接入说明。v1.3.1 包含跨平台 turn-end 采集器与各平台 hook 配置，覆盖 Claude Code、Codex CLI、Gemini CLI、Qwen Code、Cursor / Grok Build、Trae、WorkBuddy / CodeBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode、Amp，以及 Aider / Roo Code / Zed 的 wrapper 兜底。该采集器只负责 turn-end 采集；其它客户端的 MCP 配置可能可用，但并未全部测试，欢迎用 issue 或 discussion 反馈。
 
 ## SNN 评测到了哪一步
 
@@ -83,7 +83,7 @@ go vet ./...
 .\.venv\Scripts\python.exe python\tests\smoke_test.py
 ```
 
-另见 [README 的开发进度](../README.zh-CN.md#roadmap)、[CHANGELOG](../CHANGELOG.md) 和 [v1.3.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.3.0)。如果你发现本页某条说法已经与现实不符——无论是高估还是低估——欢迎开 issue 指正。
+另见 [README 的开发进度](../README.zh-CN.md#roadmap)、[CHANGELOG](../CHANGELOG.md) 和 [v1.3.1 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.3.1)。如果你发现本页某条说法已经与现实不符——无论是高估还是低估——欢迎开 issue 指正。
 
 ---
 

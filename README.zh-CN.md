@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.3.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.3.0">发布说明与下载</a></p>
+<p align="center"><strong>v1.3.1</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.3.1">发布说明与下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.3.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.3.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -83,6 +83,12 @@ v1.3.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-31 · v1.3.1：可复用性复核原因拆分（v1.3.1）
+
+- **复核原因分开显示** — 蒸馏复核工单不再统一写“LLM 不可用或置信度低”，而是分别说明：LLM 未配置、LLM 调用失败、每日预算耗尽，或 `reusable_confidence X is below threshold Y`（附实际值与配置阈值）。同一条工单可同时列出 `confidence` 与 `reusable_confidence` 两道阈值的失败。
+- **失败日志有界** — LLM 调用失败会在服务端日志写入一行，包含 task、session、turn 范围以及压成单行、限制长度的错误摘要。工单只提示查看日志，不写入供应商原始响应、提示词或 API Key。
+- **兼容性** — 无数据库 schema、HTTP/MCP API、配置默认值或依赖变化；`schema_migrations` 保持 v4，DSH turn-hook 插件包仍为 1.2.0。
+
 ### 2026-12-30 · v1.3.0：主流 Agent 跨平台 turn-end 采集（v1.3.0）
 
 - **跨平台 turn-end 采集** — 新增 `integrations/agent-turn-hook/`：Python 标准库采集器、各平台原生 hook 配置与 Amp/OpenCode 插件，覆盖 Claude Code、Codex、Gemini CLI、Qwen Code、Cursor/Grok Build、Trae、WorkBuddy/CodeBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode 与 Amp；Aider、Roo Code、Zed 走 wrapper/MCP 兜底。hook 默认 fail-open、Key 只读环境变量、默认省略可选 project/domain，并按会话维护连续 `turn_seq`。
@@ -95,12 +101,6 @@ v1.3.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **输入边界与权限** — 按 API Key 的 QPS/burst 与并发限制、按 IP 的管理端限流与登录锁定、可信代理感知、上传统计上限与 SSRF 安全下载；反馈使用独立 `feedback` 权限动作。归档新增 `local`/`oss` 配置，OSS 仍仅预留。
 - **配置热重载修复** — 备份/告警间隔修改会重排待执行任务；Wiki 维护计划的 `enabled`/`interval_minutes`/`merge_window_seconds` 在运行期生效；更新检查配置保存后立即唤醒并重置计时器。
 - **DSH 插件** — DSH turn-hook 包升级到 `1.2.0`（文档修正 `minChars` 默认 120 并明确范围，运行行为未变）；新增的 API、调度与更新检查回归测试随现有 CI Go 测试 job 运行。
-
-### 2026-12-29 · v1.1.2：WebUI 更新提示 Release 链接修复（v1.1.2）
-
-- **更新提示 Release 链接** — 监控服务状态卡的「查看 Release」锚点改用 `safeLink()`，带真实 `href`，在新标签页打开已发布的 GitHub Release；此前 `el('a', {href: ...})` 因 `el()` 忽略裸 `href`/`src` 而丢失跳转目标。新增回归测试守护管理端脚本。
-- **DSH turn-hook 安装说明** — README 补充 v1.1.1 release 的预构建包 `sean-turn-hook-1.1.1.tgz` 与源码安装命令；插件包本次未变，仍为 1.1.1。
-- **文档同步** — 公开 README、CHANGELOG、发布说明及评测帮助/报告文本使用中性表述；技术边界仍保留。
 
 ## SEAN 适合你，如果你
 
@@ -570,7 +570,7 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 #### 自动按会话捕获
 
-要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.3.0 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
+要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.3.1 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
 
 ```yaml
 - id: sean-turn-hook
@@ -854,6 +854,14 @@ SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://
 候选必须通过自动质量门（字段、归属、可验证证据链、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发全局熔断；同一 session 反复出现冲突 / 重复命中会触发该 session 的自动发布断路器（蒸馏、`propose_knowledge` 与观察期晋升在有 session 时均适用），使后续本应发布的候选保持 `provisional` 转人工复核。
 
 `propose_knowledge` 不会为候选补造证据：服务端会验证调用方证据是否命中内部 chunk/来源文档或 turn digest，仅自述或伪造的证据会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内，且不能绕过证据验证。
+
+**复核工单里的 LLM 不可用 / 可复用性置信度提示是什么意思？**
+蒸馏另有一道可复用性闸门。复核工单会写出具体原因，而不是统一的“LLM 不可用或置信度偏低”：
+
+- `LLM not configured`、`LLM call failed` 或 `LLM daily budget exhausted` 表示本次使用了确定性提取并转人工复核。
+- `reusable_confidence X is below threshold Y` 表示 LLM 调用成功，但判定为可复用的置信度未达到阈值。工单会同时给出实际值和阈值，并可与独立的 `confidence` 阈值失败并列出现。
+
+出现 `LLM call failed` 时，服务端日志会有一条 `sean: distill LLM call failed (...)`，包含压成单行、限制长度的错误摘要。提示词、轮次正文与 API Key 不会写入工单。
 
 **知识版本回滚是怎样工作的？**
 每次保存版本时，都会在写入 `knowledge_version` 行的同一事务中保存分块快照（`knowledge_version_chunk`）。`POST /api/admin/knowledge/{id}/rollback`（body `{"version": N}`）恢复目标版本的标题、摘要、状态、版本号与分块，并保留原分块 ID 使证据关联仍然有效。目标状态为 `active` 时重新建立索引并重新发布 LLM-Wiki，其他状态则从检索索引中移除。版本状态 `published` 映射为 `active`，`rejected`/`expired` 恢复为 `provisional`。回滚**不会**恢复 `project_id`、`knowledge_domain`、`valid_to` 与 `confidence`（版本表未记录这些字段）；高于目标版本的版本会从版本链裁剪以保持连续；每次回滚写入带 from/to 版本的 `knowledge_version_rollback` 审计。没有分块快照的旧版本会回退为恢复元数据并用恢复后的摘要重建 chunk 0（重新计算 embedding），其余当前分块保持不变。

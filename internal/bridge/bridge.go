@@ -112,17 +112,20 @@ type MaintenanceStatus struct {
 
 // StatsResponse is the worker's /stats snapshot.
 type StatsResponse struct {
-	Version         int64             `json:"version"`
-	Rows            int64             `json:"rows"`
-	DeletedRows     int64             `json:"deleted_rows"`
-	Fragments       int64             `json:"fragments"`
-	SmallFragments  int64             `json:"small_fragments"`
-	TotalBytes      int64             `json:"total_bytes"`
-	Indices         []string          `json:"indices"`
-	FTSReady        bool              `json:"fts_ready"`
-	EmbeddingDim    int64             `json:"embedding_dim"`
-	LastMaintenance MaintenanceStatus `json:"last_maintenance"`
-	Error           string            `json:"error,omitempty"`
+	Version                 int64             `json:"version"`
+	Rows                    int64             `json:"rows"`
+	DeletedRows             int64             `json:"deleted_rows"`
+	Fragments               int64             `json:"fragments"`
+	SmallFragments          int64             `json:"small_fragments"`
+	TotalBytes              int64             `json:"total_bytes"`
+	Indices                 []string          `json:"indices"`
+	FTSReady                bool              `json:"fts_ready"`
+	EmbeddingDim            int64             `json:"embedding_dim"`
+	LastMaintenance         MaintenanceStatus `json:"last_maintenance"`
+	MaintenanceJobID        string            `json:"maintenance_job_id,omitempty"`
+	MaintenanceJobStatus    string            `json:"maintenance_job_status,omitempty"`
+	MaintenanceJobStartedAt string            `json:"maintenance_job_started_at,omitempty"`
+	Error                   string            `json:"error,omitempty"`
 }
 
 // Client talks to the local knowledge worker over HTTP/JSON.

@@ -683,6 +683,8 @@ class VectorStore:
         infos = self._index_infos()
         with self._meta_mu:
             last_maintenance = dict(self._last_maintenance)
+        with self._maint_mu:
+            maint_job = dict(self._maint_job) if self._maint_job else {}
         return {
             'version': version,
             'rows': rows,
@@ -696,6 +698,12 @@ class VectorStore:
             'schema_version': SCHEMA_VERSION,
             'fts_config_version': FTS_CONFIG_VERSION,
             'last_maintenance': last_maintenance,
+            # The currently/last-known maintenance job is process-local. The Go
+            # service uses these fields to tell a still-running job it must
+            # resume apart from a stale persisted job id after a worker restart.
+            'maintenance_job_id': str(maint_job.get('job_id', '') or ''),
+            'maintenance_job_status': str(maint_job.get('status', '') or ''),
+            'maintenance_job_started_at': str(maint_job.get('started_at', '') or ''),
             'error': error,
         }
 

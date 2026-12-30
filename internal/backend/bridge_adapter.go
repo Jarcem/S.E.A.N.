@@ -92,7 +92,10 @@ func (b *BridgeSearch) Stats(ctx context.Context) (VectorStats, error) {
 			OK:    res.LastMaintenance.OK,
 			Error: res.LastMaintenance.Error,
 		},
-		Error: res.Error,
+		MaintenanceJobID:        res.MaintenanceJobID,
+		MaintenanceJobStatus:    res.MaintenanceJobStatus,
+		MaintenanceJobStartedAt: res.MaintenanceJobStartedAt,
+		Error:                   res.Error,
 	}, nil
 }
 

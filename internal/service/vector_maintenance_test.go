@@ -66,12 +66,19 @@ func (f *fakeMaintenanceBackend) Maintain(ctx context.Context, req backend.Maint
 		return "", f.failMaintain
 	}
 	jobID := fmt.Sprintf("mnt-%d", f.maintainCalls)
+	f.stats.MaintenanceJobID = jobID
+	f.stats.MaintenanceJobStatus = "running"
 	if f.autoComplete {
 		at := f.autoAt
 		if at == "" {
 			at = fmt.Sprintf("2026-12-31T00:00:%02dZ", f.maintainCalls)
 		}
 		f.stats.LastMaintenance = backend.MaintenanceStatus{At: at, OK: f.autoOK, Error: f.autoErr}
+		if f.autoOK {
+			f.stats.MaintenanceJobStatus = "ok"
+		} else {
+			f.stats.MaintenanceJobStatus = "failed"
+		}
 		f.stats.Version++
 	}
 	return jobID, nil
@@ -93,7 +100,23 @@ func (f *fakeMaintenanceBackend) complete(at string, ok bool, errMsg string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stats.LastMaintenance = backend.MaintenanceStatus{At: at, OK: ok, Error: errMsg}
+	if ok {
+		f.stats.MaintenanceJobStatus = "ok"
+	} else {
+		f.stats.MaintenanceJobStatus = "failed"
+	}
 	f.stats.Version++
+}
+
+// resetWorkerJob simulates a worker process restart: the process-local
+// maintenance job is gone while the persisted Go-side record still points at
+// the old job id.
+func (f *fakeMaintenanceBackend) resetWorkerJob() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stats.MaintenanceJobID = ""
+	f.stats.MaintenanceJobStatus = ""
+	f.stats.MaintenanceJobStartedAt = ""
 }
 
 func (f *fakeMaintenanceBackend) snapshot() (int, int, backend.MaintenanceRequest) {
@@ -542,6 +565,50 @@ func TestRunLanceMaintenanceTimeoutStillRunningNextCycleStaysRunning(t *testing.
 	}
 	if second.CheckedAt == "" || first.CheckedAt == "" {
 		t.Fatalf("checked_at missing: first=%+v second=%+v", first, second)
+	}
+}
+
+// TestRunLanceMaintenanceStartsFreshJobAfterWorkerRestart guards the stale
+// job-id case: the Go side persisted running/job mnt-1, then the worker process
+// restarted so its process-local job is gone. The next cycle must start a new
+// single-flight job instead of polling the vanished id or reporting failed.
+func TestRunLanceMaintenanceStartsFreshJobAfterWorkerRestart(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("SEAN_LANCE_DELETE_UNVERIFIED", "")
+	t.Setenv("SEAN_VECTOR_CLEANUP_OLDER_THAN", "")
+	s, _, _ := testService(t)
+	fake := newFakeMaintenanceBackend()
+	s.Search = fake
+	req := backend.MaintenanceRequest{CleanupOlderThanSeconds: 3600, Compact: true}
+
+	if err := s.runLanceMaintenance(ctx, fake, req, 60*time.Millisecond, 10*time.Millisecond); err != nil {
+		t.Fatalf("first timeout cycle: %v", err)
+	}
+	first, found := readLanceStats(t, s)
+	if !found || first.State != "running" || first.JobID != "mnt-1" {
+		t.Fatalf("first record = %+v found=%t", first, found)
+	}
+
+	// Worker restarted: its current job is empty, while last_maintenance keeps
+	// the old baseline (so polling alone could not distinguish the restart).
+	fake.resetWorkerJob()
+	fake.autoComplete = true
+	fake.autoOK = true
+	fake.autoAt = "2026-12-31T03:00:00Z"
+
+	if err := s.runLanceMaintenance(ctx, fake, req, 200*time.Millisecond, 10*time.Millisecond); err != nil {
+		t.Fatalf("cycle after worker restart: %v", err)
+	}
+	calls, _, _ := fake.snapshot()
+	if calls != 2 {
+		t.Fatalf("maintain calls = %d, want 2 (fresh job after worker restart)", calls)
+	}
+	rec, found := readLanceStats(t, s)
+	if !found || rec.State != "ok" || !rec.OK || rec.JobID != "mnt-2" {
+		t.Fatalf("record after restart = %+v found=%t", rec, found)
+	}
+	if rec.LastMaintenance.At != "2026-12-31T03:00:00Z" || !rec.LastMaintenance.OK {
+		t.Fatalf("last_maintenance after restart = %+v", rec.LastMaintenance)
 	}
 }
 

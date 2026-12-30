@@ -99,7 +99,14 @@ type VectorStats struct {
 	Indices         []string          `json:"indices"`
 	FTSReady        bool              `json:"fts_ready"`
 	LastMaintenance MaintenanceStatus `json:"last_maintenance"`
-	Error           string            `json:"error,omitempty"`
+	// MaintenanceJobID/Status/StartedAt describe the worker's process-local
+	// maintenance job. They let the service detect a stale persisted job id
+	// after a worker restart and start a fresh maintenance request instead of
+	// polling a job that no longer exists.
+	MaintenanceJobID        string `json:"maintenance_job_id,omitempty"`
+	MaintenanceJobStatus    string `json:"maintenance_job_status,omitempty"`
+	MaintenanceJobStartedAt string `json:"maintenance_job_started_at,omitempty"`
+	Error                   string `json:"error,omitempty"`
 }
 
 // MaintenanceRequest is the worker /maintain request body.

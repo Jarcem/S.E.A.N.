@@ -260,58 +260,69 @@ func (s *Service) runLanceMaintenance(ctx context.Context, mb backend.Maintenanc
 
 	// A previous cycle may have hit the wait limit and returned while the
 	// worker job was still running: observe that job first instead of starting
-	// another one.
+	// another one. Only resume when the worker still reports that exact job:
+	// after a worker restart the process-local job is gone (or a different job
+	// is running), so a stale persisted job id must not be polled until the
+	// wait limit or reported as failed; fall through and start/join a fresh
+	// single-flight maintenance job instead.
 	prev, found, _ := s.VectorMaintenanceStats(ctx)
 	if found && prev.State == lanceMaintenanceStateRunning && prev.JobID != "" {
-		fallback := vectorStatsFromRecord(prev)
-		outcome, stats, pollErr := pollLanceMaintenance(ctx, mb, prev.LastMaintenance, fallback, wait, poll)
-		switch outcome {
-		case lancePollCompleted:
-			rec := lanceStatsRecord(stats, prev.JobID, prev.StartedAt)
-			ok := stats.LastMaintenance.OK && stats.Error == ""
-			rec.OK = ok
-			rec.State = lanceMaintenanceStateFailed
-			if ok {
-				rec.State = lanceMaintenanceStateOK
-			}
-			rec.FinishedAt = nowFn()
-			rec.Error = firstNonEmpty(stats.LastMaintenance.Error, stats.Error)
-			if rec.StartedAt == "" {
-				rec.StartedAt = rec.FinishedAt
-			}
-			if !ok || rec.Error != "" {
-				rec.OK = false
+		current, currentErr := mb.Stats(ctx)
+		if currentErr != nil || current.MaintenanceJobID != prev.JobID {
+			// The worker restarted or lost/changed the job. Proceeding to the
+			// normal start path below calls Stats again for the real baseline
+			// and starts (or joins) a fresh maintenance job.
+		} else {
+			fallback := vectorStatsFromRecord(prev)
+			outcome, stats, pollErr := pollLanceMaintenance(ctx, mb, prev.LastMaintenance, fallback, wait, poll)
+			switch outcome {
+			case lancePollCompleted:
+				rec := lanceStatsRecord(stats, prev.JobID, prev.StartedAt)
+				ok := stats.LastMaintenance.OK && stats.Error == ""
+				rec.OK = ok
 				rec.State = lanceMaintenanceStateFailed
+				if ok {
+					rec.State = lanceMaintenanceStateOK
+				}
+				rec.FinishedAt = nowFn()
+				rec.Error = firstNonEmpty(stats.LastMaintenance.Error, stats.Error)
+				if rec.StartedAt == "" {
+					rec.StartedAt = rec.FinishedAt
+				}
+				if !ok || rec.Error != "" {
+					rec.OK = false
+					rec.State = lanceMaintenanceStateFailed
+				}
+				if err := s.saveLanceStats(ctx, rec); err != nil {
+					return fmt.Errorf("lance maintenance: save stats for job %s: %w", prev.JobID, err)
+				}
+				if !rec.OK {
+					return fmt.Errorf("lance maintenance job %s failed: %s", prev.JobID, rec.Error)
+				}
+				return nil
+			case lancePollCanceled:
+				rec := lanceStatsRecord(stats, prev.JobID, prev.StartedAt)
+				rec.State = lanceMaintenanceStateRunning
+				rec.OK = false
+				rec.CheckedAt = nowFn()
+				if pollErr != nil {
+					rec.Error = pollErr.Error()
+				}
+				_ = s.saveLanceStats(ctx, rec)
+				return pollErr
+			default:
+				rec := lanceStatsRecord(stats, prev.JobID, prev.StartedAt)
+				rec.State = lanceMaintenanceStateRunning
+				rec.OK = false
+				rec.CheckedAt = nowFn()
+				if pollErr != nil {
+					rec.Error = pollErr.Error()
+				}
+				if err := s.saveLanceStats(ctx, rec); err != nil {
+					return fmt.Errorf("lance maintenance: save running stats for job %s: %w", prev.JobID, err)
+				}
+				return nil
 			}
-			if err := s.saveLanceStats(ctx, rec); err != nil {
-				return fmt.Errorf("lance maintenance: save stats for job %s: %w", prev.JobID, err)
-			}
-			if !rec.OK {
-				return fmt.Errorf("lance maintenance job %s failed: %s", prev.JobID, rec.Error)
-			}
-			return nil
-		case lancePollCanceled:
-			rec := lanceStatsRecord(stats, prev.JobID, prev.StartedAt)
-			rec.State = lanceMaintenanceStateRunning
-			rec.OK = false
-			rec.CheckedAt = nowFn()
-			if pollErr != nil {
-				rec.Error = pollErr.Error()
-			}
-			_ = s.saveLanceStats(ctx, rec)
-			return pollErr
-		default:
-			rec := lanceStatsRecord(stats, prev.JobID, prev.StartedAt)
-			rec.State = lanceMaintenanceStateRunning
-			rec.OK = false
-			rec.CheckedAt = nowFn()
-			if pollErr != nil {
-				rec.Error = pollErr.Error()
-			}
-			if err := s.saveLanceStats(ctx, rec); err != nil {
-				return fmt.Errorf("lance maintenance: save running stats for job %s: %w", prev.JobID, err)
-			}
-			return nil
 		}
 	}
 

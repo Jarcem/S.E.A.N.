@@ -124,4 +124,7 @@ class StatsResponse(BaseModel):
     schema_version: int = 0
     fts_config_version: int = 0
     last_maintenance: MaintenanceStatus = Field(default_factory=MaintenanceStatus)
+    maintenance_job_id: str = ""
+    maintenance_job_status: str = ""
+    maintenance_job_started_at: str = ""
     error: str = ""

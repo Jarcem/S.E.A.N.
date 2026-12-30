@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.1.2</strong> · <a href="RELEASE_NOTES_v1.1.2.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.2">下载</a></p>
+<p align="center"><strong>v1.2.0</strong> · <a href="RELEASE_NOTES_v1.2.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.1.2 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.2.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -83,6 +83,13 @@ v1.1.2 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-30 · v1.2.0：M1.1-A 治理、安全与回滚收口 + 配置热重载修复（v1.2.0）
+
+- **错误引用复核与知识治理** — 新增人工错误引用复核 API 与监控卡、`error_citation_review` 表；持久化权威/claim/冲突字段并支持 `merge_content` 裁决与冲突重检；知识版本保存分块快照，管理端可按版本回滚并重同步检索与 Wiki；擦除覆盖版本、Wiki、冲突、反馈与激活图，并新增会话整体删除。
+- **输入边界与权限** — 按 API Key 的 QPS/burst 与并发限制、按 IP 的管理端限流与登录锁定、可信代理感知、上传统计上限与 SSRF 安全下载；反馈使用独立 `feedback` 权限动作。归档新增 `local`/`oss` 配置，OSS 仍仅预留。
+- **配置热重载修复** — 备份/告警间隔修改会重排待执行任务；Wiki 维护计划的 `enabled`/`interval_minutes`/`merge_window_seconds` 在运行期生效；更新检查配置保存后立即唤醒并重置计时器。
+- **DSH 插件** — DSH turn-hook 包升级到 `1.2.0`（文档修正 `minChars` 默认 120 并明确范围，运行行为未变）；新增的 API、调度与更新检查回归测试随现有 CI Go 测试 job 运行。
+
 ### 2026-12-29 · v1.1.2：WebUI 更新提示 Release 链接修复（v1.1.2）
 
 - **更新提示 Release 链接** — 监控服务状态卡的「查看 Release」锚点改用 `safeLink()`，带真实 `href`，在新标签页打开已发布的 GitHub Release；此前 `el('a', {href: ...})` 因 `el()` 忽略裸 `href`/`src` 而丢失跳转目标。新增回归测试守护管理端脚本。
@@ -95,13 +102,6 @@ v1.1.2 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **SHA-256 仓库 CI** — 工作流升级到 `actions/checkout@v7`、`actions/setup-go@v7`、`actions/setup-python@v7`；`pg-ci` 改用 `go-version-file: go.mod`。`ci` 与 `pg-ci` 在 v1.1.1 上均已通过。
 - **DSH 0.4 Hook 兼容** — `integrations/dsh-turn-hook` 将 `engines.dsh` 放宽为 `^0.4.0-rc.1`，可在 DSH 0.4.0-rc.1 加载；hook 接口无变化。
 - **置信度配置修复** — 未配置 Wiki 维护计划的知识域，其 Wiki-M `risk_policy.min_confidence` 回退到 MVP `reusable_min_confidence`（已保存计划仍覆盖）；工单原因标明策略来源、知识域与计划类型；`reusable_min_confidence`、`hybrid_default_valid_days`、`wiki_hint_limit`、`wiki_hint_summary_chars` 的显式零值重启后保留。已有未关闭工单不会自动关闭。
-
-### 2026-12-28 · 配置热重启：保存需重启的配置后无感自重启（v1.1.0）
-
-- **自动自重启** — 模型配置与存储配置（`POST /api/config/models`、`POST /api/config/storage`）保存后若与当前生效配置不同，服务端会在返回响应后自动触发重启，无需人工重启：先优雅排空 HTTP 请求、停止调度器与 Worker、写入 `auto_restart` 审计并持久化活跃管理会话，再以同一二进制执行进程替换。
-- **无感交接** — Unix 下通过继承监听 socket fd（`SEAN_LISTENER_FD`）保持端口持续可连接，新进程初始化期间连接在内核队列等待而非被拒绝；活跃管理会话以 0600 临时文件交接（随机 nonce 经环境变量传递，导入后删除），并在新数据库中校验 API Key 仍有效（切换数据库后旧会话会安全失效，需要重新登录）。进程 PID 保持不变（`syscall.Exec`），对容器 PID 1 友好；Windows 回退为拉起新进程后退出旧进程，可能存在短暂重连窗口。
-- **前端无感刷新** — 模型/存储配置保存响应新增 `auto_restart: true`；管理端显示“服务正在自动重启以生效…”，轮询 `/ready` 并在重启完成后自动重新读取配置，清除“待重启”标记；管理员无需手动刷新或重新登录（同一数据库场景）。
-- **边界** — 自重启会重置进程内指标与限流计数；Embedding 模型/维度变更仍需重建索引；切换数据库后端不会迁移数据；若保存的新存储配置无法启动，新进程会失败，旧进程已退出（与手动重启一致的风险）。
 
 ## SEAN 适合你，如果你
 
@@ -569,7 +569,7 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 #### 自动按会话捕获
 
-要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。可安装 [v1.1.1 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.1.1) 附件中的预构建包 `sean-turn-hook-1.1.1.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
+要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
 
 ```yaml
 - id: sean-turn-hook

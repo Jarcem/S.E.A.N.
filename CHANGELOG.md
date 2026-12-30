@@ -1,9 +1,9 @@
 # Changelog / 变更日志
 
-## Unreleased — 2026-12-30 · M1.1-A governance, security and rollback closure / M1.1-A 治理、安全与回滚收口
+## v1.2.0 — 2026-12-30 · M1.1-A governance, security and rollback closure plus config hot-reload fixes / M1.1-A 治理、安全与回滚收口与配置热重载修复
 
-> 本轮按 2026-12-30 Owner 修订的 M1.1-A 口径实现；未发布新版本，未改 `schema_migrations` 版本（新表随 `schema.sql` 幂等创建，旧库新列由启动迁移补齐）。R-07 真实评测口径暂缓；OSS 归档仅预留接口与配置，不真实对接。
-> This implements the 2026-12-30 M1.1-A revision; no new release is cut and `schema_migrations` stays at v4 (new tables are created idempotently by `schema.sql`, new columns are added by startup migrations). R-07 remains deferred; OSS archival is reserved (interface/config only, no real OSS connection).
+> 本版本是 v1.1.2 之上的次版本，按 2026-12-30 修订口径完成 M1.1-A 工程收口，并修复全功能测试发现的 3 类配置热重载缺陷；发布说明见 `RELEASE_NOTES_v1.2.0.md`。`schema_migrations` 保持 v4（新表随 `schema.sql` 幂等创建，旧库新列由启动迁移补齐）。R-07 真实评测口径暂缓；OSS 归档仅预留接口与配置，不真实对接。
+> This minor release after v1.1.2 completes the 2026-12-30 M1.1-A engineering closure and fixes three config hot-reload gaps found in full functional testing; see `RELEASE_NOTES_v1.2.0.md`. `schema_migrations` stays at v4 (new tables are created idempotently by `schema.sql`, new columns are added by startup migrations). R-07 remains deferred; OSS archival is reserved (interface/config only, no real OSS connection).
 
 - **R-02 error-citation data path / 错误引用率数据通路** — new `error_citation_review` table, `POST/GET /api/admin/error-citation/reviews` (JSON or `format=jsonl` for `sean-eval review-report`), adopted-only validation, server-derived arm/activation-only, no self-review; `monitor.feedback.error_citation` and `by_activation_enabled`; monitor UI shows per-arm metrics, error-citation rates and a manual review form.
 - **R-03 governance / 治理最小集** — persisted `authority_level/authority_reason/claim_key/claim_value/conflict_state/superseded_by`; expanded `authority_rules`; conflict candidates across the same ACL + knowledge domain with same-project priority; rule-based `claim_key/claim_value` normalization (numbers/units/dates/negations) without requiring embeddings; `merge_content` for LLM/human resolution; `include_expired` admin list flag; `POST /api/admin/knowledge/{id}/conflict/recheck`; conflict states and `superseded_by` updated on resolution. Document import remains a trusted direct path.

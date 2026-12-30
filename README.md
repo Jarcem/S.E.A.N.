@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.1.2</strong> · <a href="RELEASE_NOTES_v1.1.2.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.1.2">Download</a></p>
+<p align="center"><strong>v1.2.0</strong> · <a href="RELEASE_NOTES_v1.2.0.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">Download</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
 3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall, periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
-v1.1.2 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+v1.2.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
 
 `turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
 
@@ -83,6 +83,13 @@ v1.1.2 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-30 · v1.2.0: M1.1-A governance, security, rollback and config hot reload (v1.2.0)
+
+- **Error-citation review and knowledge governance** — new human error-citation review API and monitor card plus the `error_citation_review` table; persisted authority, claim and conflict fields with `merge_content` resolution and conflict recheck; knowledge versions snapshot their chunks, and the admin UI can roll back to a version and re-sync the search index and Wiki; erasure covers versions, Wiki state, conflicts, feedback and the activation graph, and whole sessions can be deleted.
+- **Input boundaries and permissions** — per-API-key QPS/burst and concurrency limits, per-IP admin limiting and login lockout, trust-proxy awareness, a per-request upload cap and SSRF-safe downloads; feedback uses an independent `feedback` permission action. Archive config adds `local`/`oss`, with OSS remaining reserved only.
+- **Config hot reload fixes** — changing backup/alert intervals reschedules pending jobs; Wiki maintenance plans honor `enabled`/`interval_minutes`/`merge_window_seconds` at runtime; saving update-check config immediately wakes the checker and resets its timer.
+- **DSH plugin** — the DSH turn-hook package is bumped to `1.2.0` (docs correct the `minChars` default to 120 and clarify scope; runtime behavior is unchanged); the new API, scheduler and update-check regression tests run in CI's existing Go test job.
+
 ### 2026-12-29 · v1.1.2: WebUI update-notice Release link fix (v1.1.2)
 
 - **Update-notice Release link** — the monitor status card's “查看 Release” anchor now uses `safeLink()`, so it carries a real `href` and opens the published GitHub Release in a new tab; previously `el('a', {href: ...})` silently dropped the destination because `el()` ignores raw `href`/`src`. A regression test guards the admin script.
@@ -95,13 +102,6 @@ v1.1.2 turns this intent into a **governed, measurable, self-maintaining memory 
 - **CI for SHA-256 repositories** — workflows upgraded to `actions/checkout@v7`, `actions/setup-go@v7` and `actions/setup-python@v7`; `pg-ci` now reads `go-version-file: go.mod`. Both `ci` and `pg-ci` pass on v1.1.1.
 - **DSH 0.4 turn-hook compatibility** — `integrations/dsh-turn-hook` widens `engines.dsh` to `^0.4.0-rc.1` so it loads on DSH 0.4.0-rc.1; hook surfaces are unchanged.
 - **Confidence configuration fixes** — for knowledge domains without a saved Wiki maintenance plan, Wiki-M `risk_policy.min_confidence` now falls back to MVP `reusable_min_confidence` (saved plans still override). Review-ticket reasons identify the policy, domain and plan source. Explicit zero values for `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_limit` and `wiki_hint_summary_chars` now survive restarts. Existing open tickets are not auto-closed.
-
-### 2026-12-28 · Seamless self-restart for restart-required configuration (v1.1.0)
-
-- **Automatic self-restart** — when model or storage configuration is saved (`POST /api/config/models`, `POST /api/config/storage`) and differs from the active process config, SEAN triggers an automatic restart after returning the response: it drains HTTP gracefully, stops the scheduler and worker, writes an `auto_restart` audit and hands off active admin sessions, then replaces the process with the same binary.
-- **Seamless handoff** — on Unix the inherited listening socket fd (`SEAN_LISTENER_FD`) keeps the port bound so connections queue in the kernel while the replacement initializes instead of being refused. Active admin sessions are handed off through a 0600 temp file with a random nonce (passed via env and removed on import) and validated against the API keys in the newly opened database (a DB switch invalidates old sessions safely and requires login). `syscall.Exec` preserves the PID (container PID 1 friendly); Windows falls back to spawning the replacement and exiting the old process, with a possible brief reconnect window.
-- **Transparent UI reload** — model/storage save responses include `auto_restart: true`; the admin console shows “service is auto-restarting…”, polls `/ready`, and reloads the config after the restart so the pending-restart badge clears without manual refresh or re-login (same database).
-- **Boundaries** — self-restart resets in-process metrics and rate-limit counters; embedding model/dimension changes still need an index rebuild; switching DB backends still does not migrate data; if the new storage config cannot start, the replacement exits (same risk as a manual restart).
 
 ## SEAN is for you if
 
@@ -569,7 +569,7 @@ In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose
 
 #### Automatic session-end capture
 
-For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. Install the prebuilt `sean-turn-hook-1.1.1.tgz` attached to the [v1.1.1 release](https://github.com/Jarcem/SEAN/releases/tag/v1.1.1), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. Install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
 
 ```yaml
 - id: sean-turn-hook

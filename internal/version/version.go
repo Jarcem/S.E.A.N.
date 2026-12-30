@@ -4,4 +4,4 @@ package version
 
 // Version is the current SEAN application version. It intentionally stays in
 // one place so the update checker and all exposed surfaces agree.
-const Version = "1.1.2"
+const Version = "1.2.0"

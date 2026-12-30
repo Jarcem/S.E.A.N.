@@ -934,7 +934,9 @@ def _extract_grok_build(payload, args):
         reason = _get(reason, "kind", "type", "value")
     if reason and str(reason).strip().lower() not in ("end_turn", "endturn", "completed", "complete", "success", "stop"):
         return {"skip": "grok-build stop reason %r is not a completed turn" % reason}
-    if _get(payload, "subagentType", "subagent_type", "agent_id", "agentId"):
+    # Grok Build marks nested-agent stops with subagentType; agent_id/agentId are
+    # not part of the documented Stop contract and may appear on main sessions.
+    if _get(payload, "subagentType", "subagent_type"):
         return {"skip": "grok-build subagent stop is ignored"}
     answer = _assistant_from_payload_or_transcript(
         payload,

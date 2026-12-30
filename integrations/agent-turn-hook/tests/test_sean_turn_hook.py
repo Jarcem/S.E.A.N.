@@ -542,6 +542,14 @@ class TurnHookTest(unittest.TestCase):
         sub["subagentType"] = "explore"
         self.run_hook(sub, platform="grok-build")
         self.assertEqual(len(self.server.requests), 1)
+        # Only subagentType marks a nested-agent stop; an unrelated agentId on a
+        # main-session payload must not suppress capture.
+        main_with_agent = dict(payload)
+        main_with_agent["sessionId"] = "grok-4"
+        main_with_agent["agentId"] = "agent-main-1"
+        proc = self.run_hook(main_with_agent, platform="grok-build")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.server.requests), 2)
 
     def test_amp_agent_end_extracts_last_assistant_message(self):
         payload = {

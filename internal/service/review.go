@@ -6,25 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Jarcem/SEAN/internal/backend"
 	"github.com/Jarcem/SEAN/internal/domain"
 )
-
-// indexKnowledge pushes one knowledge item's chunks into the LanceDB backend.
-func (s *Service) indexKnowledge(ctx context.Context, k domain.Knowledge, chunks []domain.KnowledgeChunk) error {
-	if s.Search == nil {
-		return nil
-	}
-	idx := make([]backend.IndexChunk, 0, len(chunks))
-	for _, c := range chunks {
-		vec := make([]float64, len(c.Embedding))
-		for i, f := range c.Embedding {
-			vec[i] = float64(f)
-		}
-		idx = append(idx, backend.IndexChunk{ID: c.ID, KnowledgeID: k.ID, Text: c.Content, Embedding: vec, ACLPolicyID: k.ACLPolicyID, Page: c.PageNo, Metadata: map[string]any{"source_session_id": k.SourceSessionID}})
-	}
-	return s.Search.Index(ctx, idx)
-}
 
 func (s *Service) createReviewTicket(ctx context.Context, k domain.Knowledge, decision QualityDecision, actor string) error {
 	if decision.Passed {
@@ -38,9 +21,7 @@ func (s *Service) createReviewTicket(ctx context.Context, k domain.Knowledge, de
 // failure so repeated publish faults open the circuit.
 func (s *Service) rollbackPublish(ctx context.Context, knowledgeID string) {
 	_, _ = s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "provisional")
-	if s.Search != nil {
-		_ = s.Search.DeleteKnowledge(ctx, []string{knowledgeID})
-	}
+	_ = s.deleteIndexedKnowledge(ctx, []string{knowledgeID})
 	s.gate.record(false, s.MVP.CircuitBreakerPct)
 }
 
@@ -136,10 +117,8 @@ func (s *Service) decideKnowledge(ctx context.Context, knowledgeID, ticketID, de
 		}
 		// Index hygiene: a rejected item must not keep stale LanceDB rows that
 		// could still surface or waste storage until the next reconcile pass.
-		if s.Search != nil {
-			if err := s.Search.DeleteKnowledge(ctx, []string{knowledgeID}); err != nil {
-				return fmt.Errorf("remove rejected knowledge %s from search index: %w", knowledgeID, err)
-			}
+		if err := s.deleteIndexedKnowledge(ctx, []string{knowledgeID}); err != nil {
+			return fmt.Errorf("remove rejected knowledge %s from search index: %w", knowledgeID, err)
 		}
 		if ticketID != "" {
 			if _, _, err := s.St.DecideDecisionTicket(ctx, ticketID, "rejected", actor, note); err != nil {

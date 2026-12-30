@@ -48,8 +48,14 @@ func (s *Service) DeleteKnowledge(ctx context.Context, id, actor string) error {
 	if err != nil {
 		return err
 	}
-	if s.Search != nil {
-		_ = s.Search.DeleteKnowledge(ctx, []string{id})
+	// Delete the derived index entry first; only a confirmed delete removes
+	// the state row. The erasure itself stays non-fatal on index errors (old
+	// behaviour). A failed delete leaves the existing state row behind as an
+	// orphan for reconcile; when no row recorded an indexed fingerprint the
+	// helper stamps a delete-pending fingerprint so the residual index rows are
+	// still discovered and removed by the next reconcile pass.
+	if derr := s.deleteIndexedKnowledge(ctx, []string{id}); derr != nil {
+		s.ensureIndexDeleteRetryState(ctx, id)
 	}
 	res, err := s.St.EraseKnowledge(ctx, id)
 	if err != nil {
@@ -286,9 +292,7 @@ func (s *Service) ExpireKnowledge(ctx context.Context) (int, error) {
 		if _, err := s.St.UpdateKnowledgeStatus(ctx, k.ID, "expired"); err != nil {
 			return n, err
 		}
-		if s.Search != nil {
-			_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-		}
+		_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 		_ = s.audit(ctx, "system", "knowledge_expire", "knowledge", k.ID, k.ACLPolicyID, "allow", "valid_to passed")
 		n++
 	}

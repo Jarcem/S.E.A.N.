@@ -483,8 +483,8 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 	if err != nil {
 		return s.failJob(ctx, job, err)
 	}
-	if s.Search != nil && len(oldIDs) > 0 {
-		if err := s.Search.DeleteKnowledge(ctx, oldIDs); err != nil {
+	if len(oldIDs) > 0 {
+		if err := s.deleteIndexedKnowledge(ctx, oldIDs); err != nil {
 			return s.failJob(ctx, job, err)
 		}
 	}
@@ -497,8 +497,27 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 		}
 	}
 	if s.Search != nil {
-		if err := s.Search.Index(ctx, indexChunks); err != nil {
-			return s.failJob(ctx, job, err)
+		// Import owns the complete chunk set of every new bundle, so the batch
+		// may replace stale rows for those knowledge ids in the same commit.
+		allowed, aerr := s.embeddingIndexWritesAllowed(ctx)
+		if aerr != nil {
+			return s.failJob(ctx, job, aerr)
+		}
+		if allowed {
+			if _, ierr := s.indexBatchReplace(ctx, indexChunks, knowledgeIDs); ierr != nil {
+				return s.failJob(ctx, job, ierr)
+			}
+			model, dim := s.indexEmbeddingMeta()
+			for _, b := range bundles {
+				rev := int64(1)
+				if st, gerr := s.St.GetKnowledgeIndexState(ctx, b.knowledge.ID); gerr == nil {
+					rev = st.Revision
+				}
+				fp := indexFingerprintWith(b.knowledge, b.chunks, model, dim)
+				if _, merr := s.St.MarkKnowledgeIndexed(ctx, b.knowledge.ID, rev, fp, model, dim); merr != nil {
+					return s.failJob(ctx, job, merr)
+				}
+			}
 		}
 	}
 	// All knowledge rows/chunks are persisted and indexed before any edges are

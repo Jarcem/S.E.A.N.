@@ -370,6 +370,15 @@ func TestReconcileIndexUsesEditedChunkContent(t *testing.T) {
 			// The authoritative SQL chunk must already hold the edited text.
 			assertEditedChunk(t, s, st, k.ID, newSummary, acl, 4, "doc-rec")
 
+			// Incremental reconcile only writes dirty/drifted state rows; the
+			// edit flow above already indexed the edited chunk and cleared
+			// dirty through the CAS. Simulate a missed event-path mark (as if
+			// the process crashed after the chunk commit) so reconcile has to
+			// re-read the edited chunks from SQL.
+			if err := st.InvalidateKnowledgeIndex(ctx, k.ID); err != nil {
+				t.Fatalf("invalidate index state: %v", err)
+			}
+
 			// Re-index from SQL with the fake backend: it must push the edited
 			// content, never the stale pre-edit SQL content.
 			fake.reset()

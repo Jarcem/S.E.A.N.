@@ -658,10 +658,8 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		// partial row and all of its derived rows (search index, chunks,
 		// evidence, versions, activation links and decision tickets), then run
 		// the normal pipeline again. The deterministic ID keeps the row unique.
-		if s.Search != nil {
-			if derr := s.Search.DeleteKnowledge(ctx, []string{existing.ID}); derr != nil {
-				return fail(fmt.Errorf("reset partial knowledge %s search rows: %w", existing.ID, derr))
-			}
+		if derr := s.deleteIndexedKnowledge(ctx, []string{existing.ID}); derr != nil {
+			return fail(fmt.Errorf("reset partial knowledge %s search rows: %w", existing.ID, derr))
 		}
 		if derr := s.St.DeleteKnowledgeByID(ctx, existing.ID); derr != nil {
 			return fail(fmt.Errorf("reset partial knowledge %s: %w", existing.ID, derr))

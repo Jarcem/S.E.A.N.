@@ -35,9 +35,7 @@ func (s *Service) RollbackWikiVersion(ctx context.Context, nodeID, commitHash, a
 	_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
 	s.refreshAuthority(ctx, &k)
 	_, _ = s.St.UpdateKnowledgeAuthority(ctx, k.ID, k.AuthorityLevel, k.AuthorityReason)
-	if s.Search != nil {
-		_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-	}
+	_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 	_ = s.audit(ctx, actor, "knowledge_rollback", "knowledge", k.ID, k.ACLPolicyID, "allow", "commit="+commitHash)
 	return k.ID, nil
 }

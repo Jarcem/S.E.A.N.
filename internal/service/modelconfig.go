@@ -67,6 +67,17 @@ func (s *Service) SetModelConfig(ctx context.Context, m config.ModelConfig, acto
 	if err := s.St.SetSetting(ctx, modelConfigKey, m.JSON()); err != nil {
 		return err
 	}
+	// Changing the embedding model or dimension invalidates the derived index:
+	// mark the rebuild state now (before the host self-restart) so the next
+	// start keeps rebuild_required until `sean maintenance index rebuild
+	// --reembed` has rebuilt the vectors and the baseline index. LLM/key/base
+	// only changes leave the embedding state untouched.
+	active := s.ActiveModelConfig()
+	if m.EmbeddingModel != active.EmbeddingModel || m.EmbeddingDim != active.EmbeddingDim {
+		if err := s.markEmbeddingRebuildRequired(ctx, actor, m.EmbeddingModel, m.EmbeddingDim); err != nil {
+			return err
+		}
+	}
 	return s.audit(ctx, actor, "config_change", "model_config", "", "", "allow",
 		fmt.Sprintf("embedding_base=%s embedding_model=%s embedding_dim=%d llm_base=%s llm_model=%s",
 			m.EmbeddingAPIBase, m.EmbeddingModel, m.EmbeddingDim, m.LLMAPIBase, m.LLMModel))

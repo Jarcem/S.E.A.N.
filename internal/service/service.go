@@ -136,6 +136,12 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 		return nil, err
 	}
 	s.loadActivationSnapshot()
+	// Detect an embedding model/dim switch (or first v5 start) before serving
+	// requests so retrieval fails closed and reconcile can run the baseline
+	// expected by `sean maintenance index rebuild --reembed` (§5.2.5).
+	if err := s.initEmbeddingState(ctx); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -191,6 +197,13 @@ func (s *Service) SearchKnowledge(ctx context.Context, query string, opts Search
 	opts.ContractVersion = strings.TrimSpace(opts.ContractVersion)
 	if opts.ContractVersion == "" {
 		opts.ContractVersion = "1"
+	}
+	// Fail closed while the derived index does not match the effective
+	// embedding model/dim (rebuild required/failed or baseline pending): a new
+	// query vector must never be matched against an old or partially rebuilt
+	// index. This applies to both the LanceDB and embedded backends.
+	if err := s.checkEmbeddingSearchReady(ctx); err != nil {
+		return nil, err
 	}
 	// An optional hint_id must reference an existing hint event and (when the
 	// hint recorded a session) the same session; it never gates searches that

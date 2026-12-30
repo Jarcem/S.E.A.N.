@@ -409,12 +409,10 @@ func (s *Service) applyWikiExpireDraft(ctx context.Context, d domain.WikiDraft, 
 		return d, perr
 	}
 	// Expired knowledge must not remain searchable.
-	if s.Search != nil {
-		if derr := s.Search.DeleteKnowledge(ctx, []string{k.ID}); derr != nil {
-			s.compensateWikiKnowledge(ctx, oldK, oldChunk, false)
-			_ = s.audit(ctx, actor, "wiki_index_error", "wiki_draft", d.ID, k.ACLPolicyID, "deny", "index.delete(expire): "+derr.Error())
-			return d, derr
-		}
+	if derr := s.deleteIndexedKnowledge(ctx, []string{k.ID}); derr != nil {
+		s.compensateWikiKnowledge(ctx, oldK, oldChunk, false)
+		_ = s.audit(ctx, actor, "wiki_index_error", "wiki_draft", d.ID, k.ACLPolicyID, "deny", "index.delete(expire): "+derr.Error())
+		return d, derr
 	}
 	content := d.Content
 	if legacy {
@@ -581,12 +579,10 @@ func (s *Service) applyWikiMergeDraft(ctx context.Context, d domain.WikiDraft, p
 			return d, uerr
 		}
 		undos[i].wrote = true
-		if s.Search != nil {
-			if derr := s.Search.DeleteKnowledge(ctx, []string{km.ID}); derr != nil {
-				undoAll("index.delete(" + node + "): " + derr.Error())
-				_ = s.audit(ctx, actor, "wiki_index_error", "wiki_draft", d.ID, km.ACLPolicyID, "deny", "index.delete(merge): "+derr.Error())
-				return d, derr
-			}
+		if derr := s.deleteIndexedKnowledge(ctx, []string{km.ID}); derr != nil {
+			undoAll("index.delete(" + node + "): " + derr.Error())
+			_ = s.audit(ctx, actor, "wiki_index_error", "wiki_draft", d.ID, km.ACLPolicyID, "deny", "index.delete(merge): "+derr.Error())
+			return d, derr
 		}
 		if s.Wiki != nil {
 			redirect := wikiPageFromSummary(km.Title, fmt.Sprintf("> 已合并（Merged）：本页已合并到 [[%s]]，请以该页为准。", primaryNode))
@@ -633,9 +629,7 @@ func (s *Service) compensateWikiKnowledge(ctx context.Context, oldK domain.Knowl
 		_ = s.indexKnowledge(ctx, oldK, []domain.KnowledgeChunk{*oldChunk})
 		return
 	}
-	if s.Search != nil {
-		_ = s.Search.DeleteKnowledge(ctx, []string{oldK.ID})
-	}
+	_ = s.deleteIndexedKnowledge(ctx, []string{oldK.ID})
 }
 
 // resolveWikiConflictAfterApply closes open conflicts involving the knowledge
@@ -769,16 +763,14 @@ func (s *Service) RollbackWikiPatch(ctx context.Context, draftID, actor string) 
 				_ = s.audit(ctx, actor, "wiki_index_error", "wiki_draft", d.ID, restoreK.ACLPolicyID, "deny", "index.restore: "+ierr.Error())
 				return d, ierr
 			}
-		} else if s.Search != nil {
-			_ = s.Search.DeleteKnowledge(ctx, []string{restoreK.ID})
+		} else {
+			_ = s.deleteIndexedKnowledge(ctx, []string{restoreK.ID})
 		}
 	} else {
 		// Legacy patch without a recorded prior version: unpublish the
 		// knowledge (provisional) and remove it from the index.
 		_, _ = s.St.UpdateKnowledgeStatus(ctx, primaryK.ID, "provisional")
-		if s.Search != nil {
-			_ = s.Search.DeleteKnowledge(ctx, []string{primaryK.ID})
-		}
+		_ = s.deleteIndexedKnowledge(ctx, []string{primaryK.ID})
 	}
 
 	// 3) Restore merged-away targets of a Merge patch (best effort).

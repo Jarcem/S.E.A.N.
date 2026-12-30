@@ -148,21 +148,27 @@ func (s *Service) RollbackKnowledgeVersion(ctx context.Context, id string, targe
 				fmt.Sprintf("from_version=%d to_version=%d sync_error=%s", fromVersion, targetVersion, cerr.Error()))
 			return domain.Knowledge{}, cerr
 		}
-		if s.Search != nil {
-			// Remove every index row for the item before re-indexing the restored
-			// chunk set so chunks that existed only in newer versions cannot
-			// linger as stale search hits.
-			if derr := s.Search.DeleteKnowledge(ctx, []string{k.ID}); derr != nil {
+		// The restored chunk set is complete, so the index sync replaces stale
+		// rows for this knowledge id (chunks that existed only in newer
+		// versions cannot linger). While an embedding rebuild is pending the
+		// write is skipped and the dirty state is healed by the baseline.
+		allowed, aerr := s.embeddingIndexWritesAllowed(ctx)
+		if aerr != nil {
+			_ = s.audit(ctx, actor, "knowledge_version_rollback", "knowledge", k.ID, k.ACLPolicyID, "deny",
+				fmt.Sprintf("from_version=%d to_version=%d index_state_error=%s", fromVersion, targetVersion, aerr.Error()))
+			return domain.Knowledge{}, aerr
+		}
+		if allowed && s.Search != nil {
+			if len(restoredChunks) > 0 {
+				if ierr := s.replaceIndexKnowledge(ctx, restored, restoredChunks); ierr != nil {
+					_ = s.audit(ctx, actor, "knowledge_version_rollback", "knowledge", k.ID, k.ACLPolicyID, "deny",
+						fmt.Sprintf("from_version=%d to_version=%d index_error=%s", fromVersion, targetVersion, ierr.Error()))
+					return domain.Knowledge{}, ierr
+				}
+			} else if derr := s.deleteIndexedKnowledge(ctx, []string{k.ID}); derr != nil {
 				_ = s.audit(ctx, actor, "knowledge_version_rollback", "knowledge", k.ID, k.ACLPolicyID, "deny",
 					fmt.Sprintf("from_version=%d to_version=%d index_delete_error=%s", fromVersion, targetVersion, derr.Error()))
 				return domain.Knowledge{}, derr
-			}
-		}
-		if len(restoredChunks) > 0 {
-			if ierr := s.indexKnowledge(ctx, restored, restoredChunks); ierr != nil {
-				_ = s.audit(ctx, actor, "knowledge_version_rollback", "knowledge", k.ID, k.ACLPolicyID, "deny",
-					fmt.Sprintf("from_version=%d to_version=%d index_error=%s", fromVersion, targetVersion, ierr.Error()))
-				return domain.Knowledge{}, ierr
 			}
 		}
 		if werr := s.publishWiki(ctx, restored); werr != nil {
@@ -170,8 +176,8 @@ func (s *Service) RollbackKnowledgeVersion(ctx context.Context, id string, targe
 				fmt.Sprintf("from_version=%d to_version=%d wiki_error=%s", fromVersion, targetVersion, werr.Error()))
 			return domain.Knowledge{}, werr
 		}
-	} else if s.Search != nil {
-		if derr := s.Search.DeleteKnowledge(ctx, []string{k.ID}); derr != nil {
+	} else {
+		if derr := s.deleteIndexedKnowledge(ctx, []string{k.ID}); derr != nil {
 			_ = s.audit(ctx, actor, "knowledge_version_rollback", "knowledge", k.ID, k.ACLPolicyID, "deny",
 				fmt.Sprintf("from_version=%d to_version=%d index_delete_error=%s", fromVersion, targetVersion, derr.Error()))
 			return domain.Knowledge{}, derr

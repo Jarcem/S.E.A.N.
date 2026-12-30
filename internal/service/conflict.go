@@ -428,9 +428,7 @@ func (s *Service) applyConflictResolutionNoPublish(ctx context.Context, k, other
 		_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "rejected")
 		_ = s.St.SetKnowledgeConflictState(ctx, k.ID, "resolved")
 		_ = s.St.SetKnowledgeConflictState(ctx, other.ID, "resolved")
-		if s.Search != nil {
-			_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-		}
+		_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 		s.deleteWikiNode(ctx, k.NodeID)
 	case "both_valid", "dismiss":
 		_ = s.St.SetKnowledgeConflictState(ctx, k.ID, "resolved")
@@ -461,9 +459,7 @@ func (s *Service) applyConflictResolution(ctx context.Context, k, other domain.K
 		_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "rejected")
 		_ = s.St.SetKnowledgeConflictState(ctx, k.ID, "resolved")
 		_ = s.St.SetKnowledgeConflictState(ctx, other.ID, "resolved")
-		if s.Search != nil {
-			_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-		}
+		_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 		s.deleteWikiNode(ctx, k.NodeID)
 	case "merge":
 		merged, err := s.applyMergedContent(ctx, k, s.mergedContent(k, other, mergeContent), actor)
@@ -516,9 +512,7 @@ func (s *Service) supersedeOther(ctx context.Context, k, other domain.Knowledge)
 	}
 	_ = s.St.SupersedeKnowledge(ctx, other.ID, k.ID)
 	_ = s.St.SetKnowledgeConflictState(ctx, k.ID, "resolved")
-	if s.Search != nil {
-		_ = s.Search.DeleteKnowledge(ctx, []string{other.ID})
-	}
+	_ = s.deleteIndexedKnowledge(ctx, []string{other.ID})
 	s.deleteWikiNode(ctx, other.NodeID)
 }
 
@@ -641,9 +635,7 @@ func (s *Service) RecheckKnowledgeConflicts(ctx context.Context, knowledgeID, ac
 		if k.Status == "active" || k.Status == "observed" {
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
 			k.Status = "provisional"
-			if s.Search != nil {
-				_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-			}
+			_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 			s.deleteWikiNode(ctx, k.NodeID)
 		}
 		res := ConflictRecheckResult{KnowledgeID: k.ID, OpenConflicts: open, Rejected: rejected, Status: k.Status, ConflictState: k.ConflictState}
@@ -660,15 +652,11 @@ func (s *Service) RecheckKnowledgeConflicts(ctx context.Context, knowledgeID, ac
 		case "active", "observed":
 			_, _ = s.St.UpdateKnowledgeStatus(ctx, k.ID, "provisional")
 			k.Status = "provisional"
-			if s.Search != nil {
-				_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-			}
+			_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 			s.deleteWikiNode(ctx, k.NodeID)
 		case "provisional":
 			// Keep it out of the index/Wiki while unresolved.
-			if s.Search != nil {
-				_ = s.Search.DeleteKnowledge(ctx, []string{k.ID})
-			}
+			_ = s.deleteIndexedKnowledge(ctx, []string{k.ID})
 			s.deleteWikiNode(ctx, k.NodeID)
 		}
 		_ = s.St.SetKnowledgeConflictState(ctx, k.ID, "open")

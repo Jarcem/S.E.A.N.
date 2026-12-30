@@ -147,6 +147,18 @@
         { key: 'alert_eval_seconds', id: 'ops-alert-eval', int: true },
         { key: 'alert_webhook_url', id: 'ops-alert-webhook', type: 'text' }
       ]
+    },
+    archive: {
+      path: '/api/config/archive', form: 'archive-form', reload: 'archive-reload', errorId: 'archive-error', noteId: 'archive-note', label: '归档配置',
+      fields: [
+        { key: 'backend', id: 'archive-backend', type: 'select' },
+        { key: 'oss_endpoint', id: 'archive-oss-endpoint', type: 'text' },
+        { key: 'oss_bucket', id: 'archive-oss-bucket', type: 'text' },
+        { key: 'oss_region', id: 'archive-oss-region', type: 'text' },
+        { key: 'oss_prefix', id: 'archive-oss-prefix', type: 'text' },
+        { key: 'oss_access_key_id', id: 'archive-oss-access-key-id', type: 'text' },
+        { key: 'oss_access_key_secret', id: 'archive-oss-access-key-secret', type: 'text' }
+      ]
     }
   };
   var WIKI_RISK_DEFAULT_CATEGORIES = ['合同', '金额', '客户承诺', '安全操作', '权限', '隐私'];
@@ -1816,7 +1828,8 @@
     setButtonBusy(btn, true, '刷新中…', '刷新列表');
     if (!state.loaded.knowledge) renderLoading($('knowledge-list'), '正在加载知识列表…');
     try {
-      var data = await api('/api/knowledge?limit=50');
+      var inc = $('knowledge-include-expired') && $('knowledge-include-expired').checked;
+      var data = await api('/api/knowledge?limit=50&include_expired=' + (inc ? 'true' : 'false'));
       if (epoch !== authEpoch) return;
       var items = [];
       if (Array.isArray(data)) items = data;
@@ -1912,7 +1925,69 @@
     wrap.appendChild(evSection);
   }
 
-  function renderKnowledgeDetail(id, data) {
+  function buildKnowledgeVersionSection(k, kId, versions) {
+    var section = el('section', { class: 'subsection', id: 'knowledge-versions' });
+    section.appendChild(el('h3', null, '版本历史与回滚', el('span', { class: 'count-pill' }, String(versions.length))));
+    var currentVersion = Number(pick(k, 'version') || 0);
+    if (!versions.length) {
+      section.appendChild(el('p', { class: 'empty' }, '暂无版本历史记录。'));
+      return section;
+    }
+    var sorted = versions.slice().sort(function (a, b) { return Number(pick(b, 'version') || 0) - Number(pick(a, 'version') || 0); });
+    var rows = sorted.map(function (v) {
+      var verNo = Number(pick(v, 'version') || 0);
+      var actionWrap = el('div', { class: 'actions' });
+      if (verNo > 0 && verNo < currentVersion) {
+        var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '回滚到此版本');
+        btn.addEventListener('click', function () {
+          if (typeof window.confirm === 'function' && !window.confirm('确认将知识回滚到 v' + verNo + '？当前版本及之后的版本记录将被截断，索引/Wiki 同步更新，并写审计。')) return;
+          btn.disabled = true;
+          api('/api/admin/knowledge/' + encodeURIComponent(kId) + '/rollback', { method: 'POST', json: { version: verNo } })
+            .then(function () { toast('已回滚到 v' + verNo + '。', 'success'); openKnowledge(kId); loadKnowledge(); })
+            .catch(function (e) { btn.disabled = false; toast('回滚失败：' + ((e && e.message) || '未知错误'), 'error'); });
+        });
+        actionWrap.appendChild(btn);
+      } else if (verNo === currentVersion) {
+        actionWrap.appendChild(badge('当前版本', 'info'));
+      } else {
+        actionWrap.appendChild(el('span', { class: 'muted' }, '—'));
+      }
+      return { cells: [
+        cell('版本', el('strong', null, 'v' + verNo)),
+        cell('状态', statusBadge(pick(v, 'status'))),
+        cell('标题', s(pick(v, 'title')) || '—'),
+        cell('创建时间', formatTime(pick(v, 'created_at'))),
+        el('td', { 'data-label': '操作' }, actionWrap)
+      ] };
+    });
+    section.appendChild(buildTable(['版本', '状态', '标题', '创建时间', '操作'], rows));
+    section.appendChild(el('p', { class: 'field-hint' }, '回滚恢复目标版本的标题/摘要/状态与分块快照；当前项目、知识域、有效期、置信度保持现值（版本表未记录这些字段）。回滚会截断目标版本之后的版本链，并写 knowledge_version_rollback 审计。'));
+    return section;
+  }
+
+  function buildKnowledgeRecheckSection(k, kId) {
+    var section = el('section', { class: 'subsection', id: 'knowledge-conflict-recheck' });
+    section.appendChild(el('h3', null, '冲突重检（R-03）'));
+    var hint = el('p', { class: 'field-hint' }, '重跑冲突检测；若发现未决冲突，候选会降为 provisional 并移出检索索引。');
+    var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '重新检测冲突');
+    var note = el('span', { class: 'field-hint' });
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      api('/api/admin/knowledge/' + encodeURIComponent(kId) + '/conflict/recheck', { method: 'POST', json: {} })
+        .then(function (res) {
+          var open = Number(pick(res, 'open_conflicts', 'open', 'conflicts') || 0);
+          note.textContent = '重检完成：未决冲突 ' + open + ' 个。';
+          toast('冲突重检完成（未决 ' + open + ' 个）。', open > 0 ? 'warn' : 'success');
+          openKnowledge(kId); loadKnowledge();
+        })
+        .catch(function (e) { btn.disabled = false; toast('冲突重检失败：' + ((e && e.message) || '未知错误'), 'error'); });
+    });
+    section.appendChild(hint);
+    section.appendChild(el('div', { class: 'form-actions' }, btn, note));
+    return section;
+  }
+
+  function renderKnowledgeDetail(id, data, versions) {
     var container = $('knowledge-detail');
     if (!container) return;
     var parsed = unwrapKnowledgeDetail(data, id);
@@ -1947,9 +2022,19 @@
     metaItem('版本', pick(k, 'version') !== undefined ? 'v' + s(pick(k, 'version')) : '—');
     metaItem('创建时间', formatTime(pick(k, 'created_at', 'createdAt')));
     metaItem('更新时间', formatTime(pick(k, 'updated_at', 'updatedAt')));
+    if (pick(k, 'authority_level') !== undefined && pick(k, 'authority_level') !== null) {
+      var authText = s(pick(k, 'authority_level'));
+      if (pick(k, 'authority_reason')) authText += ' · ' + s(pick(k, 'authority_reason'));
+      metaItem('权威等级', authText || '0');
+    }
+    if (pick(k, 'conflict_state')) metaItem('冲突状态', s(pick(k, 'conflict_state')));
+    if (pick(k, 'superseded_by')) metaItem('被取代于', s(pick(k, 'superseded_by')));
+    if (pick(k, 'claim_key')) metaItem('结构化事实', s(pick(k, 'claim_key')) + ' = ' + (s(pick(k, 'claim_value')) || '—'));
     wrap.appendChild(meta);
 
     appendKnowledgeBody(wrap, k, chunks, evidence);
+    if (Array.isArray(versions)) wrap.appendChild(buildKnowledgeVersionSection(k, kId, versions));
+    wrap.appendChild(buildKnowledgeRecheckSection(k, kId));
 
     var raw = el('details', { class: 'raw-details' });
     raw.appendChild(el('summary', null, '查看原始 JSON 响应'));
@@ -2044,7 +2129,16 @@
     try {
       var data = await api('/api/knowledge/' + encodeURIComponent(key));
       if (epoch !== authEpoch || requestNo !== state.knowledgeDetailRequest) return;
-      renderKnowledgeDetail(key, data);
+      var versions = null;
+      try {
+        var vd = await api('/api/admin/knowledge/' + encodeURIComponent(key) + '/versions');
+        var rawVersions = Array.isArray(vd) ? vd : asArray(pick(vd, 'items', 'versions', 'data'));
+        if (Array.isArray(rawVersions)) versions = rawVersions;
+      } catch (verr) {
+        if (verr && verr.status === 401) return;
+      }
+      if (epoch !== authEpoch || requestNo !== state.knowledgeDetailRequest) return;
+      renderKnowledgeDetail(key, data, versions);
     } catch (err) {
       if (epoch !== authEpoch || requestNo !== state.knowledgeDetailRequest) return;
       if (err && err.status === 401) return;
@@ -2071,9 +2165,12 @@
     var project = $('knowledge-project').value.trim();
     var domain = $('knowledge-domain').value.trim();
     var sourceType = $('knowledge-source-type').value || 'manual';
+    var claimKey = $('knowledge-claim-key') ? $('knowledge-claim-key').value.trim() : '';
+    var claimValue = $('knowledge-claim-value') ? $('knowledge-claim-value').value.trim() : '';
     if (!title) { failForm('knowledge-error', '请填写知识标题。', $('knowledge-title-input')); return; }
     if (!summary) { failForm('knowledge-error', '请填写摘要，用于说明该知识的结论与依据。', $('knowledge-summary')); return; }
     var payload = { title: title, summary: summary, project_id: project, knowledge_domain: domain, source_type: sourceType };
+    if (claimKey) { payload.claim_key = claimKey; payload.claim_value = claimValue; }
     var epoch = authEpoch;
     setButtonBusy($('knowledge-submit'), true, '提交中…', '提交候选');
     try {
@@ -2082,6 +2179,8 @@
       toast('知识候选已提交，将进入复核与质量门流程。', 'success');
       $('knowledge-title-input').value = '';
       $('knowledge-summary').value = '';
+      if ($('knowledge-claim-key')) $('knowledge-claim-key').value = '';
+      if ($('knowledge-claim-value')) $('knowledge-claim-value').value = '';
       var newId = '';
       if (isObj(res)) {
         newId = s(pick(res, 'id', 'knowledge_id'));
@@ -3890,7 +3989,7 @@
   }
 
   async function loadDesignConfigs() {
-    var results = await Promise.all([loadDesignGroup('gov'), loadDesignGroup('dist'), loadDesignGroup('tax'), loadDesignGroup('feedback'), loadDesignGroup('experiment'), loadDesignGroup('update'), loadDesignGroup('ops'), loadWikiPlansConfig()]);
+    var results = await Promise.all([loadDesignGroup('gov'), loadDesignGroup('dist'), loadDesignGroup('tax'), loadDesignGroup('feedback'), loadDesignGroup('experiment'), loadDesignGroup('update'), loadDesignGroup('ops'), loadDesignGroup('archive'), loadWikiPlansConfig()]);
     return results.every(function (x) { return x !== false; });
   }
 
@@ -4680,6 +4779,106 @@
       el('strong', null, count));
   }
 
+  function monitorFeedbackArmSummary(arm, d) {
+    var a = isObj(d) ? d : {};
+    var returned = monitorCount(a.returned_items, 0);
+    var adopted = monitorCount(a.adopted, 0);
+    var rejected = monitorCount(a.rejected, 0);
+    var unused = monitorCount(a.unused, 0);
+    var ao = monitorCount(a.activation_only_items, 0);
+    return {
+      arm: arm,
+      tableRow: [
+        cell(arm === 'on' ? 'on（激活开启）' : 'off（激活关闭）', badge(arm === 'on' ? 'on' : 'off', arm === 'on' ? 'ok' : 'neutral')),
+        cell('检索', monitorCountText(a.searches_total) + ' · 已反馈 ' + monitorCountText(a.searches_with_feedback)),
+        cell('返回项', monitorCountText(returned)),
+        cell('采纳 / 拒绝 / 未采纳', monitorCountText(adopted) + ' / ' + monitorCountText(rejected) + ' / ' + monitorCountText(unused)),
+        cell('采纳率', monitorRateText(a.adoption_rate)),
+        cell('噪声率', ao > 0 ? monitorRateText(a.noise_rate) : 'N/A', ao > 0 ? '未采纳 ' + monitorCountText(ao - monitorCount(a.activation_only_adopted, 0)) + ' / 浮出 ' + monitorCountText(ao) : '无激活浮出项')
+      ]
+    };
+  }
+
+  function renderMonitorFeedbackArms(fb) {
+    var by = fb && isObj(fb.by_activation_enabled) ? fb.by_activation_enabled : null;
+    if (!by) return null;
+    var rows = ['on', 'off'].map(function (arm) { return { cells: monitorFeedbackArmSummary(arm, by[arm]).tableRow }; });
+    var block = el('div', { class: 'monitor-feedback-block', id: 'monitor-feedback-arms' },
+      el('h3', { class: 'monitor-feedback-subhead' }, '按 activation_enabled 分组（SNN A/B 对照）'),
+      el('p', { class: 'monitor-feedback-ao' }, '服务端按 session（无 session 时为 api_key + UTC 日期）hash 分配实验臂；调用方不能自选。在线实验开启时按 experiment 校验；本表按实际生效的 activation_enabled 统计。'),
+      buildTable(['臂', '检索', '返回项', '采纳 / 拒绝 / 未采纳', '采纳率', '噪声率'], rows));
+    return block;
+  }
+
+  function monitorErrorCitationBlock(fb) {
+    var ec = fb && isObj(fb.error_citation) ? fb.error_citation : null;
+    var block = el('div', { class: 'monitor-feedback-block', id: 'monitor-error-citation' },
+      el('h3', { class: 'monitor-feedback-subhead' }, '人工错误引用复核（error_citation_rate）'));
+    if (!ec) {
+      block.appendChild(el('p', { class: 'monitor-feedback-ao' }, '尚未接入人工复核数据；提交复核后，此处显示 reviewed adopted 项、错误引用率与 on/off 分组。'));
+    } else {
+      var by = isObj(ec.by_activation_enabled) ? ec.by_activation_enabled : {};
+      var metrics = el('div', { class: 'monitor-feedback-metrics monitor-error-citation-metrics' },
+        monitorFeedbackMetric('错误引用率', monitorRateText(ec.error_citation_rate),
+          '错误 ' + monitorCountText(ec.errors) + ' / 已复核 adopted ' + monitorCountText(ec.reviewed_adopted_items), { tone: 'danger' }),
+        monitorFeedbackMetric('on 臂错误引用率', monitorRateText(isObj(by.on) ? by.on.error_citation_rate : null),
+          '错误 ' + monitorCountText(isObj(by.on) ? by.on.errors : 0) + ' / 已复核 ' + monitorCountText(isObj(by.on) ? by.on.reviewed_adopted_items : 0), { tone: 'info' }),
+        monitorFeedbackMetric('off 臂错误引用率', monitorRateText(isObj(by.off) ? by.off.error_citation_rate : null),
+          '错误 ' + monitorCountText(isObj(by.off) ? by.off.errors : 0) + ' / 已复核 ' + monitorCountText(isObj(by.off) ? by.off.reviewed_adopted_items : 0), { tone: 'info' }));
+      block.appendChild(metrics);
+      block.appendChild(el('p', { class: 'monitor-feedback-ao' }, '口径：只复核 verdict=adopted 的返回项；同一 (search_id, knowledge_id) 只要有任一条非 correct 复核即计为错误；样本不足时仅作参考，不用 rejection_rate 代替。'));
+    }
+
+    // Manual review entry form. Reviewers must not be the feedback submitter and only adopted items qualify.
+    var form = el('form', { class: 'form monitor-error-form', id: 'error-citation-form', novalidate: true });
+    var searchID = el('input', { id: 'ec-search-id', type: 'text', placeholder: 'srch_…', autocomplete: 'off', spellcheck: 'false' });
+    var knowledgeID = el('input', { id: 'ec-knowledge-id', type: 'text', placeholder: 'k_…', autocomplete: 'off', spellcheck: 'false' });
+    var reviewer = el('input', { id: 'ec-reviewer', type: 'text', placeholder: '复核人（不能是反馈提交者）', autocomplete: 'off' });
+    var verdict = el('select', { id: 'ec-verdict' },
+      el('option', { value: 'correct' }, 'correct · 正确'),
+      el('option', { value: 'wrong' }, 'wrong · 错误'),
+      el('option', { value: 'outdated' }, 'outdated · 已过期'),
+      el('option', { value: 'conflict' }, 'conflict · 与权威事实冲突'),
+      el('option', { value: 'irrelevant' }, 'irrelevant · 明显不适用'));
+    var note = el('input', { id: 'ec-note', type: 'text', placeholder: '备注（可选）', autocomplete: 'off' });
+    var err = el('p', { class: 'form-error', id: 'ec-error', role: 'alert', hidden: true });
+    var submit = el('button', { class: 'btn btn-secondary btn-sm', type: 'submit' }, '提交人工复核');
+    form.appendChild(el('div', { class: 'field-row' },
+      el('div', { class: 'field' }, el('label', { class: 'field-label', for: 'ec-search-id' }, 'search_id'), searchID),
+      el('div', { class: 'field' }, el('label', { class: 'field-label', for: 'ec-knowledge-id' }, 'knowledge_id'), knowledgeID)));
+    form.appendChild(el('div', { class: 'field-row' },
+      el('div', { class: 'field' }, el('label', { class: 'field-label', for: 'ec-reviewer' }, '复核人'), reviewer),
+      el('div', { class: 'field' }, el('label', { class: 'field-label', for: 'ec-verdict' }, '复核结论'), verdict)));
+    form.appendChild(el('div', { class: 'field' }, el('label', { class: 'field-label', for: 'ec-note' }, '备注'), note));
+    form.appendChild(err);
+    form.appendChild(el('div', { class: 'form-actions' }, submit,
+      safeLink('/api/admin/error-citation/reviews?format=jsonl', '导出复核 JSONL')));
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      err.hidden = true;
+      var payload = {
+        search_id: searchID.value.trim(), knowledge_id: knowledgeID.value.trim(),
+        reviewer: reviewer.value.trim(), verdict: verdict.value, note: note.value.trim()
+      };
+      if (!payload.search_id || !payload.knowledge_id || !payload.reviewer) {
+        err.textContent = 'search_id、knowledge_id、reviewer 均为必填。'; err.hidden = false; return;
+      }
+      submit.disabled = true;
+      api('/api/admin/error-citation/reviews', { method: 'POST', json: payload })
+        .then(function () {
+          toast('已保存人工复核。', 'success');
+          searchID.value = ''; knowledgeID.value = ''; note.value = '';
+          return loadMonitor({ silent: true });
+        })
+        .catch(function (e) {
+          err.textContent = '提交失败：' + ((e && e.message) || '未知错误'); err.hidden = false;
+        })
+        .then(function () { submit.disabled = false; });
+    });
+    block.appendChild(form);
+    return block;
+  }
+
   function renderMonitorFeedbackDefinitions(fb) {
     var det = el('details', { class: 'monitor-feedback-defs' });
     det.open = true;
@@ -4688,6 +4887,7 @@
       el('li', null, '采纳 = Agent 通过 search_feedback 显式标记 adopted；rejected = 明确判为错误/不相关；unused = 返回但未采用（未在 items 中列出的返回项默认按 unused 记）。task_outcome ∈ success | partial | failed | unknown。'),
       el('li', null, '采纳率 = adopted / 已反馈检索的返回项总数；噪声率 = 激活浮出项中未采纳（rejected+unused）的占比；无激活浮出项时显示 N/A；明确拒绝率 = rejected / 返回项总数。'),
       el('li', null, '只统计已提交反馈的检索（最近 30 天 UTC）；未反馈的检索不计入采纳/噪声率分母，但计入总检索数用于反馈覆盖率。属于自选样本、非随机对照。'),
+      el('li', null, '错误引用率 = 人工复核为非 correct 的 adopted 项 / 已复核 adopted 项；只复核 adopted，按 activation_enabled=on/off 分层，不能以明确拒绝率 rejection_rate 代替。'),
       el('li', null, '如何产生反馈：search_knowledge 的返回含 search_id；Agent 调用 MCP 工具 search_feedback（或 POST /api/search/feedback）提交 search_id + task_outcome + items[{knowledge_id, verdict}]。')));
     var since = fb && s(fb.since) ? s(fb.since) : '';
     if (since) det.appendChild(el('p', { class: 'field-hint monitor-feedback-since' }, '统计窗口：最近 ' + (fb.window_days !== undefined && fb.window_days !== null ? s(fb.window_days) : '30') + ' 天（UTC），起点 ' + since));
@@ -4761,6 +4961,9 @@
     card.appendChild(counts);
     card.appendChild(aoNote);
     card.appendChild(outcomesBlock);
+    var armsBlock = renderMonitorFeedbackArms(fb);
+    if (armsBlock) card.appendChild(armsBlock);
+    card.appendChild(monitorErrorCitationBlock(fb));
     card.appendChild(renderMonitorFeedbackDefinitions(fb));
     return card;
   }
@@ -5016,6 +5219,7 @@
     $('acl-form').addEventListener('submit', onAclCreate);
 
     $('knowledge-refresh').addEventListener('click', function () { loadKnowledge(); });
+    if ($('knowledge-include-expired')) $('knowledge-include-expired').addEventListener('change', function () { loadKnowledge(); });
     $('knowledge-form').addEventListener('submit', onKnowledgeCreate);
     $('knowledge-detail-close').addEventListener('click', closeKnowledgeDetail);
 

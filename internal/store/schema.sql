@@ -123,8 +123,6 @@ CREATE TABLE IF NOT EXISTS knowledge_chunk (
 -- the live chunk rows. chunk_id is the original chunk id so evidence links
 -- survive a rollback. The snapshot ACL is recorded for audit while restored
 -- chunks keep the current knowledge ACL (ACL ownership is not versioned).
--- Immutable per-version chunk snapshots for knowledge rollback (R-04). Rows
--- are keyed by knowledge_id+version and removed by the R-05 erase path.
 CREATE TABLE IF NOT EXISTS knowledge_version_chunk (
   knowledge_id TEXT NOT NULL,
   version INTEGER NOT NULL,

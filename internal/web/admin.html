@@ -666,7 +666,10 @@ Content-Type: application/json
               <h1 id="knowledge-title">知识</h1>
               <p class="muted">浏览管理视图中的知识条目，查看分块与原始证据；人工提交的候选知识将进入复核与质量门流程。</p>
             </div>
-            <button class="btn btn-secondary" id="knowledge-refresh" type="button">刷新列表</button>
+            <div class="form-actions" style="margin:0">
+              <label class="check-item" for="knowledge-include-expired"><input id="knowledge-include-expired" type="checkbox"><span>包含已过期（include_expired）</span></label>
+              <button class="btn btn-secondary" id="knowledge-refresh" type="button">刷新列表</button>
+            </div>
           </div>
 
           <section class="card" aria-labelledby="knowledge-form-title">
@@ -704,6 +707,18 @@ Content-Type: application/json
                   <label class="field-label" for="knowledge-domain">知识域</label>
                   <input id="knowledge-domain" name="knowledge_domain" type="text" placeholder="rd-notes" autocomplete="off" spellcheck="false">
                     <span class="field-hint">所属知识域；留空时由服务端补为 general。</span>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="knowledge-claim-key">结构化事实键 <code>claim_key</code></label>
+                  <input id="knowledge-claim-key" name="claim_key" type="text" placeholder="例如：release.deadline" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">可选；同一 claim_key 的不同归一化值会触发规则冲突检测（不依赖向量）。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="knowledge-claim-value">结构化事实值 <code>claim_value</code></label>
+                  <input id="knowledge-claim-value" name="claim_value" type="text" placeholder="例如：2027-01-15" autocomplete="off" spellcheck="false">
+                    <span class="field-hint">可选；与 claim_key 成对提交。</span>
                 </div>
               </div>
               <p class="form-error" id="knowledge-error" role="alert" hidden></p>
@@ -1238,6 +1253,61 @@ Content-Type: application/json
               <div class="form-actions">
                 <button class="btn btn-primary" id="storage-submit" type="submit">保存存储配置</button>
                 <span class="field-hint" id="storage-note" role="status"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="card" id="archive-config-card" aria-labelledby="archive-config-title">
+            <div class="card-head">
+              <h2 id="archive-config-title">归档（OSS 预留）</h2>
+              <button class="btn btn-secondary btn-sm" id="archive-reload" type="button">重新读取</button>
+            </div>
+            <p class="field-hint">当前版本仅预留 OSS 归档对接接口与配置项，<strong>不会真实上传 OSS</strong>。保持 <code>local</code> 时审计归档写入本地目录；选择 <code>oss</code> 会保存配置，但归档任务会明确报“OSS 归档未对接”且不会删除待归档的数据库行。</p>
+            <p class="field-hint">归档密钥只写不读；读取配置时不会回显，留空表示保持已保存密钥。</p>
+            <form id="archive-form" class="form" novalidate>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="archive-backend">归档后端 <code>backend</code></label>
+                  <select id="archive-backend" name="backend">
+                    <option value="local">local · 本地归档（当前生效）</option>
+                    <option value="oss">oss · OSS 预留（不真实上传）</option>
+                  </select>
+                  <span class="field-hint">local 写入 data/audit-archive；oss 仅保存配置与预留接口状态。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="archive-oss-prefix">OSS 对象前缀 <code>oss_prefix</code></label>
+                  <input id="archive-oss-prefix" name="oss_prefix" type="text" placeholder="sean/audit/" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="archive-oss-endpoint">OSS Endpoint <code>oss_endpoint</code></label>
+                  <input id="archive-oss-endpoint" name="oss_endpoint" type="text" placeholder="https://oss-cn-xxx.aliyuncs.com" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="archive-oss-bucket">OSS Bucket <code>oss_bucket</code></label>
+                  <input id="archive-oss-bucket" name="oss_bucket" type="text" placeholder="sean-audit-archive" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="archive-oss-region">OSS Region <code>oss_region</code></label>
+                  <input id="archive-oss-region" name="oss_region" type="text" placeholder="cn-hangzhou" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="archive-oss-access-key-id">Access Key ID <code>oss_access_key_id</code></label>
+                  <input id="archive-oss-access-key-id" name="oss_access_key_id" type="text" placeholder="仅保存，页面不回显" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="archive-oss-access-key-secret">Access Key Secret <code>oss_access_key_secret</code></label>
+                <input id="archive-oss-access-key-secret" name="oss_access_key_secret" type="password" placeholder="留空保持已保存密钥" autocomplete="new-password" spellcheck="false">
+                <span class="field-hint">只写；接口响应与审计均不包含密钥明文。当前版本不会使用该密钥发起 OSS 请求。</span>
+              </div>
+              <p class="form-error" id="archive-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button class="btn btn-primary" id="archive-submit" type="submit">保存归档配置</button>
+                <span class="field-hint" id="archive-note" role="status"></span>
               </div>
             </form>
           </section>

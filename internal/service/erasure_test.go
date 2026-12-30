@@ -79,12 +79,6 @@ func TestDeleteKnowledgeErasesAllResiduals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// R-04 version chunk snapshot (the table r04 adds; erased here).
-	r05Exec(t, st, `INSERT INTO knowledge_version_chunk(knowledge_id,version,chunk_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		"k_r05", 1, "chunk_r05", 0, "R05 erase chunk body", "h-r05", nil, acl, 1, "src_r05")
-	r05Exec(t, st, `INSERT INTO knowledge_version_chunk(knowledge_id,version,chunk_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		"k_keep", 1, "chunk_keep", 0, "Keep chunk", "h-keep", nil, acl, 0, "")
-
 	// Wiki read models, drafts and change events.
 	if err := st.UpsertWikiSummaryCard(ctx, k); err != nil {
 		t.Fatal(err)

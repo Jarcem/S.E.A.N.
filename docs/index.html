@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAN — Shared memory for AI coding agents</title>
+  <meta name="description" content="SEAN is a self-hosted shared memory service for AI coding agents over MCP: evidence-backed conclusions, ACL-scoped retrieval, versioning, rollback and audit.">
+  <meta property="og:title" content="SEAN — Shared memory for AI coding agents">
+  <meta property="og:description" content="One shared memory for Claude Code, Codex, DSH and any MCP agent. Evidence before publication. Permissions before retrieval. Self-hosted.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://jarcem.github.io/SEAN/assets/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {
+      --bg: #060a14;
+      --panel: #0c1426;
+      --text: #e8f0ff;
+      --muted: #9fb0cc;
+      --accent: #7cc7ff;
+      --line: rgba(120, 160, 255, 0.16);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(1100px 600px at 85% -10%, rgba(35, 95, 255, 0.20), transparent 65%),
+        radial-gradient(900px 500px at -10% 30%, rgba(0, 160, 170, 0.12), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0; }
+    .brand { color: #fff; font-weight: 800; letter-spacing: 0.1em; font-size: 20px; text-decoration: none; }
+    .brand:hover { text-decoration: none; }
+    nav { display: flex; gap: 22px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+    nav a { color: var(--muted); }
+    nav a:hover { color: #fff; text-decoration: none; }
+    .hero { display: grid; grid-template-columns: 1.04fr 0.96fr; gap: 44px; align-items: center; padding: 54px 0 52px; }
+    .label { font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #8ec5ff; margin-bottom: 18px; }
+    h1 { font-size: clamp(38px, 4.7vw, 58px); line-height: 1.05; letter-spacing: -0.035em; font-weight: 800; margin: 0 0 20px; }
+    h1 span { color: #7cc7ff; }
+    .lead { font-size: 18px; color: #b6c5e0; max-width: 560px; margin: 0 0 28px; }
+    .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 650; font-size: 15px; border: 1px solid transparent; text-decoration: none; transition: transform 0.15s ease; }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
+    .btn.primary { background: linear-gradient(135deg, #2f9bff, #3f6dff); color: #fff; box-shadow: 0 10px 34px rgba(47, 130, 255, 0.35); }
+    .btn.ghost { border-color: rgba(120, 170, 255, 0.28); background: rgba(12, 24, 48, 0.55); color: #dbe9ff; }
+    .meta { font-size: 13px; color: #8297b8; }
+    .hero > *, .card, .step, .media { min-width: 0; }
+    .media { max-width: 100%; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: #08101f; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); }
+    .media video { display: block; width: 100%; height: auto; background: #060a14; }
+    .media-note { margin: 10px 0 0; text-align: center; font-size: 12px; color: #8297b8; }
+    section { padding: 44px 0; border-top: 1px solid var(--line); }
+    h2 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 10px; }
+    .sub { color: var(--muted); max-width: 780px; margin: 0 0 28px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card { border: 1px solid var(--line); border-radius: 14px; padding: 22px; background: linear-gradient(180deg, rgba(15, 28, 54, 0.85), rgba(10, 18, 36, 0.85)); }
+    .card h3 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.01em; }
+    .card p { margin: 0; color: #aebdd8; font-size: 14.5px; }
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .step { border: 1px solid var(--line); border-radius: 14px; padding: 18px; background: rgba(10, 18, 36, 0.55); }
+    .step .n { font-family: var(--mono); font-size: 12px; color: #7cc7ff; letter-spacing: 0.08em; }
+    .step h3 { margin: 6px 0 6px; font-size: 16px; }
+    .step p { margin: 0; font-size: 13.5px; color: #aebdd8; }
+    .honest { border: 1px solid rgba(255, 196, 84, 0.25); border-radius: 14px; padding: 22px 24px; background: rgba(255, 196, 84, 0.06); }
+    .honest h3 { margin: 0 0 8px; color: #ffd98a; font-size: 18px; }
+    .honest ul { margin: 0; padding-left: 20px; color: #d8c9aa; }
+    .honest li { margin: 4px 0; }
+    .honest a { color: #ffd98a; text-decoration: underline; }
+    pre { margin: 0 0 14px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: #070d1a; overflow: auto; font-family: var(--mono); font-size: 13.5px; color: #d7e6ff; }
+    code { font-family: var(--mono); font-size: 0.95em; }
+    .quick-note { color: #aebdd8; font-size: 14.5px; margin: 0; }
+    .quick-note a { text-decoration: underline; }
+    footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; padding: 28px 0 52px; border-top: 1px solid var(--line); color: #8297b8; font-size: 13px; }
+    footer nav { gap: 16px; }
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; gap: 28px; padding-top: 28px; }
+      .grid3, .steps { grid-template-columns: 1fr; }
+      nav { display: none; }
+      h2 { font-size: 26px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn:hover { transform: none; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#top">SEAN</a>
+      <nav aria-label="Primary">
+        <a href="#why">Why SEAN</a>
+        <a href="#how">How it works</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="https://github.com/Jarcem/SEAN/blob/main/docs/README.md">Docs</a>
+        <a href="https://github.com/Jarcem/SEAN">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="hero" style="border-top:0; padding-top: 34px;">
+        <div>
+          <div class="label">Open source · Self-hosted · MCP</div>
+          <h1>Shared memory for<br><span>AI coding agents.</span></h1>
+          <p class="lead">Your agents keep re-learning the same lessons. SEAN gives Claude Code, Codex, DSH and any MCP agent one evidence-backed memory for shared conclusions — without sharing raw chats.</p>
+          <div class="cta">
+            <a class="btn primary" href="#quickstart">Quickstart →</a>
+            <a class="btn ghost" href="https://github.com/Jarcem/SEAN">View on GitHub</a>
+          </div>
+          <p class="meta">AGPL-3.0-or-later · Evidence before publication · Permissions before retrieval</p>
+        </div>
+        <div>
+          <div class="media">
+            <video autoplay loop muted playsinline preload="metadata" poster="assets/demo.gif" aria-label="15-second SEAN overview: one shared memory for every agent, evidence before publication, permissions before retrieval, review and rollback">
+              <source src="assets/demo.mp4" type="video/mp4">
+            </video>
+          </div>
+          <p class="media-note">15-second overview · <a href="assets/demo.mp4">open MP4</a> · <a href="assets/demo.gif">GIF</a></p>
+        </div>
+      </section>
+
+      <section id="why">
+        <h2>Conclusions, not transcripts.</h2>
+        <p class="sub">A chat log is not memory. SEAN keeps distilled, cited conclusions and lets authorized agents pull them explicitly over MCP.</p>
+        <div class="grid3">
+          <div class="card">
+            <h3>Shared conclusions, not shared chats</h3>
+            <p>Raw sessions are not stored or replayed. Agents query explicitly; nothing is silently injected into prompts.</p>
+          </div>
+          <div class="card">
+            <h3>Evidence before publication</h3>
+            <p>A claim without verifiable evidence stays provisional. Quality gate, review queue, observation window, conflict / dedupe / expiry handling and a publish circuit breaker.</p>
+          </div>
+          <div class="card">
+            <h3>Permissions, and a way back</h3>
+            <p>API key → role / scopes → ACL, filtered before results return. Every publish is a versioned Git commit with rollback and an append-only audit trail.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="how">
+        <h2>One memory, many agents.</h2>
+        <p class="sub">SEAN sits beside your agents as an MCP server. A conclusion proposed by one agent becomes reusable knowledge for the next — under your permissions and your infrastructure.</p>
+        <div class="steps">
+          <div class="step">
+            <div class="n">01 / PROPOSE</div>
+            <h3>Submit with evidence</h3>
+            <p>An agent calls <code>propose_knowledge</code> or posts a turn conclusion, with a source locator that SEAN can verify.</p>
+          </div>
+          <div class="step">
+            <div class="n">02 / GATE</div>
+            <h3>Check, review, observe</h3>
+            <p>The quality gate publishes clear candidates, holds uncertain ones, and routes risky items to a human review queue.</p>
+          </div>
+          <div class="step">
+            <div class="n">03 / PUBLISH</div>
+            <h3>Versioned knowledge</h3>
+            <p>Accepted knowledge is committed to a Git-backed wiki and indexed for hybrid vector + full-text retrieval.</p>
+          </div>
+          <div class="step">
+            <div class="n">04 / RETRIEVE</div>
+            <h3>Another agent reuses it</h3>
+            <p>An authorized agent calls <code>search_knowledge</code>, gets the conclusion with its evidence, and gives feedback.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quickstart">
+        <h2>Run it in one container.</h2>
+        <p class="sub">Open source, self-hosted, no account required. Docker is the recommended path.</p>
+        <pre><code>git clone https://github.com/Jarcem/SEAN.git
+cd SEAN
+docker compose up --build -d</code></pre>
+        <p class="quick-note">Open <code>http://127.0.0.1:8000/admin/</code> and sign in with the bootstrap key in <code>data/bootstrap_admin_key.txt</code>. Then follow the <a href="https://github.com/Jarcem/SEAN#quickstart">five-minute quickstart</a> or read the <a href="https://github.com/Jarcem/SEAN/blob/main/docs/README.md">docs</a>.</p>
+      </section>
+
+      <section>
+        <div class="honest">
+          <h3>Early, and honest about it</h3>
+          <ul>
+            <li>M2 code search and change-impact tools are not enabled yet — they return <code>E3001</code>.</li>
+            <li>There is no hosted service or public demo instance; SEAN is self-hosted only.</li>
+            <li>SNN activation is optional and its offline evaluation is provisional. We do not claim it beats hybrid retrieval.</li>
+            <li>v1.2.0 is a single container; no HA or cluster recipe is documented. The project currently has one maintainer.</li>
+          </ul>
+          <p style="margin: 12px 0 0; color:#d8c9aa;">Read the full list in <a href="https://github.com/Jarcem/SEAN/blob/main/docs/status.md">Status and limitations</a>, or see <a href="https://github.com/Jarcem/SEAN/blob/main/docs/compare.md">how SEAN compares</a> with personal memory libraries, RAG and <code>CLAUDE.md</code>.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>SEAN — Spiking Emergence Associative Network · AGPL-3.0-or-later</span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Jarcem/SEAN">GitHub</a>
+        <a href="https://github.com/Jarcem/SEAN/blob/main/docs/compare.md">Compare</a>
+        <a href="https://github.com/Jarcem/SEAN/blob/main/docs/status.md">Status</a>
+        <a href="https://github.com/Jarcem/SEAN/blob/main/docs/licensing-faq.md">Licensing</a>
+        <a href="https://github.com/Jarcem/SEAN/discussions">Discussions</a>
+        <a href="https://github.com/Jarcem/SEAN/blob/main/README.zh-CN.md">简体中文</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,43 @@
+title: ""
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for asking. The more context you give, the easier it is to help. Please remove API keys, tokens, private hostnames and real internal data.
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Describe the goal and what you have tried so far.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SEAN version
+      placeholder: v1.2.0
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Docker Compose
+        - Prebuilt binary
+        - Local source build
+        - Not running it yet
+  - type: textarea
+    id: details
+    attributes:
+      label: Config, logs or screenshots
+      description: Redact secrets and private data. Config snippets and exact error messages are especially useful.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before posting
+      options:
+        - label: I read the README quickstart and docs/status.md.
+          required: false
+        - label: I removed secrets and private data.
+          required: true
+

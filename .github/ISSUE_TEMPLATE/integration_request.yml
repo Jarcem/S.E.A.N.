@@ -1,0 +1,50 @@
+name: Integration request
+description: Report what worked or what is missing when connecting an agent or MCP client.
+title: "[Integration] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        SEAN exposes MCP over Streamable HTTP at `/mcp` and a local `-stdio` mode. Documented recipes exist for Claude Code, Codex and DeepSeek Harness; other MCP clients may work but are not all tested. Please redact API keys and private data.
+  - type: input
+    id: client
+    attributes:
+      label: Agent or MCP client
+      description: Name and version, e.g. Cursor 2.x, Cline 3.x.
+      placeholder: Name + version
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - Streamable HTTP (`/mcp`)
+        - stdio (`sean -stdio`)
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked?
+      description: Tools discovered, calls that succeeded, anything useful to others.
+  - type: textarea
+    id: failed
+    attributes:
+      label: What failed or is missing?
+      description: Error messages, tool schema issues, auth problems, missing docs.
+  - type: textarea
+    id: config
+    attributes:
+      label: Config snippet
+      description: Redact keys, tokens and internal hostnames.
+      render: yaml
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I can help write a setup recipe for this client once it works.
+          required: false

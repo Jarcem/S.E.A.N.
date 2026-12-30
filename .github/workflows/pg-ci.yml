@@ -30,4 +30,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test PostgreSQL backend
-        run: go test ./internal/store/ -run TestPostgresBackend -count=1
+        run: go test ./internal/store/ -run 'TestPostgresBackend|TestPostgresIndexState' -count=1

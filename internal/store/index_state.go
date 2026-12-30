@@ -75,7 +75,10 @@ func invalidateKnowledgeIndexTx(ctx context.Context, tx *sql.Tx, backend, knowle
 VALUES(?,1,1,'','',0,NULL,'',0,NULL,?)
 ON CONFLICT(knowledge_id) DO UPDATE SET
   dirty = 1,
-  revision = revision + 1,
+  -- PostgreSQL reports "column reference revision is ambiguous" when the
+  -- target column is unqualified in ON CONFLICT DO UPDATE (excluded.revision
+  -- also exists). Table-qualifying the target row works on both SQLite and PG.
+  revision = knowledge_index_state.revision + 1,
   last_error = '',
   next_retry_at = NULL,
   updated_at = excluded.updated_at`), knowledgeID, domain.Now())

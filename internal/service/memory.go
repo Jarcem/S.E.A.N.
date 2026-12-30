@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Jarcem/SEAN/internal/domain"
 	"github.com/Jarcem/SEAN/internal/llm"
@@ -321,6 +323,23 @@ func (s *Service) distillWithLLM(ctx context.Context, digest, content string) (d
 		r.Confidence = 0.7
 	}
 	return r, usage, nil
+}
+
+// singleLineError flattens an error into one bounded log line. Provider error
+// bodies can contain newlines, terminal control characters or large payloads;
+// keep operational logs readable and avoid dumping an unbounded response into
+// the log stream.
+func singleLineError(err error, maxRunes int) string {
+	if err == nil {
+		return ""
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, err.Error())
+	return truncateRunes(strings.Join(strings.Fields(cleaned), " "), maxRunes)
 }
 
 // writeWiki writes one LLM-Wiki commit for a knowledge node without enqueueing a
@@ -672,17 +691,33 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	ctx = withLLMCallMeta(ctx, llmCallMeta{ProjectID: projectID, KnowledgeDomain: knDomain, Attempt: task.Attempt})
 	// Knowledge-QC reusability gate (Owner 2026-12-23). Only a reusable turn may
 	// auto-publish. Non-reusable turns are discarded; unverifiable turns (no LLM,
-	// or low reusability confidence) stay provisional for human review.
+	// call failure, exhausted budget, or low reusability confidence) stay
+	// provisional for human review with a cause-specific ticket reason. Provider
+	// call failures are logged; raw provider responses never enter the ticket.
 	reusable := false
+	reusableReason := ""
 	// completeLLM enforces token/call/distill budgets and the opt-in cache; an
 	// exhausted budget simply falls through to the deterministic fallback below.
-	if s.LLM != nil {
-		if r, _, err := s.distillWithLLM(ctx, digest, content); err == nil {
+	if s.LLM == nil {
+		reusableReason = "reusability unverified (LLM not configured; deterministic fallback); held for review"
+	} else {
+		r, _, err := s.distillWithLLM(ctx, digest, content)
+		if err != nil {
+			if errors.Is(err, ErrLLMBudgetExhausted) {
+				reusableReason = "reusability unverified (LLM daily budget exhausted; deterministic fallback); held for review"
+			} else {
+				reusableReason = "reusability unverified (LLM call failed; deterministic fallback; details in server logs); held for review"
+				log.Printf("sean: distill LLM call failed (task=%q session=%q turns=%d..%d): %s", task.ID, task.SessionID, firstSeq, lastSeq, singleLineError(err, 500))
+			}
+		} else {
 			if r.Reusable && r.Title != "" && r.Summary != "" {
 				title = truncateRunes(r.Title, 200)
 				summary = truncateRunes(r.Summary, 4000)
 				confidence = r.Confidence
 				reusable = r.ReusableConfidence >= s.MVP.ReusableMinConfidence
+				if !reusable {
+					reusableReason = fmt.Sprintf("reusable_confidence %.3f is below threshold %.3f; held for review", r.ReusableConfidence, s.MVP.ReusableMinConfidence)
+				}
 				// Tokens were already charged per attempt by completeLLM; count
 				// only successful reusable distillations here.
 				s.consumeDailyDistillCount(ctx, projectID, knDomain)
@@ -763,7 +798,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 	decision := EvaluateQualityGate(k, []domain.Evidence{ev}, s.MVP.ConfidencePublish)
 	if !reusable {
 		decision.Passed = false
-		decision.Reasons = append(decision.Reasons, "reusability unverified (LLM unavailable or low confidence); held for review")
+		decision.Reasons = append(decision.Reasons, reusableReason)
 	}
 	if decision.Passed && !s.gate.allow() {
 		decision.Passed = false

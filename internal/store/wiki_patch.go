@@ -238,6 +238,9 @@ func (s *Store) RestoreKnowledgeVersion(ctx context.Context, k domain.Knowledge,
 			}
 		}
 	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, k.ID); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}

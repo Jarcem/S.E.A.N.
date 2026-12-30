@@ -31,8 +31,26 @@ func (s *Store) LatestKnowledgeClassification(ctx context.Context, knowledgeID s
 
 // UpdateKnowledgeClassification updates the project/domain on the knowledge row.
 func (s *Store) UpdateKnowledgeClassification(ctx context.Context, id, projectID, knowledgeDomain string) error {
-	_, err := s.exec(ctx, "UPDATE knowledge SET project_id=?, knowledge_domain=?, updated_at=? WHERE id=?", projectID, knowledgeDomain, domain.Now(), id)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET project_id=?, knowledge_domain=?, updated_at=? WHERE id=?"), projectID, knowledgeDomain, domain.Now(), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ListDistinctProjectDomains returns the existing project ids and knowledge domains.

@@ -102,6 +102,13 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"wiki_draft", "published_commit", "TEXT NOT NULL DEFAULT ''"},
 		{"wiki_draft", "published_version", "INTEGER NOT NULL DEFAULT 0"},
 		{"wiki_draft", "created_by", "TEXT NOT NULL DEFAULT ''"},
+		// §5.2.5 embedding model/dimension metadata on live chunks and version
+		// snapshots. Existing rows default to unknown ('' / 0) and are
+		// backfilled by BackfillChunkEmbeddingMeta on first v5 start.
+		{"knowledge_chunk", "embedding_model", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge_chunk", "embedding_dim", "INTEGER NOT NULL DEFAULT 0"},
+		{"knowledge_version_chunk", "embedding_model", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge_version_chunk", "embedding_dim", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.name, c.def); err != nil {

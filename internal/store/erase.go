@@ -160,6 +160,12 @@ func eraseKnowledgeRowsTx(ctx context.Context, tx *sql.Tx, backend, id, nodeID s
 			return 0, 0, fmt.Errorf("delete knowledge %s rows: %w", id, err)
 		}
 	}
+	// Erasure deliberately leaves knowledge_index_state untouched: it neither
+	// deletes an existing state row nor creates one. The service deletes the
+	// derived index entry first and removes the state row only after that
+	// succeeds; when index deletion fails the existing state row stays behind
+	// as an orphan for reconcile to retry (R-05). Legacy data that never had a
+	// state row is covered by the first reconcile baseline.
 
 	searchRefs, err = scrubSearchEventsTx(ctx, tx, backend, id)
 	if err != nil {

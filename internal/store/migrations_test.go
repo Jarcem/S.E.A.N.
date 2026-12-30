@@ -123,7 +123,7 @@ func TestMigrateAddsObservationColumnToLegacySQLite(t *testing.T) {
 		t.Fatalf("legacy row R-03 defaults wrong: %+v", all[0])
 	}
 	v, err := st.SchemaVersion(ctx)
-	if err != nil || v != "4" {
+	if err != nil || v != "5" {
 		t.Fatalf("schema version = %q err=%v", v, err)
 	}
 }
@@ -298,8 +298,8 @@ VALUES('sf_legacy','srch_legacy','k_legacy','adopted','success',1,'legacy note',
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatalf("second migrate: %v", err)
 	}
-	if v, err := st.SchemaVersion(ctx); err != nil || v != "4" {
-		t.Fatalf("schema version = %q err=%v, want 4", v, err)
+	if v, err := st.SchemaVersion(ctx); err != nil || v != "5" {
+		t.Fatalf("schema version = %q err=%v, want 5", v, err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)

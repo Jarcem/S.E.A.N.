@@ -28,6 +28,7 @@ var tables = []string{
 	"settings", "acl_policy", "api_key", "role_binding",
 	"source_document", "source_import_job",
 	"knowledge", "knowledge_version", "knowledge_chunk", "knowledge_version_chunk", "evidence",
+	"knowledge_index_state",
 	"turn_conclusion", "session_state", "distillation_task",
 	"activation_node", "activation_edge", "activation_config",
 	"audit_log", "decision_ticket", "activation_trace", "activation_cooccurrence",

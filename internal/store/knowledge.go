@@ -110,12 +110,29 @@ func (s *Store) ListObservationDue(ctx context.Context, cutoff string) ([]domain
 // PromoteKnowledge finalizes an observed item: status is set and its
 // observation deadline is cleared.
 func (s *Store) PromoteKnowledge(ctx context.Context, id, status string) (bool, error) {
-	res, err := s.exec(ctx, "UPDATE knowledge SET status=?, observation_until=NULL, updated_at=? WHERE id=?", status, domain.Now(), id)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET status=?, observation_until=NULL, updated_at=? WHERE id=?"), status, domain.Now(), id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Store) GetKnowledgeByNode(ctx context.Context, nodeID string) (domain.Knowledge, error) {
@@ -385,6 +402,9 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 			return fmt.Errorf("insert evidence: %w", err)
 		}
 	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, k.ID); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -461,6 +481,9 @@ func (s *Store) UpdateKnowledgeWithChunk(ctx context.Context, k domain.Knowledge
 	if err := s.snapshotKnowledgeChunksTx(ctx, tx, k.ID, k.Version); err != nil {
 		return fmt.Errorf("snapshot knowledge chunks: %w", err)
 	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, k.ID); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -472,7 +495,12 @@ func (s *Store) UpdateKnowledgeWithChunk(ctx context.Context, k domain.Knowledge
 // chunk id and owning knowledge id. It returns ErrNotFound when no matching row
 // exists so callers never assume an edit reached the authoritative SQL store.
 func (s *Store) UpdateKnowledgeChunk(ctx context.Context, c domain.KnowledgeChunk) error {
-	res, err := s.exec(ctx, "UPDATE knowledge_chunk SET content=?, content_hash=?, embedding=?, acl_policy_id=?, page_no=?, source_doc_id=? WHERE id=? AND knowledge_id=?",
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge_chunk SET content=?, content_hash=?, embedding=?, acl_policy_id=?, page_no=?, source_doc_id=? WHERE id=? AND knowledge_id=?"),
 		c.Content, c.ContentHash, encodeEmbedding(c.Embedding), c.ACLPolicyID, c.PageNo, c.SourceDocID, c.ID, c.KnowledgeID)
 	if err != nil {
 		return err
@@ -484,26 +512,57 @@ func (s *Store) UpdateKnowledgeChunk(ctx context.Context, c domain.KnowledgeChun
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, c.KnowledgeID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // InsertKnowledgeChunk appends one knowledge chunk. It is used when a merge
 // rebuilds the first chunk of a knowledge item that previously had no chunk row.
 func (s *Store) InsertKnowledgeChunk(ctx context.Context, c domain.KnowledgeChunk) error {
-	_, err := s.exec(ctx, "INSERT INTO knowledge_chunk("+chunkCols+") VALUES(?,?,?,?,?,?,?,?,?)",
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, s.q("INSERT INTO knowledge_chunk("+chunkCols+") VALUES(?,?,?,?,?,?,?,?,?)"),
 		c.ID, c.KnowledgeID, c.ChunkIndex, c.Content, c.ContentHash, encodeEmbedding(c.Embedding), c.ACLPolicyID, c.PageNo, c.SourceDocID)
-	return err
+	if err != nil {
+		return err
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, c.KnowledgeID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // UpdateKnowledgeAuthority persists the evaluated authority level/reason for
 // one knowledge item without touching its content or lifecycle status.
 func (s *Store) UpdateKnowledgeAuthority(ctx context.Context, id string, level int, reason string) (bool, error) {
-	res, err := s.exec(ctx, "UPDATE knowledge SET authority_level=?, authority_reason=?, updated_at=? WHERE id=?", level, reason, domain.Now(), id)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET authority_level=?, authority_reason=?, updated_at=? WHERE id=?"), level, reason, domain.Now(), id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SetKnowledgeConflictState updates only the R-03 conflict state
@@ -512,15 +571,51 @@ func (s *Store) SetKnowledgeConflictState(ctx context.Context, id, state string)
 	if state == "" {
 		state = "none"
 	}
-	_, err := s.exec(ctx, "UPDATE knowledge SET conflict_state=?, updated_at=? WHERE id=?", state, domain.Now(), id)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET conflict_state=?, updated_at=? WHERE id=?"), state, domain.Now(), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SupersedeKnowledge marks other as superseded by the surviving knowledge item,
 // records the conflict state as resolved and preserves the row for history.
 func (s *Store) SupersedeKnowledge(ctx context.Context, id, supersededBy string) error {
-	_, err := s.exec(ctx, "UPDATE knowledge SET status='superseded', superseded_by=?, conflict_state='resolved', updated_at=? WHERE id=?", supersededBy, domain.Now(), id)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET status='superseded', superseded_by=?, conflict_state='resolved', updated_at=? WHERE id=?"), supersededBy, domain.Now(), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetEvidenceForKnowledge(ctx context.Context, knowledgeID string) ([]domain.Evidence, error) {

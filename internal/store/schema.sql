@@ -114,7 +114,9 @@ CREATE TABLE IF NOT EXISTS knowledge_chunk (
   embedding BLOB,
   acl_policy_id TEXT NOT NULL,
   page_no INTEGER NOT NULL DEFAULT 0,
-  source_doc_id TEXT NOT NULL DEFAULT ''
+  source_doc_id TEXT NOT NULL DEFAULT '',
+  embedding_model TEXT NOT NULL DEFAULT '',
+  embedding_dim INTEGER NOT NULL DEFAULT 0
 );
 
 -- Immutable per-version chunk snapshots (R-04). One row per chunk captured
@@ -134,9 +136,31 @@ CREATE TABLE IF NOT EXISTS knowledge_version_chunk (
   acl_policy_id TEXT NOT NULL DEFAULT '',
   page_no INTEGER NOT NULL DEFAULT 0,
   source_doc_id TEXT NOT NULL DEFAULT '',
+  embedding_model TEXT NOT NULL DEFAULT '',
+  embedding_dim INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (knowledge_id, version, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS idx_knowledge_version_chunk_version ON knowledge_version_chunk(knowledge_id, version);
+
+-- Index reconciliation state (§5.2.1). One row per knowledge item tracks
+-- whether the derived vector index matches the authoritative SQL chunks.
+-- A missing row means "unknown / not yet indexed". dirty=1 means the item must
+-- be reconciled, dirty=0 means it matches indexed_fingerprint. revision is
+-- incremented on every invalidation so an in-flight index write can only clear
+-- dirty via compare-and-swap when no edit landed meanwhile.
+CREATE TABLE IF NOT EXISTS knowledge_index_state (
+  knowledge_id TEXT PRIMARY KEY,
+  dirty INTEGER NOT NULL DEFAULT 1,
+  revision INTEGER NOT NULL DEFAULT 1,
+  indexed_fingerprint TEXT NOT NULL DEFAULT '',
+  embedding_model TEXT NOT NULL DEFAULT '',
+  embedding_dim INTEGER NOT NULL DEFAULT 0,
+  indexed_at TEXT,
+  last_error TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS evidence (
   id TEXT PRIMARY KEY,
@@ -338,6 +362,7 @@ CREATE TABLE IF NOT EXISTS decision_ticket (
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_knowledge ON knowledge_chunk(knowledge_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_version_chunk_version ON knowledge_version_chunk(knowledge_id, version);
+CREATE INDEX IF NOT EXISTS idx_knowledge_index_dirty ON knowledge_index_state(dirty, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
 CREATE TABLE IF NOT EXISTS activation_trace (
   id TEXT PRIMARY KEY,

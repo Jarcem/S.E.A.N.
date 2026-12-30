@@ -89,10 +89,27 @@ func (s *Store) DecideDecisionTicket(ctx context.Context, id, status, decidedBy,
 
 // UpdateKnowledgeStatus changes one knowledge item's lifecycle status.
 func (s *Store) UpdateKnowledgeStatus(ctx context.Context, id, status string) (bool, error) {
-	res, err := s.exec(ctx, "UPDATE knowledge SET status=?, updated_at=? WHERE id=?", status, domain.Now(), id)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET status=?, updated_at=? WHERE id=?"), status, domain.Now(), id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if err := s.InvalidateKnowledgeIndexTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }

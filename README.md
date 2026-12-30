@@ -162,11 +162,11 @@ Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL p
 <tr>
 <td align="center">
 <h3>🖥️ Embedded admin console</h3>
-No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, adoption/noise feedback, AUC usage and Wiki-Hint, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
+No build step, no CDN: a fluid full-width layout with a 12-column runtime monitor dashboard (service/provider strip, KPIs, knowledge and queues, SNN, gate, budget, governance, adoption/noise feedback, AUC usage and Wiki-Hint, storage and system status, traces, audit), plus model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
 </td>
 <td align="center">
 <h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
-Persistent jobs with exponential retry and stale-run recovery, lifecycle and workflow state machines, periodic retrieval-index reconciliation, and Prometheus <code>/metrics</code>.
+Persistent jobs with periodic single-row scheduling, lease/heartbeat recovery and exponential retry, per-run history, lifecycle and workflow state machines, dirty-set index reconciliation, periodic LanceDB maintenance, and Prometheus <code>/metrics</code>.
 </td>
 <td align="center">
 <h3>📦 Single-binary, local-first</h3>
@@ -306,12 +306,12 @@ Port assignments:
 <tr>
 <td>
 
-**Admin console** — embedded HTML/CSS/JS with a fluid full-width layout: 12-column runtime monitor dashboard (service/provider strip, KPIs, distributions, SNN, gate, budget, governance, traces, audit), model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki browser, review and the Agent integration guide.
+**Admin console** — embedded HTML/CSS/JS with a fluid full-width layout: 12-column runtime monitor dashboard (service/provider strip, KPIs, distributions, SNN, gate, budget, governance, storage and system status, traces, audit), model-provider and storage configuration cards, sources, API keys, ACLs, knowledge, LLM-Wiki browser, review and the Agent integration guide.
 
 </td>
 <td>
 
-**Observability** — Prometheus `/metrics`, `/health` and `/ready`, monitor aggregate API (including AUC usage and Wiki-Hint metrics), activation traces, append-only audit and schema versions; `cmd/sean-eval` offline evaluation and experiment reporting.
+**Observability** — Prometheus `/metrics` (including scheduler, backup, LanceDB, index and embedding storage metrics), `/health` and `/ready`, monitor aggregate API (including AUC usage and Wiki-Hint metrics), activation traces, append-only audit and schema versions; `cmd/sean-eval` offline evaluation and experiment reporting.
 
 </td>
 </tr>
@@ -440,6 +440,7 @@ The monitor is a 12-column dashboard refreshed every 15 seconds:
 - **Adoption and noise** — last-30-day search feedback coverage, adoption rate, activation-only noise rate, rejection rate and task outcomes, plus on/off groups by `activation_enabled` and the human error-citation rate (`error_citation_rate`); definitions are shown in the card.
 - **AUC usage and Wiki-Hint** — last-30-day `search_task_coverage`, `search_calls_per_turn`, `feedback_coverage_rate`, `session_id_coverage`, plus `wiki_hint_turn_coverage`, `hint_exposure_count`, `hint_to_search_rate`, `hint_to_adoption_rate` and `knowledge_utilization_rate`; empty denominators render as `—` and the card notes that a hint is not a search and attribution is approximate.
 - **Reconciliation, activation traces, recent audit** — last index reconcile, recent trace metadata (path, duration, weight version), audit timeline.
+- **Storage and system status** — database / WAL size, backup count / total size / last success, scheduler pending chains per job type, recent `scheduler_run` history, index dirty / stale counts and LanceDB version / fragment / size; the **System status** card shows the embedding rebuild state, current / indexed model and dimension, progress, last error and guidance. When the embedding status is not `ok`, every admin page shows a global banner at the top (`rebuild_required` / `rebuilding` / `failed`); the banner reads `GET /api/admin/system-status`, so all WebUI roles see it.
 
 On wide screens cards span a 12-column grid; below 1220px it falls back to two columns and below 1020px to one.
 
@@ -463,13 +464,13 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 
 ### Configuration cards
 
-- **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; when the saved config differs from the active process it triggers a seamless automatic restart (no manual restart; embedding model/dimension changes also need a re-index).
-- **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; when changed it triggers a seamless automatic restart (no manual restart). Switching the database backend does **not** migrate existing data, and sessions whose keys are absent in the new database are dropped (log in again); changing the search backend or LanceDB path requires a re-index.
+- **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; when the saved config differs from the active process it triggers a seamless automatic restart (no manual restart). Saving a different embedding model/dimension first sets `embedding_rebuild_required`; after the restart the status is `rebuild_required` and search fails closed until `sean maintenance index rebuild --reembed` runs (see [Embedding model or dimension change](#embedding-model-or-dimension-change)).
+- **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; when changed it triggers a seamless automatic restart (no manual restart). Switching the database backend does **not** migrate existing data, and sessions whose keys are absent in the new database are dropped (log in again); changing the search backend or LanceDB path requires a re-index. LanceDB is a derived index and is not included in database backups; restoring a database also requires rebuilding the index.
 - **MVP / activation** — weights, thresholds, windows, daily distillation count, all-LLM token budget, daily LLM call limit, optional per-project/per-domain count and token limits, LLM response cache TTL (`llm_cache_ttl_seconds`), `reusable_min_confidence` (reusability gate and fallback Wiki-M confidence floor; explicit 0 disables the floor), the per-session auto-publish breaker (enabled, bad-event threshold, window, cooldown) and SNN settings; saved changes take effect immediately, are versioned and audited.
 - **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window, `authority_rules` (matching `source_type`/`source_document_id`/`knowledge_domain`/`project_id`/`owner`) and governance APIs; knowledge submission accepts optional structured `claim_key`/`claim_value` fields.
 - **Distillation consistency (R-09)** — gap policy (`wait` default with soft-retry deferral; `skip` explicitly selectable for immediate skip-and-audit), wait timeout, per-session lease minutes, maximum distillation retries.
 - **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight (`snn_relatedness_weight` defaults to 0.37).
-- **Observability and operations (R-12)** — backup interval/keep, operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook; run backup and import/export activation weights. See [Data retention](#data-retention) for the full matrix.
+- **Observability and operations (R-12)** — backup interval / keep count (`backup_keep`, default 7, 3–7 recommended) / total-size cap (`backup_max_total_mb`, default 0 = unlimited; 0 or 64–102400), operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook, scheduler job retention (`scheduler_retention_days`, default 7, range 1–365), per-run history (`scheduler_run_history_enabled` default true, `scheduler_run_retention_days` default 7, range 1–365) and vector maintenance (`vector_maintenance_interval_hours` default 1, range 1–168; `vector_version_retention_hours` default 1, range 1–720; `vector_maintenance_wait_seconds` default 30, range 5–600); run backup and import/export activation weights. These values are driven by the runtime system config (defaults are only initial values): saving validates / persists / audits, immediately reschedules the backup, alert and `lance_maintenance` jobs and triggers a backup prune. See [Data retention](#data-retention) for the full matrix and [Observability and alerts](#observability-and-alerts) for metrics and alerts.
 - **Archive (OSS reserved)** — the "Archive (OSS reserved)" admin form edits `local`/`oss`, endpoint, bucket, region, prefix, Access Key ID and a write-only Secret; `local` writes local `audit-archive`; `oss` only persists config and reserves the interface — this build makes no network request and no real upload; in `oss` mode audit archiving fails explicitly without deleting audit rows.
 - **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area. A saved domain plan's `risk_policy.min_confidence` is authoritative; domains without a saved plan fall back to the MVP `reusable_min_confidence` (default 0.7).
 - **SNN-V learning and graph** — feedback learning config is persisted through `GET/POST /api/config/activation-feedback` (disabled by default); graph health and the A/B precheck are at `GET /api/admin/activation/graph-health`; manual links use the knowledge `links` API.
@@ -477,7 +478,7 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 - **Online A/B experiment (SNN-V4)** — the admin form edits experiment ID, enabled, on-arm ratio, salt, scope (global/project/knowledge_domain) and start/end times; saved through `/api/config/experiment`, with the report at `GET /api/admin/experiments/report`.
 - **Update check (GitHub Release)** — the admin form edits enabled, interval minutes, Release API URL and a write-only token; saving persists to settings with an audit and triggers an immediate background check when enabled; the result appears in the monitor service-status card and `monitor.update`.
 - **Dynamic role bindings** — the API Key tab lists/creates/deletes `role_binding` rows (Key, role, ACL domain or global); changes take effect immediately, revoke affected sessions and write audits.
-- **Config hot-reload semantics** — saving a config validates, persists and audits it; by default no restart is required: MVP, activation, governance, distillation consistency, taxonomy, feedback learning, online experiments, operations, archive, Wiki maintenance plans and update checks each take effect at their next read/run. Backup/alert interval changes reschedule pending scheduler jobs; Wiki-M plan interval changes reschedule the maintenance job; saving update-check config runs an immediate check and re-arms the timer (disabled polling/wakeup, enabled at the new interval). Model and storage config saves trigger a seamless self-restart (database switches do not migrate data; search-backend switches require a re-index); OSS remains reserved.
+- **Config hot-reload semantics** — saving a config validates, persists and audits it; by default no restart is required: MVP, activation, governance, distillation consistency, taxonomy, feedback learning, online experiments, operations, archive, Wiki maintenance plans and update checks each take effect at their next read/run. Backup / alert / `lance_maintenance` interval changes reschedule pending scheduler jobs; saving the operations config immediately triggers a backup prune (lowering `backup_keep` or setting `backup_max_total_mb` takes effect at once), while scheduler, run-history and vector retention values apply at the next retention run, claim or maintenance read; Wiki-M plan interval changes reschedule the maintenance job; saving update-check config runs an immediate check and re-arms the timer (disabled polling/wakeup, enabled at the new interval). Model and storage config saves trigger a seamless self-restart (database switches do not migrate data; search-backend switches or database restores require an index rebuild; embedding model/dimension changes enter `rebuild_required` until a rebuild runs); OSS remains reserved.
 - **Evidence and provenance** — proposal evidence is verified against chunks, source documents or turn digests and stores its `verification` chain fields; the raw source blob may be deleted while chunks and the evidence chain remain verifiable. Multi-page Docling imports produce per-page knowledge and materialize structure edges; Wiki-M generation/review/rollback use the API rows above.
 
 <br/>
@@ -688,6 +689,7 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/config/experiment` | Update online experiment config (admin; validated + audited) |
 | GET | `/api/config/update-check` | Update-check config (`enabled`/`interval_minutes`/`release_api_url`; token write-only) |
 | POST | `/api/config/update-check` | Update-check config (admin; validated/audited, triggers background check when enabled) |
+| GET/POST | `/api/config/operations` | Observability and operations config: backup interval / keep / total-size cap, log and audit retention, alert interval and webhook, scheduler and run-history retention, vector maintenance interval / retention / wait limit (saving validates, audits, reschedules jobs and prunes backups) |
 | GET | `/api/config/models` | Saved model provider config (API keys masked; active vs pending) |
 | POST | `/api/config/models` | Update embedding/LLM provider config (admin; restart required) |
 | GET | `/api/config/storage` | Saved storage layout: DB backend, paths, search backend (DSN masked) |
@@ -701,7 +703,9 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | GET/POST | `/api/admin/activation/graph-health` | SNN-V2 graph health, edge/degree stats and A/B precheck |
 | POST/GET | `/api/admin/knowledge/{id}/links` | Add / list manual links (same ACL; admin publish permission) |
 | DELETE | `/api/admin/knowledge/{id}/links/{target}` | Remove a manual link |
-| GET | `/api/admin/monitor` | Aggregated runtime monitoring overview (includes `feedback.error_citation`, `feedback.by_activation_enabled`, `usage`, `distill_budget` and `update` check status) |
+| GET | `/api/admin/monitor` | Aggregated runtime monitoring overview (includes `feedback.error_citation`, `feedback.by_activation_enabled`, `usage`, `distill_budget`, `update` check status, the `storage` block, `system.index` and `scheduler.recent_runs`) |
+| GET | `/api/admin/system-status` | Lightweight read-only system status: embedding rebuild state and guidance for the global WebUI banner across all admin roles (status fields only, no config or keys) |
+| POST | `/api/admin/backup` | Run a backup now (mutually exclusive with scheduled backups; `409` on conflict; returns the `.db.gz` `backup_path` and prunes on success) |
 | POST | `/api/admin/error-citation/reviews` | Submit/update a human error-citation review (adopted items only; no self-review; admin approve) |
 | GET | `/api/admin/error-citation/reviews` | List/export human reviews (`format=jsonl` feeds `sean-eval review-report` directly) |
 | GET | `/api/admin/experiments/report` | SNN-V4 online experiment A/B report (`experiment_id`, `days`) |
@@ -757,15 +761,19 @@ Configuration is read from environment variables; `.env.example` lists the commo
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI-compatible chat provider for distillation; without it, deterministic extraction is used |
 | `LLM_SESSION_ID` | generated | Optional process-wide default for the `x-opencode-session` header; distillation calls override it with `sean-<session_id>` |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Interval of the Hebbian learning / decay / trace-pruning maintenance job |
-| `SEAN_RETENTION_INTERVAL` | `24h` | Interval of the retention job (audit archive/delete and operational telemetry cleanup) |
+| `SEAN_RETENTION_INTERVAL` | `24h` | Interval of the retention job (audit archive/delete, operational telemetry, scheduler job history and `scheduler_run` cleanup) |
 | `SEAN_EXPIRE_INTERVAL` | `1h` | Interval of the expiry job (expiry-review tickets and transitioning passed `valid_to` items to `expired`) |
 | `MVP_CONFIG_SEED` | random | Kept for legacy config compatibility; since v1.0.0 first-run initialization uses fixed defaults and no longer depends on this seed |
 | `SEAN_BOOTSTRAP_KEY` | generated | Optional fixed first admin key; otherwise written to `bootstrap_admin_key.txt` |
-| `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | Maximum attempts per scheduled job |
+| `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | Maximum attempts per job; for periodic jobs this is the per-cycle retry cap (exhausting it keeps the job alive and schedules the next cycle, writing a `scheduler_periodic_failed` audit/alert), while one-shot jobs still end in `failed` |
 | `SEAN_SCHEDULER_BASE_BACKOFF` | `1s` | Initial retry backoff |
 | `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | Retry backoff cap |
 | `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | Job queue scan interval |
-| `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Requeue a job that has been `running` longer than this |
+| `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | Job lease TTL: `Claim` sets `lease_until = now + TTL` and the job heartbeats every `TTL/3`; `running` rows whose lease expired are requeued (long jobs are not misjudged while their lease is renewed) |
+| `SEAN_RECONCILE_INTERVAL` | `5m` | Interval of the periodic `reconcile` job (dirty-set incremental index reconciliation; retained environment semantics) |
+| `SEAN_VECTOR_MAINTENANCE_INTERVAL` | operations config (`1h`) | Optional override for the `lance_maintenance` job interval (Go duration, e.g. `1h`); when unset the runtime operations config `vector_maintenance_interval_hours` drives it |
+| `SEAN_VECTOR_CLEANUP_OLDER_THAN` | `1h` | Optional override for the LanceDB version-retention window (integer seconds or Go duration; `0` removes all old versions — offline maintenance only): when set it overrides `vector_version_retention_hours` for scheduled maintenance, and the worker also uses it as the default for `/maintain` requests that omit the window and for `python -m sean_worker.maintain` |
+| `SEAN_LANCE_DELETE_UNVERIFIED` | enabled only for embedded single-writer | Explicit `true` / `false` overrides the default `delete_unverified` behaviour (`optimize(..., delete_unverified=True)` should only run with a single writer); by default it is enabled only when `SEAN_WORKER_MODE=embedded`, and off for external / multi-instance setups |
 | `SEAN_KEY_RATE_LIMIT_QPS` | `100` | Per-API-key token-bucket refill rate for authenticated HTTP and MCP requests |
 | `SEAN_KEY_RATE_LIMIT_BURST` | `200` | Per-API-key token-bucket burst |
 | `SEAN_KEY_MAX_CONCURRENT` | `32` | Per-API-key maximum in-flight requests |
@@ -782,11 +790,11 @@ The embedding and LLM provider settings are also editable in the admin console (
 
 **OpenCode Go chat endpoint**: set the LLM base to `https://opencode.ai/inference/go/openai/v1`. OpenCode Go requires an `x-opencode-session` header on chat requests, so SEAN sends a stable session id automatically (the SEAN session for distillation, otherwise a process-scoped id; override the default with `LLM_SESSION_ID`) plus its own `User-Agent`. The generic `https://opencode.ai/inference/openai/v1` endpoint is billed against the OpenCode balance and returns 402 when that balance is empty. Go embedding models use the same Go base URL and do not need the header.
 
-The storage layout (`DB_BACKEND`, `SQLITE_PATH`, `POSTGRES_DSN`, `SEARCH_BACKEND`, `LANCEDB_PATH`) is editable in **Configuration → Storage**. It is persisted in `<SEAN_DATA_DIR>/storage_config.json` (read before the database opens) and overrides these environment variables on the next start. Storage changes require a restart; switching DB backend does **not** migrate existing data, and changing the search backend or LanceDB path requires rebuilding the retrieval index. The PostgreSQL DSN is write-only in the console.
+The storage layout (`DB_BACKEND`, `SQLITE_PATH`, `POSTGRES_DSN`, `SEARCH_BACKEND`, `LANCEDB_PATH`) is editable in **Configuration → Storage**. It is persisted in `<SEAN_DATA_DIR>/storage_config.json` (read before the database opens) and overrides these environment variables on the next start. Storage changes require a restart; switching DB backend does **not** migrate existing data, and changing the search backend or LanceDB path requires rebuilding the retrieval index. LanceDB is a derived index and is not included in database backups; a database restore also needs `sean maintenance index rebuild` (see [Maintenance and recovery](#maintenance-and-recovery)). The PostgreSQL DSN is write-only in the console.
 
 ### Data retention
 
-The scheduled `retention` job (`SEAN_RETENTION_INTERVAL`, default `24h`) is the single age-based cleanup pass. It reads the persisted operations config (`/api/config/operations`, admin console **Configuration → Observability and operations**); expiry-review tickets read `expiry_review_days` from the governance config.
+The scheduled `retention` job (`SEAN_RETENTION_INTERVAL`, default `24h`) is the single age-based cleanup pass: audit, operational telemetry, activation traces, scheduler job history (one-shot terminal rows and `scheduler_run`) and knowledge-related cleanup all read the persisted operations config (`/api/config/operations`, admin console **Configuration → Observability and operations**); expiry-review tickets read `expiry_review_days` from the governance config. Backup pruning is still triggered by the backup job and by saving the operations config (it is not part of `retention`); the per-round `index_reconcile` audit and the per-evaluation alert audit (`alert_eval_seconds`) are unchanged.
 
 | Data | Table(s) | Default | Rule / control |
 | ---- | -------- | ------- | -------------- |
@@ -795,10 +803,108 @@ The scheduled `retention` job (`SEAN_RETENTION_INTERVAL`, default `24h`) is the 
 | Activation traces | `activation_trace` | 7 days (fixed) | Pruned opportunistically on trace write and by activation maintenance; not controlled by `log_retention_days`. |
 | Turn conclusions | `turn_conclusion` | Kept | Digests/metadata stay; raw content is cleared after successful distillation (`ClearTurnConclusionContent`), not by age. |
 | Knowledge lineage | `knowledge`, `knowledge_version`, `knowledge_version_chunk`, `knowledge_chunk`, `evidence`, wiki history | Until erased | Never deleted by retention; explicit `DeleteKnowledge` (admin erase) removes the item and derived rows, including version/chunk snapshots, evidence, activation graph, conflicts/classification, Wiki read models/drafts, related feedback, the Wiki page and an unreferenced source file; `DELETE /api/admin/sessions/{session_id}` erases session knowledge and artifacts. |
+| Knowledge chunks and version snapshots | `knowledge_chunk`, `knowledge_version_chunk` | Until erased | Both tables add `embedding_model` / `embedding_dim` so model/dimension mismatches are detected per row and `--reembed` can resume; `knowledge_version_chunk` keeps its embedding snapshot (R-04 active rollback stays independent of the embedding provider). Not cleaned by age. |
+| Index state | `knowledge_index_state` | Lives with the knowledge | One row per knowledge item (`dirty`, `revision`, `indexed_fingerprint`, `embedding_model`/`embedding_dim`, error/retry state); invalidated in the same transaction as knowledge/chunk writes and cleared by CAS after indexing succeeds. Explicit erasure deletes the index first and removes the row on success; if index deletion fails the row stays as an orphan for reconcile to retry. Holds IDs/hashes/errors only, never content. |
+| Scheduler jobs | `scheduler_job` | One row per periodic job type; one-shot terminal rows follow `scheduler_retention_days` (default 7, range 1–365) | Each periodic job (the nine lifecycle/maintenance jobs plus `lance_maintenance`) is a fixed-ID singleton (`periodic:<job_type>`) that only cycles `pending`/`running` and keeps no per-run `done`/`failed` rows; one-shot jobs (`source_import`, `distillation`, ...) keep random IDs and terminal `done`/`failed` rows, which `RunRetention` deletes after `scheduler_retention_days`. Legacy duplicate periodic chains are merged on first start and old history is pruned in batches (stop old instances first; optional `sean maintenance db prune-jobs`). See [Scheduler and job history](#scheduler-and-job-history). |
+| Run history | `scheduler_run` | `scheduler_run_retention_days` (default 7, range 1–365) | Per-run metadata for periodic and one-shot runs (`job_type`, `kind`, start/finish, status, `attempt`, error, duration; no payload/results), written only while `scheduler_run_history_enabled` (default true) is on (can be disabled in the admin form); `RunRetention` prunes by `scheduler_run_retention_days`; the monitor shows recent runs. It is run history, not a replacement for audit. |
+| LanceDB index | `<SEAN_DATA_DIR>/lancedb` | `vector_version_retention_hours` (default 1) and maintenance interval | Derived index (versions, fragments, FTS and scalar indexes), **not** included in database backups and rebuildable from DB vectors. `lance_maintenance` calls `/maintain` every `vector_maintenance_interval_hours` (default 1 hour) and keeps versions newer than `vector_version_retention_hours`; ANN is off by default. The first large cleanup runs in an offline maintenance window (see [LanceDB index lifecycle](#lancedb-index-lifecycle)). |
 | Decision tickets | `decision_ticket` | Until knowledge erase | The expiry job creates one open `expiry_review` ticket per active/provisional item whose `valid_to` is within `expiry_review_days` (default 7; `0` disables); items that already have an open ticket are not duplicated. Items past `valid_to` become `expired`. |
-| Backups | `<SEAN_DATA_DIR>/backups` | `backup_keep` snapshots | `backup_interval_hours` / `backup_keep` are handled by the backup job and pruner; retention never touches backup files. |
+| Backups | `<SEAN_DATA_DIR>/backups` | `backup_keep` (default 7; 3–7 recommended) and `backup_max_total_mb` (default 0 = unlimited; 0 or 64–102400) | Manual and scheduled backups share one path and write `sean-YYYYMMDDTHHMMSSZ.db.gz` (legacy `sean-*.db` is still recognised and restorable). After every successful backup and every operations-config save the pruner keeps the newest archive and deletes the oldest beyond `backup_keep` or, when `backup_max_total_mb > 0`, beyond the total-size cap; persisted legacy values (e.g. `backup_keep=14`) are not silently overwritten. Only `sean-<timestamp>.db(.gz)` files are matched; `pre-v*` anchors are never touched, and retention never touches backups. |
 
-Explicit erasure endpoints: `DELETE /api/admin/knowledge/{id}` (admin publish) performs complete knowledge erasure; `DELETE /api/admin/sessions/{session_id}` (admin maintain) erases session knowledge and artifacts; both are audited.
+Explicit erasure endpoints: `DELETE /api/admin/knowledge/{id}` (admin publish) performs complete knowledge erasure; `DELETE /api/admin/sessions/{session_id}` (admin maintain) erases session knowledge and artifacts; both are audited. A successful erase removes the matching `knowledge_index_state` row; if index deletion fails the row is kept so reconcile retries.
+
+### Scheduler and job history
+
+Periodic jobs (`reconcile`, `promote_observations`, `activation_maintenance`, `retention`, `expire_knowledge`, `wiki_reconcile`, `backup`, `alert_eval`, `wiki_maintenance` and `lance_maintenance`) run as a single fixed-ID row `periodic:<job_type>` (`kind=periodic`): on success the same row returns to `pending` with `next_run_at = now + interval`, and the interval is re-read on every run (hot updates apply); missed cycles run only once.
+
+- **Retry semantics**: `SEAN_SCHEDULER_MAX_ATTEMPTS` is the per-cycle attempt cap for periodic jobs. Before exhaustion the job backs off as before; on exhaustion it is not terminated — `last_error` is recorded, `attempt` resets, the next cycle is scheduled and a `scheduler_periodic_failed` audit plus alert are written (panics are recovered and kept alive too). One-shot jobs still end in `failed`.
+- **Lease and heartbeat**: `Claim` creates a `run_token` and sets `lease_until = now + TTL`, where TTL is `SEAN_SCHEDULER_STALE_RUNNING_AFTER` (default `30s`); the job renews every `TTL/3`, and completion / failure / rescheduling CAS on `id + run_token + status='running'`, so late writes from an old token are rejected. Stale recovery only requeues rows with `lease_until IS NULL OR lease_until <= now`, so long jobs (large backups, reconciliation) are not misjudged while heartbeating.
+- **Per-run history (`scheduler_run`)**: each run records metadata (see [Data retention](#data-retention)) while `scheduler_run_history_enabled` (default true) is on; disabling it stops new rows, and `scheduler_run_retention_days` (default 7, range 1–365) bounds retention. `scheduler_job` stays queue state only, and the monitor shows recent runs.
+- **Upgrade and legacy merge**: on startup `ConsolidateLegacyPeriodic` runs idempotently in batches — it merges each periodic type into one canonical row (keeping the earliest legacy pending `next_run_at`), removes old random-ID rows and expired one-shot terminal rows, writes a `scheduler_legacy_cleanup` audit, and only then creates the partial unique index for periodic jobs (`sean-migrate` runs the same merge and constraint step after copying). **Stop old SEAN instances before upgrading**: old binaries still enqueue new chains on every run, and migration aborts with a prompt to stop the old instance if it detects a running row not owned by this process. Free pages left by pruning large history are not reclaimed in the startup transaction; run `sean maintenance db vacuum` in a maintenance window. If the upgrade window cannot prune at startup, run `sean maintenance db prune-jobs` first.
+- **`sean-migrate`**: its table list adds `knowledge_index_state` and `scheduler_run`; `-check` compares merged row counts and may fill in source schema columns.
+
+### LanceDB index lifecycle
+
+SQLite / PostgreSQL is the vector source of truth; LanceDB is a **derived index** — never part of database backups and always rebuildable from DB embeddings.
+
+- **Single-commit writes**: `POST /index` upserts through `merge_insert('id')`, so one request adds at most one version/transaction. The optional `replace_knowledge_ids` folds deletion of stale chunks for those knowledge items (whose complete chunk set is being written) into the same commit; only paths that hold a complete chunk set for a knowledge item (import, reconcile, version rollback) pass it, while single-chunk edits/approvals do not, so sibling chunks are never dropped. Non-empty replace batches write an `index_replace` audit (batch, knowledge IDs, chunk count, removed chunks). `/delete` with an empty list returns without writing a version. An in-process write lock serialises upsert / delete / maintain while reads stay lock-free; lock-wait timeout returns 503 and reconcile retries.
+- **FTS and scalar indexes**: FTS is created idempotently with `exist_ok=True`, so restarts do not rewrite an existing index; index version/config changes trigger an explicit rebuild, and `/stats` exposes `fts_ready`. First start builds `BTree(id)`, `Bitmap(knowledge_id)` and optional `Bitmap(acl_policy_id)` scalar indexes; failures only warn and do not block startup. **The ANN vector index is not enabled in this release and is off by default** (flat search stays); new rows are covered by flat scan until FTS refreshes.
+- **Maintenance endpoint and periodic job**: `POST /maintain` runs `optimize(cleanup_older_than=..., delete_unverified=..., compact=true)` as a single background worker job and immediately returns `202 {job_id}`; `GET /stats` returns `version`, `rows`, `deleted_rows`, `fragments`, `small_fragments`, `total_bytes`, `indices`, `fts_ready` and `last_maintenance{at, ok, error}`, which Go stores as the `lance_stats` setting for monitoring / alerts / gauges (`/metrics` never scans directories on scrape). The periodic `lance_maintenance` job calls `/maintain` every `vector_maintenance_interval_hours` (default 1 hour) with the retention window from `vector_version_retention_hours` (default 1 hour), then polls `/stats` for up to `vector_maintenance_wait_seconds` (default 30s, range 5–600): finishing within the wait records the result (failures return an error for scheduler retry); timing out records a still-running run and ends the job successfully, with the next cycle continuing to check and alert without blocking the scheduler.
+- **`delete_unverified` boundary**: `optimize(..., delete_unverified=True)` removes files not referenced by the latest version; it is enabled by default only when `SEAN_WORKER_MODE=embedded` and single-writer, and stays off for `external` / multi-instance unless `SEAN_LANCE_DELETE_UNVERIFIED=true` is set explicitly. Cleanup holds the write lock; the first large cleanup must run offline in a stop-write window.
+- **Offline cleanup**: `python -m sean_worker.maintain --data-dir <data> --older-than-seconds 0 --delete-unverified --compact` (`--stats` only prints JSON). Do not use `cleanup_older_than=0` for routine production maintenance; the offline full cleanup is for the first pass over millions of legacy versions. Acceptance: `_versions` files back within the retention window, orphan `_indices` directories reduced, `data` fragments compacted, retrieval smoke passing.
+- **Environment variables**: `SEAN_VECTOR_MAINTENANCE_INTERVAL` (optional override for the `lance_maintenance` interval) and `SEAN_VECTOR_CLEANUP_OLDER_THAN` (worker-side default retention window, default `1h`); with `SEARCH_BACKEND=embedded`, `lance_maintenance` and `/maintain` are no-ops on the optional interface.
+
+### Embedding model or dimension change
+
+When the embedding model or dimension no longer matches stored vectors, mixing new query vectors with an old index would silently return wrong results; SEAN therefore enters an explicit rebuild state instead of mixing them.
+
+- **State and settings**: `index_meta` (JSON: `embedding_model`, `embedding_dim`, `schema_version`, `built_at`, `last_rebuild_at`) records the model/dimension the index was built with; `knowledge_chunk` and `knowledge_version_chunk` store `embedding_model`/`embedding_dim` per row. On the first v5 start without `index_meta`, it is initialised from the active config and chunk rows are backfilled (assuming the running service already used that config).
+- **`embedding_status`**: `ok | rebuild_required | rebuilding | failed`, with settings `embedding_rebuild_required`, `embedding_rebuild_progress` (`phase` is `db` or `baseline`, plus `done`, `total`, `started_at`, `error`) and `embedding_rebuild_last_success_at`. Saving a different model/dimension in **Configuration → Model providers** sets `embedding_rebuild_required` before the seamless restart, so the status becomes `rebuild_required`; a startup mismatch between `index_meta` or chunk rows and the active model/dim also enters `rebuild_required`.
+- **Rebuild-time protection**: while `rebuild_required` / `rebuilding` / `failed`, automatic reconcile and index writes are skipped and **vector and hybrid search fail closed** (explicit error, so new query vectors are never matched against the old index); an FTS-only fallback is an optional switch and off by default. Search being unavailable until the rebuild completes is expected.
+- **WebUI and API**: every admin page shows a **global status banner** at the top (hidden when `ok`; other states show current/target model+dim, progress/error and guidance), and the monitor page has a **System status** card. `GET /api/admin/system-status` is the lightweight read-only endpoint (admin auth, status fields only); `GET /api/admin/monitor` returns the same data under `system.index` (`embedding_status`, current/indexed model+dim, `last_rebuild_at`, `last_error`, `progress`, guidance).
+- **Alerts**: `embedding_rebuild_required` (P1, `rebuild_required`/`rebuilding` and not recovered) and `embedding_rebuild_failed` (P1, `failed` with the error) are `AlertEvent` rules delivered through the existing `RunAlertEvaluation` audit `alert` + `alert_webhook_url` path; no new notification channel is added. Rebuild completion writes `embedding_rebuild_completed` and clears the alert condition. `alert_eval_seconds` and the per-evaluation audit are unchanged.
+- **Rebuild command (service stopped)**: `sean maintenance index rebuild [--reembed]`.
+  - Without `--reembed`: rebuild the index only (DB vectors are assumed to match the current model), for post-restore, corrupted or manually cleaned LanceDB; if DB rows carry a model/dim that differs from the active config, the command refuses and tells you to add `--reembed`.
+  - With `--reembed`: for a model/dimension change or `embedding_status=rebuild_required`. Preflight test-embeds one text with the target `model_config` to verify the provider is reachable and returns the expected dimension; it then recomputes `knowledge_chunk` **and** `knowledge_version_chunk` rows whose model/dim is missing or mismatched in batches (default 64 rows per batch, `--batch-size` to change), updating the embedding BLOB and both columns and recording progress (`phase=db`). On failure it sets `embedding_status=failed`, keeps progress, and a rerun skips already-updated rows (version snapshots are recomputed too, so rollback keeps working).
+  - Index rebuild: `data/lancedb` is atomically renamed to `lancedb.pre-rebuild-<UTC>` for troubleshooting/rollback, `knowledge_index_state` is cleared, the target `index_meta` and `embedding_status=rebuilding` (`phase=baseline_pending`) are written, and the command tells you to start SEAN.
+  - Startup baseline: the worker creates the empty table, FTS and scalar indexes at the new dimension; reconcile's baseline indexes all active knowledge and clears stale rows. On success it writes `index_meta.built_at`, sets `embedding_status=ok`, clears `embedding_rebuild_required` and writes the `embedding_rebuild_completed` audit; on failure it sets `failed`, records the error and alerts.
+  - Audits throughout: `embedding_rebuild_required`, `embedding_rebuild_started`, `embedding_rebuild_completed`, `embedding_rebuild_failed`; these do not replace the per-round `index_reconcile` audit. Old `lancedb.pre-rebuild-*` directories are never deleted automatically; remove them manually once the new index is verified.
+- **After a backup restore**: databases and backups contain the DB only; after restoring, stop the service, run `sean maintenance index rebuild` to rebuild LanceDB (add `--reembed` if the restored vectors differ from the active model/dimension), then start the service and let the baseline finish. `pre-rebuild-*` and legacy `lancedb.old.*` directories are rollback anchors and are not auto-cleaned.
+
+### Maintenance and recovery
+
+All maintenance commands live in the existing `sean` binary (`sean maintenance ...`); **no new release binary or asset is added**, and `sean -stdio`, `sean -version`, `sean-eval` and `sean-migrate` keep their behaviour. Run maintenance with **SEAN stopped**: `VACUUM`, restore, index rebuild, `db prune-jobs` and offline LanceDB cleanup need an exclusive / stop-write window, and `vacuum` / `restore` / `rebuild` check for a running service / DB lock and tell you to stop SEAN; `legacy` is dry-run by default and only deletes with an explicit `--yes`. `VACUUM` and large LanceDB cleanup belong in a maintenance window, not alongside a running service.
+
+| Command | What it does |
+| ------- | ------------ |
+| `sean maintenance db vacuum` | SQLite: `PRAGMA wal_checkpoint(TRUNCATE)` then `VACUUM`; PostgreSQL: `VACUUM (ANALYZE)`. Reclaims free pages after large deletions and shrinks the database file. |
+| `sean maintenance db prune-jobs` | Optional pre-cleanup: merge/remove legacy periodic chains and prune expired one-shot terminal rows before starting the new version; the startup consolidation remains as an idempotent fallback; writes a `scheduler_legacy_cleanup` audit. |
+| `sean maintenance backup restore <file>` | Stop-service restore of a `.db` or `.db.gz` backup: validates the gzip CRC and `PRAGMA quick_check`, saves the current DB as `sean.db.pre-restore-<UTC>`, removes stale WAL/SHM and swaps in the restored DB. Does not touch LanceDB; run `sean maintenance index rebuild` afterwards. |
+| `sean maintenance legacy --dry-run\|--yes` | Whitelist cleanup of old upgrade artifacts (`pre-v*` directories, `sean.exe.before-*`, `sean.db.before-*`, `lancedb.old.*`). Dry-run by default; `--yes` only deletes when a recent, verified backup exists; writes a `legacy_cleanup` audit. |
+| `sean maintenance index rebuild [--reembed]` | Rebuilds the derived LanceDB index; `--reembed` first recomputes DB vectors and version snapshots. See [Embedding model or dimension change](#embedding-model-or-dimension-change). |
+| `python -m sean_worker.maintain --data-dir <data> --older-than-seconds 0 --delete-unverified --compact` | Offline LanceDB cleanup for the stop-write window (first full reclaim); `--stats` only prints JSON. See [LanceDB index lifecycle](#lancedb-index-lifecycle). |
+
+**Backup and restore flow**
+
+- Manual backups (admin console / `POST /api/admin/backup`) and scheduled backups share `RunBackup`: mutual exclusion (a concurrent request returns `409`), gzip compression, `backup_last_success_at`, an audit with original/compressed sizes and sha256, and an immediate prune on success; the returned `backup_path` is the `.db.gz` path. Legacy `.db` backups are still recognised, pruned and restorable.
+- Restore steps: stop the service → `sean maintenance backup restore <file>` → `sean maintenance index rebuild` (add `--reembed` if the model/dimension differs from the restored DB) → start the service and wait for the baseline → verify with `/ready` and retrieval smoke. The monthly restore drill continues: validate gzip, SQLite integrity, row counts and the latest backup sha256.
+- Rolling back to an old binary is a temporary stopgap only: old versions cannot read or prune `.db.gz` (decompress manually and keep a `.db`), and they re-create duplicate periodic chains on startup; schema v5 tables/columns are ignored by old code, but return to the new version as soon as possible.
+
+**One-time upgrade reclaim (summary)**: stop old instances and copy `sean.db` (including WAL/SHM, and optionally `data/lancedb` as a rollback anchor) → start the new version to run schema v5 and the scheduler merge → in a maintenance window with the service stopped run `sean maintenance db vacuum` and the offline LanceDB cleanup → once a new backup verifies, run `sean maintenance legacy --dry-run` then `--yes` → start and run one manual backup to confirm count / total size match the config → verify (one pending chain per periodic job, idle reconcile produces no `/index`, retrieval works).
+
+### Observability and alerts
+
+The monitor aggregate (`GET /api/admin/monitor`) adds:
+
+- a `storage` block — database / WAL size, backup count / total size / last success, scheduler pending chains by `job_type`, `scheduler.recent_runs`, index dirty / stale counts and LanceDB version / fragments / size;
+- a `system.index` block — embedding rebuild state, current / indexed model+dim, `last_rebuild_at`, `last_error`, `progress` and guidance;
+- `scheduler.recent_runs` — recent per-run records (newest first, filterable by `job_type`; with `scheduler_run_history_enabled=false` no new history is written, while queue state still shows).
+
+`/metrics` adds the following (`sean_retention_deleted_total` is a counter, the rest are gauges):
+
+| Metric | Meaning |
+| ------ | ------- |
+| `sean_scheduler_job_rows{job_type,status}` | Job rows by type / status |
+| `sean_scheduler_pending_chains{job_type}` | Pending chains per job type (periodic jobs should stay ≤1) |
+| `sean_scheduler_terminal_rows` | Total one-shot terminal history rows |
+| `sean_scheduler_runs_total{job_type,status}` | Per-run history counts |
+| `sean_db_size_bytes{file="db\|wal\|shm"}` | SQLite file / WAL / SHM sizes |
+| `sean_backup_count`, `sean_backup_size_bytes`, `sean_backup_last_success_timestamp_seconds` | Backup count / total size / last success |
+| `sean_lancedb_versions`, `sean_lancedb_fragments`, `sean_lancedb_size_bytes` | LanceDB versions / fragments / directory size (from `lance_stats`, not scanned on scrape) |
+| `sean_index_dirty_count`, `sean_index_stale_count` | Pending index writes / stale entries to clean |
+| `sean_retention_deleted_total{table}` | Cumulative rows deleted per table |
+| `sean_embedding_status`, `sean_embedding_rebuild_required`, `sean_embedding_rebuild_progress_percent` | Embedding rebuild state (0=ok, 1=required, 2=rebuilding, 3=failed), whether a rebuild is required, and progress |
+
+Alert rules (`EvaluateAlerts`; existing `alert_eval_seconds` cadence and per-evaluation audit behaviour are unchanged, with no dedupe/noise reduction):
+
+- `scheduler_duplicate_chains` (P1) — any periodic job with >1 pending chain, or signs the partial unique index was bypassed;
+- `scheduler_job_history` (P2) — terminal rows above the threshold (e.g. 50k) or rows older than retention still present;
+- `index_reconcile_backlog` (P2) — dirty + stale above the threshold (e.g. 100), or repeated failures / no success for 2× the reconcile interval;
+- `vector_maintenance_stale` (P2) — last successful maintenance older than 2× the maintenance interval, or non-empty `last_maintenance.error`;
+- `backup_total_exceeded` (P2) — only when `backup_max_total_mb > 0`, total size above the cap, or count above `backup_keep` (pruning failed);
+- `embedding_rebuild_required` (P1) / `embedding_rebuild_failed` (P1) — rebuild state not recovered / failed, with current and target model/dim, error and guidance in the message, delivered via the existing webhook + audit path;
+- `sqlite_freelist_high` (P2, optional) — freelist above 25% and above 64MB;
+- existing `backup_stale` (26h rule) and `queue_backlog` (threshold 500) are kept; thresholds and `alert_eval_seconds` are unchanged, and `index_reconcile` still writes one audit per round.
 
 ### Python worker
 
@@ -810,6 +916,7 @@ The Go server launches `python -m sean_worker` in embedded mode and passes `SEAN
 | `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | Listen address for the FastAPI worker |
 | `LANCEDB_PATH` | `<data>/lancedb` | LanceDB directory |
 | `EMBEDDING_DIM` | `64` | Vector dimension (must match the Go side) |
+| `SEAN_VECTOR_CLEANUP_OLDER_THAN` | `1h` | Default version-retention window for `/maintain` and `python -m sean_worker.maintain` (integer seconds or duration; `0` is for offline full cleanup only) |
 
 `SEARCH_BACKEND=embedded` keeps a pure-Go hash/BM25 path for offline development only. Production uses the Docling/LanceDB worker.
 
@@ -890,7 +997,7 @@ They are declared for M2. M1 deliberately ships only the generic memory loop; co
 
 ```text
 SEAN/
-├─ cmd/sean/                 entry point: HTTP, MCP, stdio, worker lifecycle
+├─ cmd/sean/                 entry point: HTTP, MCP, stdio, worker lifecycle, maintenance subcommands
 ├─ cmd/sean-eval/            SNN-V offline evaluation and human review report CLI
 ├─ internal/
 │  ├─ api/                   HTTP routes, MCP endpoint, monitoring, metrics
@@ -908,7 +1015,7 @@ SEAN/
 │  ├─ snneval/               SNN-V eval metrics, bootstrap and reports
 │  └─ web/                   embedded admin console (HTML / CSS / JS)
 ├─ python/
-│  ├─ sean_worker/           Docling + LanceDB worker
+│  ├─ sean_worker/           Docling + LanceDB worker (including the maintain offline module)
 │  └─ tests/                 worker smoke/unit tests + fake Docling
 ├─ scripts/                  detached start/stop scripts + Windows D-drive dev helpers
 ├─ integrations/
@@ -948,12 +1055,13 @@ SEAN/
 - `search_code` and `analyze_change_impact` are deferred to M2 and return `E3001` in M1.
 - The automatic quality gate is intentionally conservative: required fields, owner, evidence authenticity chain, confidence, secret patterns, high-risk topics and expiry. Proposals need at least one verified evidence chain (internal chunk/source or turn digest); self-attested, tampered or cross-ACL evidence stays `provisional`. Full domain-specific exception lists and automatic rollback heuristics are still being expanded.
 - Alert delivery is webhook + audit only in v1.0.0 (email/SMS channels are not included); application log file rotation is deployment-configurable.
+- Storage governance: SQLite / PostgreSQL is the vector source of truth and LanceDB is a derived index (not included in database backups, rebuildable); `knowledge_version_chunk` still keeps its embedding snapshot and non-searchable chunks keep their vectors (C1/C2 are not part of this release); the ANN vector index is off by default. Rolling back to an old binary is a temporary stopgap only.
 - Wiki rollback has library, API and UI entries. Conflict detection, low-confidence down-weighting, expiry filtering in search, semantic dedupe and per-session single-flight/gap handling are implemented (R-03 / R-09). SNN relatedness scoring was introduced in v1.0.2 and defaults to weight 0.37 since v1.1.0 (existing saved configs keep their value).
 - Hebbian co-occurrence learning (`implicit_cooccur`, capped at 0.9, 30-day decay), feedback learning (`feedback_cooccur`, off by default, recomputed idempotently from current feedback), manual links and `structure` edges from multi-page imports (adjacent pages 0.6; single-page/embedded imports keep the legacy single-knowledge behaviour) are implemented. Wiki links, Ontology and other explicit edge sources remain future work.
 - SNN-V evaluation tooling, online A/B reporting and AUC usage/Wiki-Hint metrics are implemented; exact `hint_id` attribution is added. SNN relatedness weight defaults to 0.37.
 - LLM distillation and semantic embeddings are optional; deterministic extraction and hash embeddings are the development fallbacks.
 - PostgreSQL uses the same portable schema (with the `BLOB → BYTEA` dialect rewrite) and is covered by the PG CI and integration test (`POSTGRES_DSN`); `sean-migrate` copies an existing SQLite database to PostgreSQL.
-- R-08 now uses unified LLM budget accounting (distillation, conflict resolution, Wiki-M, taxonomy; failures/retries charged via usage or estimates; cache hits cost 0 provider tokens) and adds a daily call limit plus per-project/per-domain token limits. The session breaker covers distillation, `propose_knowledge` and observation promotion when a session is available. Budget counters are not strictly atomic across multiple instances. R-09's default gap policy is `wait`; `skip` remains explicitly available. R-11 fails safe to active knowledge only and marks `degraded` when no `session_id` is supplied. Wiki-M supports all seven Patch types (Create/Update/Link/Correct/Conflict/Expire/Merge), impact analysis, optimistic locking and rollback; the full run-level API/Web operations view remains simplified. Dynamic `role_binding` is live at runtime; HTTP `propose_knowledge` still writes only to the key's own ACL. R-05/R-12 backup-restore and PostgreSQL end-to-end evidence remain deferred.
+- R-08 now uses unified LLM budget accounting (distillation, conflict resolution, Wiki-M, taxonomy; failures/retries charged via usage or estimates; cache hits cost 0 provider tokens) and adds a daily call limit plus per-project/per-domain token limits. The session breaker covers distillation, `propose_knowledge` and observation promotion when a session is available. Budget counters are not strictly atomic across multiple instances. R-09's default gap policy is `wait`; `skip` remains explicitly available. R-11 fails safe to active knowledge only and marks `degraded` when no `session_id` is supplied. Wiki-M supports all seven Patch types (Create/Update/Link/Correct/Conflict/Expire/Merge), impact analysis, optimistic locking and rollback; the full run-level API/Web operations view remains simplified. Dynamic `role_binding` is live at runtime; HTTP `propose_knowledge` still writes only to the key's own ACL. R-05/R-12 PostgreSQL end-to-end evidence remains deferred; see [Maintenance and recovery](#maintenance-and-recovery) for the backup/restore flow.
 
 <br/>
 

@@ -162,11 +162,11 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、采纳/噪声反馈、AUC 使用率与 Wiki-Hint、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、采纳/噪声反馈、AUC 使用率与 Wiki-Hint、存储与系统状态、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
-持久化任务（指数退避重试、陈旧 running 恢复）、生命周期与流程状态机、定时检索索引对账、Prometheus `/metrics`。
+持久化任务（周期任务单例、租约心跳、指数退避重试）、逐次运行历史、生命周期与流程状态机、脏集增量索引对账、LanceDB 周期维护、Prometheus `/metrics`。
 </td>
 <td align="center">
 <h3>📦 单二进制、本地优先</h3>
@@ -306,12 +306,12 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td>
 
-**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：12 列运行监控仪表盘（服务/模型提供方状态条、KPI、分布、SNN、熔断、预算、治理概览、traces、审计），模型配置与存储配置卡片，资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核与 Agent 接入指南。
+**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：12 列运行监控仪表盘（服务/模型提供方状态条、KPI、分布、SNN、熔断、预算、治理概览、存储与系统状态、traces、审计），模型配置与存储配置卡片，资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核与 Agent 接入指南。
 
 </td>
 <td>
 
-**可观测性** — Prometheus `/metrics`、`/health` 与 `/ready`、监控聚合 API（含 AUC 使用率与 Wiki-Hint 指标）、激活 trace、只追加审计与 schema 版本；`cmd/sean-eval` 离线评测与实验报告工具。
+**可观测性** — Prometheus `/metrics`（含调度、备份、LanceDB、索引与 embedding 存储指标）、`/health` 与 `/ready`、监控聚合 API（含 AUC 使用率与 Wiki-Hint 指标）、激活 trace、只追加审计与 schema 版本；`cmd/sean-eval` 离线评测与实验报告工具。
 
 </td>
 </tr>
@@ -440,6 +440,7 @@ POST /api/events/turn-concluded
 - **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；另含按 `activation_enabled` 的 on/off 分组与人工错误引用率（`error_citation_rate`）；卡片内附口径说明。
 - **AUC 使用率与 Wiki-Hint** — 近 30 天 `search_task_coverage`、`search_calls_per_turn`、`feedback_coverage_rate`、`session_id_coverage`，以及 `wiki_hint_turn_coverage`、`hint_exposure_count`、`hint_to_search_rate`、`hint_to_adoption_rate`、`knowledge_utilization_rate`；空分母显示 `—`，并标注 hint 不等于检索、归因为近似。
 - **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
+- **存储与系统状态** — 数据库 / WAL 大小、备份份数 / 总大小 / 最近成功时间、按类型统计的调度 pending 链、`scheduler_run` 最近运行记录、索引 dirty / stale 数量与 LanceDB 版本 / fragment / 体积；**系统状态**卡片展示 embedding 重建状态、当前 / 索引模型与维度、进度、最近错误与操作指引。当 embedding 状态不是 `ok` 时，管理端所有页面顶部显示全局状态横幅（`rebuild_required` / `rebuilding` / `failed`）；横幅读取 `GET /api/admin/system-status`，因此所有 WebUI 角色都能看到。
 
 宽屏下卡片按 12 列网格铺排；低于 1220px 回退为两列，低于 1020px 回退为单列。
 
@@ -463,13 +464,13 @@ POST /api/events/turn-concluded
 
 ### 配置卡片
 
-- **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；保存后若与当前生效配置不同，服务会自动无感重启生效（无需手动重启；Embedding 模型 / 维度变更还需重建索引）。
-- **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；保存后服务会自动无感重启生效（无需手动重启）。**切换数据库后端不会自动迁移已有数据**，且新库中不存在旧会话对应 Key 时会话失效需重新登录；切换检索引擎或 LanceDB 路径后需重建索引。
+- **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；保存后若与当前生效配置不同，服务会自动无感重启生效（无需手动重启）。Embedding 模型 / 维度变更会先置 `embedding_rebuild_required`，重启后状态为 `rebuild_required` 且检索 fail-closed，需执行 `sean maintenance index rebuild --reembed` 重建（见 [Embedding 模型或维度变更](#embedding-模型或维度变更)）。
+- **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；保存后服务会自动无感重启生效（无需手动重启）。**切换数据库后端不会自动迁移已有数据**，且新库中不存在旧会话对应 Key 时会话失效需重新登录；切换检索引擎或 LanceDB 路径后需重建索引。LanceDB 是派生索引，不包含在数据库备份中；恢复数据库后同样需要重建索引。
 - **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、LLM 响应缓存 TTL（`llm_cache_ttl_seconds`）、`reusable_min_confidence`（可复用性闸门，并作为未配置 Wiki 计划知识域的默认置信度下限；显式 0 表示不设下限）、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
 - **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数、`authority_rules`（支持 `source_type`/`source_document_id`/`knowledge_domain`/`project_id`/`owner` 匹配）与治理 API；知识提交支持可选 `claim_key`/`claim_value` 结构化事实。
 - **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重（`snn_relatedness_weight` 默认 0.37）。
-- **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
+- **可观测与运维（R-12）** — 备份间隔 / 保留份数（`backup_keep`，默认 7，建议 3–7）/ 总大小上限（`backup_max_total_mb`，默认 0 = 不限；范围 0 或 64–102400）、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook、调度任务保留（`scheduler_retention_days`，默认 7，范围 1–365）、逐次运行历史（`scheduler_run_history_enabled` 默认 true、`scheduler_run_retention_days` 默认 7，范围 1–365）、向量维护（`vector_maintenance_interval_hours` 默认 1，范围 1–168；`vector_version_retention_hours` 默认 1，范围 1–720；`vector_maintenance_wait_seconds` 默认 30，范围 5–600）；执行备份、激活权重导入导出。这些值在运行时由系统配置驱动（默认值只是初始值），保存即校验 / 持久化 / 审计，并立即重排 backup / alert / `lance_maintenance` 任务、触发一次备份裁剪。完整矩阵见[数据保留](#数据保留)，指标与告警见[可观测与告警](#可观测与告警)。
 - **归档（OSS 预留）** — 管理端「归档（OSS 预留）」表单编辑 `local`/`oss`、endpoint、bucket、region、prefix、Access Key ID 与只写 Secret；`local` 写本地 `audit-archive`；`oss` 仅保存配置并预留接口，当前版本不发起网络请求、不真实上传；`oss` 模式下审计归档会明确失败且不删除审计行。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。已保存的知识域计划以其 `risk_policy.min_confidence` 为准；未保存计划的知识域回退到 MVP `reusable_min_confidence`（默认 0.7）。
 - **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
@@ -477,7 +478,7 @@ POST /api/events/turn-concluded
 - **在线 A/B 实验（SNN-V4）** — 管理端表单编辑实验 ID、启用、on 臂比例、分桶盐、作用域（全局/project/knowledge_domain）、起止时间；保存写入 `/api/config/experiment`，报告见 `GET /api/admin/experiments/report`。
 - **更新检查（GitHub Release）** — 管理端表单编辑启用、检查间隔（分钟）、Release API URL 与只写 token；保存后写入 settings 并审计，启用时立即触发一次后台检查；结果展示在监控页服务状态卡片与 `monitor.update`。
 - **动态角色绑定** — API Key 标签页列出/新增/删除 `role_binding`（选择 Key、角色、ACL 域或全局）；即时生效并吊销相关会话，写审计。
-- **配置热更新语义** — 配置保存即校验、持久化并写审计，默认无需重启：MVP、激活、治理、蒸馏一致性、Taxonomy、反馈学习、在线实验、运维、归档、Wiki 维护计划与更新检查均按各自读取时机生效；备份/告警间隔与 Wiki 计划间隔变更会重排待执行的调度任务，更新检查保存后立即触发检查并重排定时器（`enabled` 关闭时轮询/唤醒，开启后按新间隔）。模型与存储配置保存会触发无感自重启（数据库切换不迁移数据、切换检索引擎需重建索引）；OSS 仅预留。
+- **配置热更新语义** — 配置保存即校验、持久化并写审计，默认无需重启：MVP、激活、治理、蒸馏一致性、Taxonomy、反馈学习、在线实验、运维、归档、Wiki 维护计划与更新检查均按各自读取时机生效；备份 / 告警 / `lance_maintenance` 间隔变更会重排待执行的调度任务，运维配置保存后立即触发一次备份裁剪（降低 `backup_keep` 或设置 `backup_max_total_mb` 即时生效），调度 / 运行历史 / 向量保留期在下一次 retention、Claim 或维护读取时生效；Wiki 计划间隔变更会重排维护任务；更新检查保存后立即触发检查并重排定时器（`enabled` 关闭时轮询/唤醒，开启后按新间隔）。模型与存储配置保存会触发无感自重启（数据库切换不迁移数据、切换检索引擎或恢复数据库后需重建索引；Embedding 模型 / 维度变更后进入 `rebuild_required` 需执行重建）；OSS 仅预留。
 - **证据与模式** — 提案证据通过 chunk / 来源文档 / turn digest 验证并写入 `verification` 链字段；原始来源文件可删除而分块与证据链仍可验证。多页 Docling 文档按页生成知识并自动建立结构边；Wiki-M 生成/审阅/回滚见上表 API。
 
 <br/>
@@ -688,6 +689,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/config/experiment` | 更新在线实验配置（管理员；校验并审计） |
 | GET | `/api/config/update-check` | 更新检查配置（enabled / interval_minutes / release_api_url；token 只写不回显） |
 | POST | `/api/config/update-check` | 更新检查配置（管理员；校验、审计，启用后触发后台检查） |
+| GET/POST | `/api/config/operations` | 可观测与运维配置：备份间隔 / 保留 / 总量上限、日志与审计保留、告警间隔与 webhook、调度与运行历史保留、向量维护间隔 / 保留 / 等待上限（保存即校验、审计、重排任务并触发备份裁剪） |
 | GET | `/api/config/models` | 已保存的模型提供方配置（Key 掩码；生效值 vs 待重启值） |
 | POST | `/api/config/models` | 更新 Embedding / LLM 提供方配置（管理员；需重启） |
 | GET | `/api/config/storage` | 已保存的存储配置：数据库后端、路径、检索引擎（DSN 掩码） |
@@ -701,7 +703,9 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET/POST | `/api/admin/activation/graph-health` | SNN-V2 图健康、边/度数统计与 A/B 前置检查 |
 | POST/GET | `/api/admin/knowledge/{id}/links` | 添加 / 列出人工关联边（同 ACL；管理员发布权限） |
 | DELETE | `/api/admin/knowledge/{id}/links/{target}` | 移除人工关联边 |
-| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `feedback.error_citation`、`feedback.by_activation_enabled`、`usage`、`distill_budget`、`update` 更新检查状态） |
+| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `feedback.error_citation`、`feedback.by_activation_enabled`、`usage`、`distill_budget`、`update` 更新检查状态、`storage` 存储块、`system.index` 与 `scheduler.recent_runs`） |
+| GET | `/api/admin/system-status` | 轻量只读系统状态：embedding 重建状态与操作指引，供 WebUI 全局横幅覆盖所有管理端角色（仅状态字段，不返回配置 / 密钥） |
+| POST | `/api/admin/backup` | 立即执行一次备份（与定时备份互斥，冲突返回 `409`；返回 `.db.gz` 的 `backup_path`，成功后自动裁剪） |
 | POST | `/api/admin/error-citation/reviews` | 提交/更新人工错误引用复核（仅 adopted 项；不能自复核；管理员 approve） |
 | GET | `/api/admin/error-citation/reviews` | 列出/导出人工复核（`format=jsonl` 可直接交给 `sean-eval review-report`） |
 | GET | `/api/admin/experiments/report` | SNN-V4 在线实验 A/B 报告（`experiment_id`、`days`） |
@@ -757,15 +761,19 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | `LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL` | — | OpenAI 兼容对话模型，用于提炼；未配置时使用确定性提取 |
 | `LLM_SESSION_ID` | 自动生成 | 可选的进程级 `x-opencode-session` 默认值；蒸馏调用会用 `sean-<session_id>` 覆盖 |
 | `SEAN_ACTIVATION_MAINTENANCE_INTERVAL` | `1h` | Hebbian 学习 / 衰减 / trace 清理维护任务的间隔 |
-| `SEAN_RETENTION_INTERVAL` | `24h` | 保留清理任务间隔（审计归档/删除与运行事件日志清理） |
+| `SEAN_RETENTION_INTERVAL` | `24h` | 保留清理任务间隔（审计归档/删除、运行事件日志、调度任务历史与 `scheduler_run` 清理） |
 | `SEAN_EXPIRE_INTERVAL` | `1h` | 到期任务间隔（生成到期复核单，并将已过 `valid_to` 的条目转为 `expired`） |
 | `MVP_CONFIG_SEED` | 随机 | 兼容旧配置保留；v1.0.0 起首次初始化使用固定默认值，不再依赖该 seed |
 | `SEAN_BOOTSTRAP_KEY` | 自动生成 | 可选的固定初始管理员 Key；否则写入 `bootstrap_admin_key.txt` |
-| `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | 每个定时任务的最大尝试次数 |
+| `SEAN_SCHEDULER_MAX_ATTEMPTS` | `5` | 任务最大尝试次数；对周期任务是“每周期内重试上限”（耗尽后保活并排到下一周期，写 `scheduler_periodic_failed` 审计/告警），一次性任务耗尽后仍为 `failed` 终态 |
 | `SEAN_SCHEDULER_BASE_BACKOFF` | `1s` | 首次重试退避 |
 | `SEAN_SCHEDULER_MAX_BACKOFF` | `1m` | 重试退避上限 |
 | `SEAN_SCHEDULER_SCAN_INTERVAL` | `1s` | 队列扫描间隔 |
-| `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | `running` 超过此时间的任务将被重新入队 |
+| `SEAN_SCHEDULER_STALE_RUNNING_AFTER` | `30s` | 任务租约 TTL：`Claim` 设置 `lease_until = now + TTL`，执行期间每 `TTL/3` 心跳续租；租约过期的 `running` 行会被重新入队（长任务不会因续租被误回收） |
+| `SEAN_RECONCILE_INTERVAL` | `5m` | 周期 `reconcile` 任务间隔（脏集增量索引对账；保留原环境变量语义） |
+| `SEAN_VECTOR_MAINTENANCE_INTERVAL` | 运维配置（默认 `1h`） | 可选：覆盖 `lance_maintenance` 周期任务间隔（Go duration，如 `1h`）；未设置时使用运维配置 `vector_maintenance_interval_hours` |
+| `SEAN_VECTOR_CLEANUP_OLDER_THAN` | `1h` | 可选的 LanceDB 版本保留窗口覆盖（整数秒或 Go duration；`0` 清理全部旧版本，仅用于离线维护）：设置后覆盖运维配置 `vector_version_retention_hours` 用于定时维护；Worker 也把它作为未显式指定窗口的 `/maintain` 请求与 `python -m sean_worker.maintain` 的默认值 |
+| `SEAN_LANCE_DELETE_UNVERIFIED` | 仅 embedded 单写者默认开启 | 显式设置 `true` / `false` 可覆盖默认的 `delete_unverified` 行为（`optimize(..., delete_unverified=True)` 仅应单写者启用）；默认仅 `SEAN_WORKER_MODE=embedded` 时启用，external / 多实例默认关闭 |
 | `SEAN_KEY_RATE_LIMIT_QPS` | `100` | 认证后 HTTP API 与 MCP 的按 API Key 令牌桶速率 |
 | `SEAN_KEY_RATE_LIMIT_BURST` | `200` | 按 API Key 令牌桶突发容量 |
 | `SEAN_KEY_MAX_CONCURRENT` | `32` | 按 API Key 最大并发请求数 |
@@ -782,11 +790,11 @@ Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型�
 
 **OpenCode Go 对话入口**：LLM API Base 应设为 `https://opencode.ai/inference/go/openai/v1`。OpenCode Go 要求对话请求携带 `x-opencode-session` 请求头，SEAN 会自动发送稳定的会话标识（蒸馏使用 SEAN 的 session，其余使用进程级 ID，可用 `LLM_SESSION_ID` 覆盖默认值），并带自己的 `User-Agent`。通用入口 `https://opencode.ai/inference/openai/v1` 按 OpenCode 余额计费，余额为空时返回 402。Go 的 Embedding 模型使用同一个 Go base URL，不需要该请求头。
 
-存储方式（`DB_BACKEND`、`SQLITE_PATH`、`POSTGRES_DSN`、`SEARCH_BACKEND`、`LANCEDB_PATH`）可在 **配置 → 存储配置** 中编辑，持久化到 `<SEAN_DATA_DIR>/storage_config.json`（在打开数据库前读取），下次启动时覆盖这些环境变量。存储配置修改后需重启生效；**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建检索索引。PostgreSQL DSN 只写不回显。
+存储方式（`DB_BACKEND`、`SQLITE_PATH`、`POSTGRES_DSN`、`SEARCH_BACKEND`、`LANCEDB_PATH`）可在 **配置 → 存储配置** 中编辑，持久化到 `<SEAN_DATA_DIR>/storage_config.json`（在打开数据库前读取），下次启动时覆盖这些环境变量。存储配置修改后需重启生效；**切换数据库后端不会自动迁移已有数据**；切换检索引擎或 LanceDB 路径后需重建检索索引。LanceDB 是派生索引，不在数据库备份中；备份恢复后也需执行 `sean maintenance index rebuild`（见[维护与恢复](#维护与恢复)）。PostgreSQL DSN 只写不回显。
 
 ### 数据保留
 
-定时 `retention` 任务（`SEAN_RETENTION_INTERVAL`，默认 `24h`）是唯一的按时间清理入口。它读取持久化的运维配置（`/api/config/operations`，管理台 **配置 → 可观测与运维**）；到期复核单读取治理配置中的 `expiry_review_days`。
+定时 `retention` 任务（`SEAN_RETENTION_INTERVAL`，默认 `24h`）是唯一的按龄清理入口：审计、运行事件日志、激活 trace、调度任务历史（一次性终态与 `scheduler_run`）与知识相关清理都在此读取持久化运维配置（`/api/config/operations`，管理台 **配置 → 可观测与运维**）后执行；到期复核单读取治理配置中的 `expiry_review_days`。备份裁剪仍由备份任务与配置保存触发（不进入 `retention`）；`index_reconcile` 每轮审计与告警评估按 `alert_eval_seconds` 每次评估写审计的行为保持不变。
 
 | 数据 | 表 | 默认 | 规则 / 配置 |
 | ---- | -- | ---- | ----------- |
@@ -795,10 +803,108 @@ Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型�
 | 激活 trace | `activation_trace` | 固定 7 天 | 写入 trace 时机会式清理，并由激活维护任务清理；不受 `log_retention_days` 控制。 |
 | 轮次结论 | `turn_conclusion` | 保留 | 摘要/元数据保留；原始内容在蒸馏成功后清空（`ClearTurnConclusionContent`），不按时间删除。 |
 | 知识谱系 | `knowledge`、`knowledge_version`、`knowledge_version_chunk`、`knowledge_chunk`、`evidence`、Wiki 历史 | 直到显式删除 | 保留清理不会删除知识谱系；显式 `DeleteKnowledge`（管理端删除）会清理版本/分块快照/证据/激活图/冲突/分类/Wiki 读模型与草稿、相关反馈、Wiki 页面与无引用的源文件；`DELETE /api/admin/sessions/{session_id}` 按会话擦除知识与会话工件。 |
+| 知识分块与版本快照 | `knowledge_chunk`、`knowledge_version_chunk` | 随知识存续，直到显式删除 | 两表新增 `embedding_model` / `embedding_dim`，用于按行判断模型/维度是否一致并支持 `--reembed` 断点续跑；`knowledge_version_chunk` 继续保存 embedding 快照（R-04 的 active 回滚不依赖 embedding 服务）。不按时间清理。 |
+| 索引状态 | `knowledge_index_state` | 随知识存续 | 每条知识一行（`dirty`、`revision`、`indexed_fingerprint`、`embedding_model`/`embedding_dim`、错误与重试信息）；知识/分块写入在同一事务内失效置脏，索引成功后 CAS 清脏。显式擦除先删索引、成功后删状态行；索引删除失败时状态行保留为孤儿，由 reconcile 重试。只含 ID/哈希/错误，不含正文。 |
+| 调度任务 | `scheduler_job` | 周期任务每类 1 行；一次性终态按 `scheduler_retention_days`（默认 7，范围 1–365）清理 | 周期任务（9 类 + `lance_maintenance`）是固定 ID 单例 `periodic:<job_type>`，只在 `pending`/`running` 间流转，不保留逐次 `done`/`failed`；一次性任务（`source_import`、`distillation` 等）保留随机 ID 与 `done`/`failed` 终态，超过 `scheduler_retention_days` 后由 `RunRetention` 删除。旧库的重复周期链在升级后首次启动时自动合并、历史行分批清理（升级前先停旧实例；可选 `sean maintenance db prune-jobs` 预清理），见[调度与任务历史](#调度与任务历史)。 |
+| 逐次运行历史 | `scheduler_run` | `scheduler_run_retention_days`（默认 7，范围 1–365） | 记录周期与一次性任务的每次运行元数据（`job_type`、`kind`、开始/结束时间、状态、`attempt`、错误、耗时），不含 payload/结果；由 `scheduler_run_history_enabled`（默认 true）控制是否写入，可在 WebUI 关闭；`RunRetention` 按 `scheduler_run_retention_days` 清理；监控页展示最近运行记录。它是运行历史，不替代审计。 |
+| LanceDB 索引 | `<SEAN_DATA_DIR>/lancedb` | `vector_version_retention_hours`（默认 1）与维护间隔 | 派生索引（版本、fragment、FTS 与标量索引），**不进入数据库备份**，可由 DB 向量重建。`lance_maintenance` 每 `vector_maintenance_interval_hours`（默认 1 小时）调用 `/maintain` 清理，保留最近 `vector_version_retention_hours` 的版本；ANN 默认关闭。首次大清理走离线维护窗口（见[向量索引生命周期（LanceDB）](#向量索引生命周期lancedb)）。 |
 | 决策单 | `decision_ticket` | 直到知识被删除 | 到期任务为 `valid_to` 落在 `expiry_review_days`（默认 7；`0` 关闭）内的 active/provisional 条目各生成一张 open 的 `expiry_review` 复核单；已有 open 工单的条目不重复生成。超过 `valid_to` 的条目转为 `expired`。 |
-| 备份 | `<SEAN_DATA_DIR>/backups` | `backup_keep` 份快照 | `backup_interval_hours` / `backup_keep` 由备份任务与清理逻辑负责；保留清理不会触碰备份文件。 |
+| 备份 | `<SEAN_DATA_DIR>/backups` | `backup_keep`（默认 7，建议 3–7）与 `backup_max_total_mb`（默认 0 = 不限；范围 0 或 64–102400） | 手动与定时备份走同一路径，写入 `sean-YYYYMMDDTHHMMSSZ.db.gz`（兼容识别并恢复旧 `sean-*.db`）。每次成功备份后与每次保存运维配置后裁剪：始终保留最新一份，从最旧开始删除超出 `backup_keep` 份或（`backup_max_total_mb > 0` 且总大小超上限）的归档；旧持久化值（如 `backup_keep=14`）不会被静默覆盖。只匹配 `sean-<时间戳>.db(.gz)`，不碰 `pre-v*` 等升级锚点；`retention` 不触碰备份文件。 |
 
-除按龄清理外，显式擦除入口：`DELETE /api/admin/knowledge/{id}`（管理员发布权限）执行完整知识擦除；`DELETE /api/admin/sessions/{session_id}`（管理员维护权限）擦除会话知识与会话工件；二者均写审计。
+除按龄清理外，显式擦除入口：`DELETE /api/admin/knowledge/{id}`（管理员发布权限）执行完整知识擦除；`DELETE /api/admin/sessions/{session_id}`（管理员维护权限）擦除会话知识与会话工件；二者均写审计。擦除成功后会清理对应 `knowledge_index_state` 行；索引删除失败时保留状态行供 reconcile 重试。
+
+### 调度与任务历史
+
+周期任务（`reconcile`、`promote_observations`、`activation_maintenance`、`retention`、`expire_knowledge`、`wiki_reconcile`、`backup`、`alert_eval`、`wiki_maintenance` 与 `lance_maintenance`）按固定 ID `periodic:<job_type>` 单行运行（`kind=periodic`）：成功后把同一行改回 `pending` 并设置 `next_run_at = now + interval`，每次运行重新读取间隔（支持热更新）；错过多个周期只补跑一次。
+
+- **重试语义**：`SEAN_SCHEDULER_MAX_ATTEMPTS` 对周期任务是“每周期内最大尝试次数”。未耗尽时按既有退避重排；耗尽后任务不会终止，而是记录 `last_error`、重置 `attempt`、排到下一周期，并写 `scheduler_periodic_failed` 审计与告警（panic 同样恢复并保活）。一次性任务仍保持 `failed` 终态。
+- **租约与心跳**：`Claim` 生成 `run_token` 并设置 `lease_until = now + TTL`，TTL 复用 `SEAN_SCHEDULER_STALE_RUNNING_AFTER`（默认 `30s`）；执行期间每 `TTL/3` 续租，完成 / 失败 / 重排都以 `id + run_token + status='running'` 做 CAS，旧 token 的迟到写被拒绝。陈旧回收只按 `lease_until IS NULL OR lease_until <= now` 判断，长任务（大备份、对账）不会因心跳续租被误回收。
+- **逐次运行历史（`scheduler_run`）**：每次运行记录元数据（见[数据保留](#数据保留)），由 `scheduler_run_history_enabled`（默认 true）控制是否写入；关闭后不再新增，保留期由 `scheduler_run_retention_days`（默认 7，范围 1–365）控制。`scheduler_job` 只保留队列状态，监控页展示最近运行记录。
+- **升级与旧库合并**：启动时 `ConsolidateLegacyPeriodic` 幂等、分批执行——每类周期任务合并为一条规范行（`next_run_at` 取旧 pending 的最早值），清理旧随机 ID 行与超过保留期的一次性终态行，写 `scheduler_legacy_cleanup` 审计，随后再创建周期任务部分唯一索引（`sean-migrate` 复制后执行同样的合并与建约束步骤）。**升级前必须停止旧 SEAN 实例**：旧二进制仍会每次 enqueue 新链；若检测到非本进程的 running 行，迁移会中止并提示先停旧实例。清理大量历史行产生的空闲页不在启动事务里回收，由 `sean maintenance db vacuum` 在维护窗口执行；若升级窗口不宜在启动时清理，可先运行 `sean maintenance db prune-jobs`。
+- **`sean-migrate`**：表清单同步新增 `knowledge_index_state` 与 `scheduler_run`；`-check` 会比较合并后的行数，并可能补齐源 schema 的列。
+
+### 向量索引生命周期（LanceDB）
+
+SQLite / PostgreSQL 是向量真相，LanceDB 是**派生索引**：不进入数据库备份，可随时由 DB 中的 embedding 重建。
+
+- **单次提交写入**：`POST /index` 使用 `merge_insert('id')` 在一次提交内完成插入/更新（每个请求最多增加 1 个 version）。可选 `replace_knowledge_ids` 会在同一提交内删除这些知识未出现在本次写入中的旧 chunk；只有持有某知识完整 chunk 集合的路径（导入、reconcile、版本回滚）才传该字段，单 chunk 编辑/审批不传，避免误删同知识其他 chunk。带 `replace_knowledge_ids` 的批次成功后写 `index_replace` 审计（批次、知识 ID、chunk 数、移除数）。`/delete` 空列表直接返回、不写版本。进程内写锁串行化 upsert / delete / maintain，读不加锁；等锁超时返回 503，由 reconcile 重试。
+- **FTS 与标量索引**：FTS 使用 `exist_ok=True` 幂等创建，重启不会重写既有索引；索引版本或配置变化时显式重建，`/stats` 暴露 `fts_ready`。首次建立 `BTree(id)`、`Bitmap(knowledge_id)` 与可选 `Bitmap(acl_policy_id)` 标量索引，失败只告警不阻断启动。**ANN 向量索引本次不启用、默认关闭**（保持 flat 检索）；新建行在 FTS 刷新前由 flat 扫描兜底。
+- **维护接口与周期任务**：`POST /maintain` 在 worker 后台单飞执行 `optimize(cleanup_older_than=..., delete_unverified=..., compact=true)` 并立即返回 `202 {job_id}`；`GET /stats` 返回 `version`、`rows`、`deleted_rows`、`fragments`、`small_fragments`、`total_bytes`、`indices`、`fts_ready` 与 `last_maintenance{at, ok, error}`，Go 侧写入 `lance_stats` 供监控 / 告警 / gauge 使用（`/metrics` 抓取时不递归扫描目录）。周期任务 `lance_maintenance` 默认每 `vector_maintenance_interval_hours`（默认 1 小时）调用 `/maintain`，保留窗口取 `vector_version_retention_hours`（默认 1 小时），随后在 `vector_maintenance_wait_seconds`（默认 30 秒，范围 5–600）内轮询 `/stats`：等待内完成则记录结果（失败返回 error 供调度重试）；超时记为仍在运行、作业成功结束，下一周期继续检查并告警，不阻塞调度器。
+- **`delete_unverified` 边界**：`optimize(..., delete_unverified=True)` 会删除未被最新版本引用的文件，默认仅在 `SEAN_WORKER_MODE=embedded` 且单写者时启用；`external` / 多实例默认关闭，除非显式设置 `SEAN_LANCE_DELETE_UNVERIFIED=true`。清理持有写锁；首次大清理必须在停写窗口离线执行。
+- **离线清理**：`python -m sean_worker.maintain --data-dir <data> --older-than-seconds 0 --delete-unverified --compact`（`--stats` 只读打印 JSON）。生产常规维护不要使用 `cleanup_older_than=0`；离线全量清理用于首次回收百万级历史版本。验收：`_versions` 文件数回落到保留窗口内、`_indices` 孤儿目录减少、`data` fragment 合并、检索 smoke 通过。
+- **环境变量**：`SEAN_VECTOR_MAINTENANCE_INTERVAL`（可选，覆盖 `lance_maintenance` 间隔）、`SEAN_VECTOR_CLEANUP_OLDER_THAN`（worker 侧默认保留窗口，默认 `1h`）；`SEARCH_BACKEND=embedded` 时 `lance_maintenance` 与 `/maintain` 为可选接口 no-op。
+
+### Embedding 模型或维度变更
+
+Embedding 模型或维度与已有向量不一致时，新旧向量混用会静默产生错误检索结果，因此 SEAN 会进入显式的重建状态，而不是自动混写。
+
+- **状态与设置**：`index_meta`（JSON：`embedding_model`、`embedding_dim`、`schema_version`、`built_at`、`last_rebuild_at`）记录索引构建时的模型/维度；`knowledge_chunk` 与 `knowledge_version_chunk` 逐行保存 `embedding_model`/`embedding_dim`。首次升级到 v5 且无 `index_meta` 时，以当前生效配置初始化并回填 chunk 行（沿用当前服务已按该配置运行的假设）。
+- **`embedding_status`**：`ok | rebuild_required | rebuilding | failed`；配套 setting `embedding_rebuild_required`、`embedding_rebuild_progress`（`phase` 为 `db` 或 `baseline`，含 `done`、`total`、`started_at`、`error`）与 `embedding_rebuild_last_success_at`。在 **配置 → 模型配置** 保存不同的模型/维度时，先置 `embedding_rebuild_required`，无感重启后状态为 `rebuild_required`。启动时若 `index_meta` 或 chunk 行与当前生效 model/dim 不一致，也会进入 `rebuild_required`。
+- **重建期保护**：`rebuild_required` / `rebuilding` / `failed` 期间跳过自动 reconcile 与索引写入，**向量与混合检索 fail-closed**（返回明确错误，避免用新查询向量匹配旧索引）；FTS-only 降级可作可选开关、默认关闭。重建完成前检索不可用属于预期行为。
+- **WebUI 与 API**：管理端所有页面顶部显示**全局状态横幅**（`ok` 时隐藏；其余状态显示当前/目标 model+dim、进度/错误与操作指引）；监控页有**系统状态**卡片。`GET /api/admin/system-status` 是轻量只读接口（沿用管理端认证，只返回状态字段），`GET /api/admin/monitor` 的 `system.index` 返回同一组数据（`embedding_status`、当前/索引 model+dim、`last_rebuild_at`、`last_error`、`progress`、操作指引）。
+- **告警**：`embedding_rebuild_required`（P1，`rebuild_required`/`rebuilding` 且未恢复）与 `embedding_rebuild_failed`（P1，`failed` 且带错误）作为 `AlertEvent` 走现有 `RunAlertEvaluation` 的审计 `alert` + `alert_webhook_url` 投递链路，不新建通知渠道；重建完成写 `embedding_rebuild_completed` 并清除告警条件。`alert_eval_seconds` 与每次评估写审计的行为不变。
+- **重建命令（停服）**：`sean maintenance index rebuild [--reembed]`。
+  - 不带 `--reembed`：只重建索引（把 DB 向量视为与当前模型一致），用于备份恢复后、LanceDB 目录损坏或手工清理后；若检测到 DB 行 model/dim 与当前模型不一致，命令拒绝执行并提示加 `--reembed`。
+  - 带 `--reembed`：用于模型/维度变化或 `embedding_status=rebuild_required`。预检会先用目标 `model_config` 试 embed 一条文本，校验 provider 可用且维度匹配；随后分批（默认 64 行/批，可用 `--batch-size` 调整）重算 `knowledge_chunk` **与** `knowledge_version_chunk` 中 model/dim 不匹配或 embedding 为空的行，更新 BLOB 与两列并记录进度（`phase=db`）。失败置 `embedding_status=failed`、保留进度，重跑可跳过已更新行（版本快照也重算，因此回滚仍可用）。
+  - 索引重建：把 `data/lancedb` 原子重命名为 `lancedb.pre-rebuild-<UTC>` 保留供排查/回退，清空 `knowledge_index_state`，写入目标 `index_meta` 与 `embedding_status=rebuilding`（`phase=baseline_pending`），命令结束后提示启动 SEAN。
+  - 启动后基线：worker 以新维度创建空表、FTS 与标量索引；reconcile 基线批量索引全部 active 知识并清理 stale；成功后写 `index_meta.built_at`、`embedding_status=ok`、清除 `embedding_rebuild_required` 并写 `embedding_rebuild_completed` 审计；失败置 `failed`、记录错误并告警。
+  - 全程审计：`embedding_rebuild_required`、`embedding_rebuild_started`、`embedding_rebuild_completed`、`embedding_rebuild_failed`；不替代现有 `index_reconcile` 每轮审计。旧 `lancedb.pre-rebuild-*` 不会自动删除，确认新索引正常后可手工清理。
+- **备份恢复后**：数据库与备份只包含 DB；恢复后必须停服执行 `sean maintenance index rebuild` 重建 LanceDB（若恢复库的向量与当前模型/维度不一致则加 `--reembed`），再启动服务等待基线完成。`pre-rebuild-*` 与旧版本 `lancedb.old.*` 目录属于回滚锚点，不纳入自动清理。
+
+### 维护与恢复
+
+以下维护命令都在现有 `sean` 二进制内提供（`sean maintenance ...`），**不新增发布二进制或资产**；`sean -stdio`、`sean -version`、`sean-eval`、`sean-migrate` 用法不变。维护操作应在**停止 SEAN** 后执行：`VACUUM`、恢复、索引重建、`db prune-jobs` 与离线 LanceDB 清理都需要独占 / 停写窗口，其中 `vacuum` / `restore` / `rebuild` 会做停服 / 锁检查并提示先停服务；`legacy` 默认只做 dry-run，仅显式 `--yes` 才删除。`VACUUM` 与 LanceDB 大清理应安排在维护窗口，而不是在服务运行时进行。
+
+| 命令 | 作用 |
+| ---- | ---- |
+| `sean maintenance db vacuum` | SQLite：先 `PRAGMA wal_checkpoint(TRUNCATE)` 再 `VACUUM`；PostgreSQL：`VACUUM (ANALYZE)`。回收大量删除后的空闲页，显著缩小库文件。 |
+| `sean maintenance db prune-jobs` | 可选预清理：在启动新版本前合并 / 删除旧周期任务链并清理超期一次性终态行；启动时的自动合并仍是幂等兜底；写 `scheduler_legacy_cleanup` 审计。 |
+| `sean maintenance backup restore <file>` | 停服恢复 `.db` 或 `.db.gz` 备份：校验 gzip CRC 与 `PRAGMA quick_check`，当前库另存为 `sean.db.pre-restore-<UTC>`，清理 WAL/SHM 后替换。不触碰 LanceDB；恢复后执行 `sean maintenance index rebuild`。 |
+| `sean maintenance legacy --dry-run\|--yes` | 按白名单清理旧升级物（`pre-v*` 目录、`sean.exe.before-*`、`sean.db.before-*`、`lancedb.old.*`）。默认 dry-run；只有存在近期校验通过的备份时才允许 `--yes` 删除；写 `legacy_cleanup` 审计。 |
+| `sean maintenance index rebuild [--reembed]` | 重建派生 LanceDB 索引；`--reembed` 先重算 DB 向量与版本快照。见 [Embedding 模型或维度变更](#embedding-模型或维度变更)。 |
+| `python -m sean_worker.maintain --data-dir <data> --older-than-seconds 0 --delete-unverified --compact` | 离线 LanceDB 清理（停写窗口，首次全量回收）；`--stats` 只读打印 JSON。见[向量索引生命周期（LanceDB）](#向量索引生命周期lancedb)。 |
+
+**备份与恢复流程**
+
+- 手动备份（管理台 / `POST /api/admin/backup`）与定时备份统一走 `RunBackup`：互斥（并发请求返回 `409`）、gzip 压缩、记录 `backup_last_success_at`、审计原始/压缩大小与 sha256，并在成功后立即裁剪；返回的 `backup_path` 是 `.db.gz` 路径。旧 `.db` 备份继续被识别、裁剪与恢复。
+- 恢复步骤：停服 → `sean maintenance backup restore <file>` → `sean maintenance index rebuild`（模型/维度与恢复库不一致时加 `--reembed`）→ 启动服务并等待基线完成 → 用 `/ready` 与检索 smoke 验证。月度恢复演练继续执行：校验 gzip、SQLite integrity、行数以及最新备份 sha256。
+- 旧二进制回滚仅作临时止血：旧版本不能识别 / 裁剪 `.db.gz`（需手工解压并保留 `.db`），启动后还会重新产生重复周期链；schema v5 新增表/列可被旧代码忽略，但请尽快回到新版本。
+
+**升级一次性回收（摘要）**：升级前停止旧实例并复制 `sean.db`（含 WAL/SHM，必要时复制 `data/lancedb` 作为回滚锚点）→ 启动新版本完成 schema v5 与调度合并 → 维护窗口内停服执行 `sean maintenance db vacuum` 与离线 LanceDB 清理 → 确认新备份校验通过后 `sean maintenance legacy --dry-run` 再 `--yes` → 启动并执行一次手动备份确认份数 / 总量符合配置 → 验收（每类周期任务 pending=1、空闲 reconcile 不产生 `/index`、检索正常）。
+
+### 可观测与告警
+
+监控聚合（`GET /api/admin/monitor`）新增：
+
+- `storage` 块 — 数据库 / WAL 大小、备份份数 / 总大小 / 最近成功时间、按 `job_type` 的调度 pending 链数、`scheduler.recent_runs`、索引 dirty / stale 数量与 LanceDB version / fragments / size；
+- `system.index` 块 — embedding 重建状态、当前 / 索引 model+dim、`last_rebuild_at`、`last_error`、`progress` 与操作指引；
+- `scheduler.recent_runs` — 最近的逐次运行记录（按时间倒序，可按 `job_type` 过滤；`scheduler_run_history_enabled=false` 时无新增历史，仍显示队列状态）。
+
+`/metrics` 新增以下指标（`sean_retention_deleted_total` 为 counter，其余为 gauge）：
+
+| 指标 | 含义 |
+| ---- | ---- |
+| `sean_scheduler_job_rows{job_type,status}` | 各类型 / 状态任务行数 |
+| `sean_scheduler_pending_chains{job_type}` | 每类 pending 链数（周期任务应 ≤1） |
+| `sean_scheduler_terminal_rows` | 一次性终态任务历史总数 |
+| `sean_scheduler_runs_total{job_type,status}` | 逐次运行历史计数 |
+| `sean_db_size_bytes{file="db\|wal\|shm"}` | SQLite 文件 / WAL / SHM 大小 |
+| `sean_backup_count`、`sean_backup_size_bytes`、`sean_backup_last_success_timestamp_seconds` | 备份份数 / 总大小 / 最近成功时间 |
+| `sean_lancedb_versions`、`sean_lancedb_fragments`、`sean_lancedb_size_bytes` | LanceDB 版本数 / fragment / 目录大小（来自 `lance_stats`，不随抓取扫目录） |
+| `sean_index_dirty_count`、`sean_index_stale_count` | 待索引 / 待清理数量 |
+| `sean_retention_deleted_total{table}` | 各表累计清理行数 |
+| `sean_embedding_status`、`sean_embedding_rebuild_required`、`sean_embedding_rebuild_progress_percent` | embedding 重建状态（0=ok, 1=required, 2=rebuilding, 3=failed）、是否需要重建与进度 |
+
+告警规则（`EvaluateAlerts`，沿用现有评估周期 `alert_eval_seconds` 与每次评估写审计的行为，不做去重 / 降噪）：
+
+- `scheduler_duplicate_chains`（P1）— 任一周期任务 pending 链 >1，或出现部分唯一索引被绕过的迹象；
+- `scheduler_job_history`（P2）— 终态任务行超过阈值（如 50k），或存在超过保留期仍未清理的行；
+- `index_reconcile_backlog`（P2）— dirty + stale 超过阈值（如 100），或连续失败 / 超过 2×reconcile 间隔未成功；
+- `vector_maintenance_stale`（P2）— 最近成功维护时间超过 2×维护间隔，或 `last_maintenance.error` 非空；
+- `backup_total_exceeded`（P2）— 仅当 `backup_max_total_mb > 0` 时检查总大小超过上限，或份数超过 `backup_keep`（裁剪失败）；
+- `embedding_rebuild_required`（P1）/ `embedding_rebuild_failed`（P1）— 重建状态未恢复 / 失败，消息带当前与目标 model/dim、错误与操作指引，走现有 webhook + 审计链路；
+- `sqlite_freelist_high`（P2，可选）— freelist 占比 >25% 且 >64MB；
+- 保留现有 `backup_stale`（26h 判定）与 `queue_backlog`（阈值 500）；本次不改变告警阈值与 `alert_eval_seconds`，`index_reconcile` 仍每轮写一条审计。
 
 ### Python Worker
 
@@ -810,6 +916,7 @@ Go 服务在 embedded 模式下启动 `python -m sean_worker`，并传入 `SEAN_
 | `SEAN_WORKER_ADDR` | `127.0.0.1:8765` | FastAPI Worker 监听地址 |
 | `LANCEDB_PATH` | `<data>/lancedb` | LanceDB 目录 |
 | `EMBEDDING_DIM` | `64` | 向量维度（须与 Go 侧一致） |
+| `SEAN_VECTOR_CLEANUP_OLDER_THAN` | `1h` | `/maintain` 与 `python -m sean_worker.maintain` 的默认版本保留窗口（整数秒或 duration；`0` 仅用于离线全量清理） |
 
 `SEARCH_BACKEND=embedded` 保留纯 Go 的哈希 / BM25 路径，仅用于离线开发。生产使用 Docling/LanceDB Worker。
 
@@ -890,7 +997,7 @@ SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://
 
 ```text
 SEAN/
-├─ cmd/sean/                 入口：HTTP、MCP、stdio、Worker 生命周期
+├─ cmd/sean/                 入口：HTTP、MCP、stdio、Worker 生命周期、maintenance 维护子命令
 ├─ cmd/sean-eval/            SNN-V 离线评测与人工复核报告 CLI
 ├─ internal/
 │  ├─ api/                   HTTP 路由、MCP 端点、监控、指标
@@ -908,7 +1015,7 @@ SEAN/
 │  ├─ snneval/               SNN-V 评测指标、bootstrap 与报告
 │  └─ web/                   内嵌管理控制台（HTML / CSS / JS）
 ├─ python/
-│  ├─ sean_worker/           Docling + LanceDB Worker
+│  ├─ sean_worker/           Docling + LanceDB Worker（含 maintain 离线维护模块）
 │  └─ tests/                 Worker smoke/unit 测试与 fake Docling
 ├─ scripts/                  脱离进程的启停脚本 + Windows D 盘开发辅助脚本（环境、PostgreSQL）
 ├─ integrations/
@@ -948,13 +1055,14 @@ SEAN/
 - `search_code` 与 `analyze_change_impact` 延迟到 M2，M1 返回 `E3001`。
 - 自动质量门偏保守：必填字段、归属、证据真实性链、置信度、敏感信息模式、高风险主题与有效期。提案必须至少有一条可验证证据链（内部 chunk/来源文档或 turn digest）；仅自述/篡改/跨 ACL 证据保持 `provisional`。完整领域例外清单与自动回滚启发式仍在扩展。
 - v1.0.0 的告警通道为 webhook + 审计（不含邮件/短信）；应用日志文件轮转由部署方式配置。
+- 存储治理：SQLite / PostgreSQL 是向量真相，LanceDB 是派生索引（不进入数据库备份、可重建）；`knowledge_version_chunk` 仍保存 embedding 快照，非 searchable 分块不清空向量（C1/C2 本次不做）；ANN 向量索引默认关闭。旧二进制回滚仅作临时止血。
 - Wiki 回滚已有库、API 与 UI 入口。冲突检测、低置信度降权、检索时过期过滤、语义去重、按会话单飞/缺号回补均已实现（R-03 / R-09）。SNN 关联性打分始于 v1.0.2，v1.1.0 起默认权重 0.37（已有保存配置保持原值）。
 - 已实现 Hebbian 共现学习（`implicit_cooccur`，封顶 0.9，30 天衰减）、反馈学习（`feedback_cooccur`，默认关闭、从当前反馈幂等重算）、人工关联边与多页导入的 `structure` 结构边（相邻页 0.6，单页/嵌入式维持原单条知识行为）。Wiki 互链、Ontology 等其余显式边来源仍属后续。
 - SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补。SNN relatedness 权重默认 0.37。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
 - OSS 归档仅预留配置与接口，当前版本未真实对接 OSS，不会发起 OSS 网络请求；`oss` 模式下审计归档会明确失败且保留审计行。
-- R-08 已统一 LLM 预算记账（蒸馏、冲突裁决、Wiki-M、taxonomy；失败/重试按用量或估算计入、缓存命中不计 provider token），并支持每日调用上限与项目/知识域 token 上限；会话断路器覆盖蒸馏、`propose_knowledge` 与观察期晋升（有 session 时）。预算计数在多实例部署下非严格原子。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。R-11 在未传 `session_id` 时 fail-safe 仅返回 active 知识并标记 `degraded`。Wiki-M 已支持七类 Patch（Create/Update/Link/Correct/Conflict/Expire/Merge）、影响面分析、乐观锁与回滚；完整 run 级 API/Web 运维视图仍为简化实现。动态 `role_binding` 已接入运行时；HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。R-05/R-12 的备份恢复演练与 PostgreSQL 端到端实测仍暂缓。
+- R-08 已统一 LLM 预算记账（蒸馏、冲突裁决、Wiki-M、taxonomy；失败/重试按用量或估算计入、缓存命中不计 provider token），并支持每日调用上限与项目/知识域 token 上限；会话断路器覆盖蒸馏、`propose_knowledge` 与观察期晋升（有 session 时）。预算计数在多实例部署下非严格原子。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。R-11 在未传 `session_id` 时 fail-safe 仅返回 active 知识并标记 `degraded`。Wiki-M 已支持七类 Patch（Create/Update/Link/Correct/Conflict/Expire/Merge）、影响面分析、乐观锁与回滚；完整 run 级 API/Web 运维视图仍为简化实现。动态 `role_binding` 已接入运行时；HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。R-05/R-12 的 PostgreSQL 端到端实测仍暂缓；备份恢复流程见[维护与恢复](#维护与恢复)。
 
 <br/>
 

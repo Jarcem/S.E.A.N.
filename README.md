@@ -526,6 +526,8 @@ Project `.mcp.json`:
 }
 ```
 
+For tested Streamable HTTP MCP recipes for Cursor CLI and Cline CLI (key/ACL setup and verification steps), see [`docs/integrations/cursor-cline-mcp.md`](docs/integrations/cursor-cline-mcp.md).
+
 ### B. stdio (local child process)
 
 The MCP client launches `sean.exe -stdio` and talks JSON-RPC over stdio. It does not open an HTTP listener; it shares the same data directory and business database as the service. If the HTTP service is already running, reuse its worker with `SEAN_WORKER_MODE=external`.

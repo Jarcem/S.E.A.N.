@@ -14,6 +14,7 @@ SEAN — Spiking Emergence Associative Network — is an open-source shared memo
 ## Using SEAN
 
 - [Attach agents (MCP)](../README.md#attach-agents-mcp) — Streamable HTTP, stdio, and client recipes
+- [Cursor and Cline MCP setup](integrations/cursor-cline-mcp.md) — tested Streamable HTTP recipes for Cursor CLI and Cline CLI
 - [HTTP API](../README.md#http-api) — search, recall, turn conclusions, feedback, and admin endpoints
 - [Configuration](../README.md#configuration) — environment variables and runtime configuration
 - [Agent usage contract](../SEAN_AGENT_USAGE.md) — how agents are expected to search, propose, and give feedback

@@ -526,6 +526,8 @@ claude mcp add --transport http sean http://127.0.0.1:8000/mcp \
 }
 ```
 
+Cursor CLI 与 Cline CLI 的已实测 Streamable HTTP MCP 接入配方（含 Key/ACL 创建与验证步骤）见 [`docs/integrations/cursor-cline-mcp.zh-CN.md`](docs/integrations/cursor-cline-mcp.zh-CN.md)。
+
 ### B. stdio（本地子进程）
 
 MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式不开放 HTTP 监听；它与主线服务共享同一份数据目录和业务库。如果 HTTP 服务已运行，使用 `SEAN_WORKER_MODE=external` 复用它的 Worker。

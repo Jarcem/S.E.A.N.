@@ -14,6 +14,7 @@ SEAN（Spiking Emergence Associative Network）是面向 AI Agent 的开源共�
 ## 使用 SEAN
 
 - [Agent 接入（MCP）](../README.zh-CN.md#attach-agents-mcp)——Streamable HTTP、stdio 与各客户端配置
+- [Cursor 与 Cline MCP 接入](integrations/cursor-cline-mcp.zh-CN.md)——已实测的 Cursor CLI 与 Cline CLI Streamable HTTP 配方
 - [HTTP API](../README.zh-CN.md#http-api)——检索、召回、每轮结论、反馈与管理接口
 - [配置](../README.zh-CN.md#配置)——环境变量与运行期配置
 - [Agent 使用约定](../SEAN_AGENT_USAGE.md)——Agent 应如何检索、提交和反馈

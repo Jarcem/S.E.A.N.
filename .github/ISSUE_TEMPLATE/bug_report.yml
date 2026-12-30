@@ -1,0 +1,76 @@
+name: Bug report
+description: Something is broken or behaves differently from the documentation.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please remove API keys, tokens, personal data and internal hostnames from logs, configs and screenshots before posting.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect to happen instead?
+      placeholder: Describe the bug and the expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence of steps that reproduces the problem. Include commands or API/MCP calls when relevant.
+      placeholder: |
+        1. Start SEAN with ...
+        2. Create an API key ...
+        3. Call search_knowledge ...
+        4. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SEAN version
+      description: Output of `sean --version` or the release tag you installed.
+      placeholder: v1.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How are you running SEAN?
+      options:
+        - Docker Compose
+        - Prebuilt binary
+        - Local source build
+        - Other (describe below)
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Storage and search backend
+      options:
+        - SQLite + LanceDB (default)
+        - SQLite + embedded search
+        - PostgreSQL + LanceDB
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste the smallest useful excerpt. Redact secrets and private data.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and Discussions for the same problem.
+          required: true
+        - label: I removed secrets and private data from this report.
+          required: true
+        - label: I understand this is an early project and support is best-effort.
+          required: false

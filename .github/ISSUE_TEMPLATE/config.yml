@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and usage help
+    url: https://github.com/Jarcem/SEAN/discussions/categories/q-a
+    about: Ask questions, share what you tried, and get help from the community.
+  - name: Show your setup
+    url: https://github.com/Jarcem/SEAN/discussions/categories/show-and-tell
+    about: Share how you run SEAN, what works, and what did not.
+  - name: Status and limitations
+    url: https://github.com/Jarcem/SEAN/blob/main/docs/status.md
+    about: Read what works today and what is not available yet before filing an issue.
+  - name: Security policy
+    url: https://github.com/Jarcem/SEAN/blob/main/SECURITY.md
+    about: How to report a suspected vulnerability privately.

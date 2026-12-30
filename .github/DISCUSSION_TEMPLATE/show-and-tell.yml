@@ -1,0 +1,33 @@
+title: ""
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show how you run SEAN. Real setups, screenshots and honest failure notes help other teams decide whether it fits. Please remove secrets and private data.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: Which agents/clients, deployment mode, storage backend, and what you use SEAN to remember.
+      placeholder: e.g. Claude Code + Codex + DSH on one repo, Docker Compose, SQLite + LanceDB
+    validations:
+      required: true
+  - type: textarea
+    id: works
+    attributes:
+      label: What works well?
+      description: What changed in your workflow? Concrete before/after examples are gold.
+    validations:
+      required: true
+  - type: textarea
+    id: rough
+    attributes:
+      label: What is rough or missing?
+      description: Setup friction, missing integrations, behavior you had to work around.
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or links
+      description: Redact secrets, hostnames and private data. Links to blog posts or videos are welcome.
+

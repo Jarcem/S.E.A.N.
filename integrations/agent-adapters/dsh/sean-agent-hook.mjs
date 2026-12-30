@@ -7,8 +7,8 @@
 //   turn-start  POST /api/agent/wiki-hint with session_id/turn_id/platform and
 //               print the non-citable hint text (or hook JSON) for the prompt.
 //               The same call records the per-turn exposure in wiki_hint_event.
-//               Optionally reports the turn to SEAN_AGENT_TURN_PATH when the
-//               deployment exposes an agent-turn endpoint (none in this build).
+//               With SEAN_AGENT_TURN_PATH=/api/agent/turn (or --agent-turn-path)
+//               it also reports the per-turn denominator via POST /api/agent/turn.
 //   turn-end    Print an optional reminder to submit search_feedback for any
 //               search_id used in the turn. It never auto-submits feedback and
 //               never infers "unused".
@@ -24,7 +24,7 @@
 //
 // Env: SEAN_BASE_URL, SEAN_AGENT_KEY (never put the key in argv or files),
 //      SEAN_PROJECT_ID, SEAN_KNOWLEDGE_DOMAIN, SEAN_WIKI_HINT_LIMIT,
-//      SEAN_AGENT_TURN_PATH (optional explicit turn-reporting endpoint).
+//      SEAN_AGENT_TURN_PATH (set to /api/agent/turn for the coverage denominator).
 // Contract rules live in GET /api/agent/guide and SEAN_AGENT_USAGE.md.
 
 import { readFileSync } from "node:fs";
@@ -128,9 +128,9 @@ export async function postWikiHint({
   }
 }
 
-// Optional explicit turn report. This build records each turn-start wiki-hint
-// exposure in wiki_hint_event; set SEAN_AGENT_TURN_PATH only if your SEAN build
-// exposes a dedicated agent-turn endpoint. Always fail-open.
+// Optional turn report for the Wiki-Hint coverage denominator. wiki_hint_event
+// records the hinted side; set SEAN_AGENT_TURN_PATH=/api/agent/turn to also
+// record the turn itself. Always fail-open.
 export async function reportAgentTurn({ path, endpoint, apiKey, payload, timeoutMs = DEFAULTS.timeoutMs }) {
   if (!path || !apiKey) return false;
   const url = /^https?:\/\//i.test(path)
@@ -214,7 +214,7 @@ async function runTurnStart(event, options) {
     console.error("[sean-agent-hook] turn-start event has no session_id; skipping wiki-hint");
   }
 
-  // Optional explicit agent-turn report (opt-in; not present in every SEAN build).
+  // Optional agent-turn report for the coverage denominator (enabled by SEAN_AGENT_TURN_PATH).
   const agentTurnPath = firstString(options.agentTurnPath, env("SEAN_AGENT_TURN_PATH"));
   let agentTurnReported = false;
   if (agentTurnPath && sessionId) {

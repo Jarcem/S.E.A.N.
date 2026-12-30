@@ -18,7 +18,7 @@ from `SEAN_AGENT_KEY` (never pass it on argv or put it in `cordis.patch.yml`).
 
 | DSH turn event | SEAN call | Notes |
 |---|---|---|
-| turn start / first user message | `POST /api/agent/wiki-hint` with `{query, session_id, turn_id, platform: "dsh", project_id, knowledge_domain, limit}` | Default-on non-citable hints. The response `hint_id` / `hints` / `hint_text` is injected as prompt context; no body or evidence is returned. This call also records the per-turn exposure in `wiki_hint_event` (`session_id`, `turn_id`, `platform`). |
+| turn start / first user message | `POST /api/agent/wiki-hint` with `{query, session_id, turn_id, platform: "dsh", project_id, knowledge_domain, limit}`; optionally `POST /api/agent/turn` | Default-on non-citable hints. The response `hint_id` / `hints` / `hint_text` is injected as prompt context; no body or evidence is returned. `wiki-hint` records the per-turn exposure in `wiki_hint_event` (`session_id`, `turn_id`, `platform`); the optional turn report registers the denominator for `wiki_hint_turn_coverage`. |
 | model decides to search | MCP `search_knowledge` or `POST /api/agent/search` (same `session_id`) | Hints are not evidence; cite only `knowledge_id` returned here. |
 | turn end | existing `integrations/dsh-turn-hook` → `POST /api/events/turn-concluded`; reminder for `search_feedback` | Feedback reminder is optional and never auto-submits `unused` verdicts. |
 
@@ -65,14 +65,15 @@ context hook (e.g. `agent/pre-step` / system-prompt context). Use the same
 
 ## Agent-turn reporting example
 
-For this SEAN build, the turn-start `POST /api/agent/wiki-hint` call **is** the
-per-turn report: it records `session_id`, `turn_id` and `platform` in
-`wiki_hint_event`, which is the denominator for Wiki-Hint coverage metrics. No
-extra call is needed when you already call `wiki-hint`.
+Wiki-Hint coverage is computed as hinted turns / turns reported through
+`POST /api/agent/turn`. The turn-start `POST /api/agent/wiki-hint` call records
+the exposure in `wiki_hint_event` (the hinted side); it does **not** register the
+per-turn denominator. The dedicated agent-turn endpoint records one `agent_turn`
+row, needs `search` permission, accepts no prompt or message content, and is
+idempotent per `(session_id, turn_id)`.
 
-If your deployment exposes a dedicated agent-turn endpoint (for example a P0
-`agent_turn` reporter), opt in with `SEAN_AGENT_TURN_PATH` or
-`--agent-turn-path`; the helper will also send, fail-open:
+Set `SEAN_AGENT_TURN_PATH=/api/agent/turn` or `--agent-turn-path /api/agent/turn`
+to have the helper report each turn after `wiki-hint`, fail-open:
 
 ```http
 POST $SEAN_BASE_URL$SEAN_AGENT_TURN_PATH
@@ -88,7 +89,7 @@ Content-Type: application/json
 }
 ```
 
-Leave `SEAN_AGENT_TURN_PATH` unset when the endpoint does not exist; the helper
+Leave `SEAN_AGENT_TURN_PATH` unset to skip denominator reporting; the helper
 treats reporting as optional and never fails the hook.
 
 ## Turn-end feedback reminder
@@ -143,7 +144,8 @@ echo '{"searched":true,"search_ids":["srch_demo"]}' \
   contract v1; DSH's internal event/hook API may differ across versions.
 - Hooks are fail-open by design: no hints or reminders on network errors, and
   they never block the prompt.
-- No `agent_turn` endpoint is added here; per-turn reporting relies on the
-  existing `wiki_hint_event` / `turn-concluded` paths.
+- `POST /api/agent/turn` exists in this SEAN build, but the helper only calls it
+  when `SEAN_AGENT_TURN_PATH=/api/agent/turn` or `--agent-turn-path` is set;
+  without it, `wiki_hint_turn_coverage` has no reported turns to divide by.
 - Never put `SEAN_AGENT_KEY` in `cordis.patch.yml`, hook args, or committed
   files; use the environment. A key leaks only if you paste it into a file or log.

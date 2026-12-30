@@ -12,11 +12,11 @@ Issues 1–5 are scoped to be doable without deep knowledge of SEAN internals. E
 
 ### Background
 
-SEAN exposes MCP over Streamable HTTP at `/mcp` and supports a local `-stdio` mode. The repository currently has tested recipes for Claude Code, Codex and DeepSeek Harness (DSH). People keep asking how to connect other MCP-speaking clients, but we have not verified them.
+SEAN exposes MCP over Streamable HTTP at `/mcp` and supports a local `-stdio` mode. The README currently has tested MCP setup recipes for Claude Code, Codex and DeepSeek Harness (DSH). v1.3.0 added turn-end capture hooks for many more agent tools (including Cursor and Cline), but those are capture hooks — not MCP client setup recipes. People keep asking how to connect other MCP-speaking clients as MCP servers; we have not verified those.
 
 ### What to do
 
-- Test **one or both** of Cursor and Cline against a local SEAN instance over `http://<host>:8000/mcp` (Streamable HTTP).
+- Test **one or both** of Cursor and Cline as MCP clients against a local SEAN instance over `http://<host>:8000/mcp` (Streamable HTTP). Do not confuse this with the turn-end capture hooks in `integrations/agent-turn-hook/` — this issue is about connecting the client to SEAN's MCP server.
 - Add a short recipe under `docs/integrations/` with:
   - the client config snippet (redacted),
   - how to create an `rd-agent` key, an ACL policy and scopes (`search`, `read`, `propose`),

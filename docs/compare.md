@@ -44,7 +44,7 @@ This list is not exhaustive, not a ranking and not an endorsement. Descriptions 
 - It is **not an agent framework or workflow suite**; it sits next to any MCP-speaking agent.
 - It is **not a code-intelligence tool** today. `search_code` and `analyze_change_impact` are declared for M2 and currently return `E3001`.
 - It is **not a hosted SaaS** today; you run it on your own infrastructure.
-- It is **not a distributed cluster**; v1.2.0 is a single application container with embedded storage and a local Python worker.
+- It is **not a distributed cluster**; v1.3.0 is a single application container with embedded storage and a local Python worker.
 - It is **not a general-purpose temporal graph query engine**; its conflict, claim and association structures serve memory retrieval and publication governance.
 
 ## Where SEAN is weaker today

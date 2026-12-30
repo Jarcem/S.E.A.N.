@@ -22,7 +22,7 @@ SEAN — Spiking Emergence Associative Network — is an open-source shared memo
 
 ## Project
 
-- [Changelog](../CHANGELOG.md) · [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) · [Roadmap](../README.md#roadmap)
+- [Changelog](../CHANGELOG.md) · [v1.3.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.3.0) · [Roadmap](../README.md#roadmap)
 - [Contributing](../README.md#contributing) · [Commercial licensing](../COMMERCIAL.md)
 
 ## 中文文档
@@ -34,4 +34,4 @@ SEAN — Spiking Emergence Associative Network — is an open-source shared memo
 
 ---
 
-*Last reviewed: 2026-12-30 · applies to v1.2.0*
+*Last reviewed: 2026-12-30 · applies to v1.3.0*

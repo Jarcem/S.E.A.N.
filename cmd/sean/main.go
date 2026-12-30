@@ -37,6 +37,15 @@ func main() {
 }
 
 func run() error {
+	// Offline maintenance subcommands reuse the same binary (design §13.1):
+	// `sean maintenance db vacuum|backup restore|legacy|index rebuild ...`.
+	// Handle them before flag.Parse so their own flags are parsed by the
+	// maintenance dispatcher and the server flags stay unchanged.
+	if len(os.Args) > 1 && os.Args[1] == "maintenance" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runMaintenance(ctx, os.Args[2:])
+	}
 	stdio := flag.Bool("stdio", false, "run as an MCP stdio server (requires SEAN_API_KEY)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()

@@ -40,8 +40,11 @@ type Service struct {
 	breakerMu sync.Mutex
 	// budgetMu serialises R-08 unified LLM budget records (settings JSON and
 	// token counters); cacheMu guards the opt-in in-process response cache.
-	budgetMu    sync.Mutex
-	cacheMu     sync.Mutex
+	budgetMu sync.Mutex
+	cacheMu  sync.Mutex
+	// backupMu serialises manual/scheduled backups and backup pruning so only
+	// one backup or retention pass touches data/backups at a time.
+	backupMu    sync.Mutex
 	llmCache    *llmResponseCache
 	llmCacheTTL time.Duration
 	Metrics     metrics.Collector

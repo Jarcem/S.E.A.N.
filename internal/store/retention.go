@@ -1,9 +1,12 @@
 package store
 
 import (
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,4 +218,111 @@ func (s *Store) BackupSQLite(ctx context.Context, dest string) error {
 	escaped := strings.ReplaceAll(dest, "'", "''")
 	_, err := s.exec(ctx, "VACUUM INTO '"+escaped+"'")
 	return err
+}
+
+// BackupSQLiteInfo describes a gzip-compressed SQLite backup written by
+// BackupSQLiteGzip. Sizes are raw file byte counts; SHA256 is the hex digest of
+// the final .db.gz archive, which is what audit records and restore drills
+// verify.
+type BackupSQLiteInfo struct {
+	OriginalBytes   int64
+	CompressedBytes int64
+	SHA256          string
+}
+
+// BackupSQLiteGzip writes a consistent, gzip-compressed snapshot of the SQLite
+// database to destGz. It stages VACUUM INTO and gzip output in a temporary
+// directory beside destGz, syncs the compressed file and atomically renames it
+// into place. On failure the staging directory and any partial output are
+// removed, so destGz is never left as a half-written archive (R-12 backup).
+func (s *Store) BackupSQLiteGzip(ctx context.Context, destGz string) (BackupSQLiteInfo, error) {
+	var info BackupSQLiteInfo
+	if s.Backend != "sqlite" {
+		return info, fmt.Errorf("backup only supports the sqlite backend, got %s", s.Backend)
+	}
+	dest := filepath.Clean(destGz)
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return info, fmt.Errorf("prepare backup directory: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp(dir, ".sean-backup-*")
+	if err != nil {
+		return info, fmt.Errorf("create backup staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	tmpDB := filepath.Join(tmpDir, "snapshot.db")
+	escaped := strings.ReplaceAll(tmpDB, "'", "''")
+	if _, err := s.exec(ctx, "VACUUM INTO '"+escaped+"'"); err != nil {
+		return info, fmt.Errorf("vacuum sqlite snapshot: %w", err)
+	}
+	dbInfo, err := os.Stat(tmpDB)
+	if err != nil {
+		return info, fmt.Errorf("stat sqlite snapshot: %w", err)
+	}
+	info.OriginalBytes = dbInfo.Size()
+
+	tmpGzPath := filepath.Join(tmpDir, "snapshot.db.gz")
+	outFile, err := os.OpenFile(tmpGzPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return info, fmt.Errorf("create compressed backup: %w", err)
+	}
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = outFile.Close()
+			_ = os.Remove(tmpGzPath)
+		}
+	}()
+
+	// BestSpeed keeps backup latency close to an uncompressed VACUUM while
+	// still shrinking the SQLite page stream substantially. Hash the final
+	// compressed bytes (not the source snapshot) so the audit digest matches
+	// the published .db.gz file.
+	hasher := sha256.New()
+	zw, err := gzip.NewWriterLevel(io.MultiWriter(outFile, hasher), gzip.BestSpeed)
+	if err != nil {
+		return info, fmt.Errorf("start gzip stream: %w", err)
+	}
+	src, err := os.Open(tmpDB)
+	if err != nil {
+		_ = zw.Close()
+		return info, fmt.Errorf("open sqlite snapshot: %w", err)
+	}
+	_, copyErr := io.Copy(zw, src)
+	closeSrcErr := src.Close()
+	closeGzErr := zw.Close()
+	if copyErr != nil {
+		return info, fmt.Errorf("compress sqlite snapshot: %w", copyErr)
+	}
+	if closeSrcErr != nil {
+		return info, fmt.Errorf("close sqlite snapshot: %w", closeSrcErr)
+	}
+	if closeGzErr != nil {
+		return info, fmt.Errorf("finalize gzip backup: %w", closeGzErr)
+	}
+	if err := outFile.Sync(); err != nil {
+		return info, fmt.Errorf("fsync compressed backup: %w", err)
+	}
+	if err := outFile.Close(); err != nil {
+		return info, fmt.Errorf("close compressed backup: %w", err)
+	}
+	cleanupTmp = false
+
+	gzInfo, err := os.Stat(tmpGzPath)
+	if err != nil {
+		return info, fmt.Errorf("stat compressed backup: %w", err)
+	}
+	info.CompressedBytes = gzInfo.Size()
+	info.SHA256 = fmt.Sprintf("%x", hasher.Sum(nil))
+
+	if err := os.Rename(tmpGzPath, dest); err != nil {
+		_ = os.Remove(tmpGzPath)
+		return info, fmt.Errorf("commit compressed backup: %w", err)
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return info, nil
 }

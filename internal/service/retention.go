@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/Jarcem/SEAN/internal/archive"
@@ -234,19 +233,8 @@ func (s *Service) createExpiryReviewTickets(ctx context.Context, now time.Time, 
 }
 
 // BackupSQLite snapshots the SQLite database into data/backups and returns the
-// absolute path of the snapshot (R-12).
+// absolute path of the snapshot (R-12). It is kept for tests and legacy callers
+// and delegates to the unified backup entry point (compressed .db.gz output).
 func (s *Service) BackupSQLite(ctx context.Context) (string, error) {
-	if s.Cfg.DBBackend != "sqlite" {
-		return "", errors.New("backup only supports the sqlite backend")
-	}
-	dir := filepath.Join(s.Cfg.DataDir, "backups")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	dest := filepath.Join(dir, "sean-"+time.Now().UTC().Format("20060102T150405Z")+".db")
-	if err := s.St.BackupSQLite(ctx, dest); err != nil {
-		return "", err
-	}
-	_ = s.audit(ctx, "system", "backup", "database", dest, "", "allow", "")
-	return dest, nil
+	return s.RunBackup(ctx, "system")
 }

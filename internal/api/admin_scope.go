@@ -28,11 +28,12 @@ import (
 //   - Knowledge-facing admin reads (monitor overview, review ticket list,
 //     conflict list, wiki nodes/drafts, classification lookup, activation
 //     traces and activation weight export): knowledge/* + read.
-//   - Knowledge mutations (knowledge correct/edit/delete, wiki
-//     edit/rollback/apply, classification correction and replan):
+//   - Knowledge mutations (knowledge correct/edit/delete/version-rollback,
+//     wiki edit/rollback/apply, classification correction and replan):
 //     knowledge/* + publish. Classification replan is treated as publish,
 //     not propose, because the service applies the new project/domain to
-//     stored knowledge immediately.
+//     stored knowledge immediately. Knowledge version history reads
+//     (/api/admin/knowledge/{id}/versions) require knowledge/* + read.
 //   - Review decisions (ticket approve/reject, conflict resolve):
 //     knowledge/* + approve.
 //   - Operational maintenance (backup, wiki reconcile, activation weight

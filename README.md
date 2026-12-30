@@ -664,6 +664,8 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | GET | `/api/knowledge/{id}` | Knowledge detail with chunks and evidence |
 | POST | `/api/knowledge` | Submit a knowledge candidate |
 | POST | `/api/knowledge/{id}` | Correct a knowledge item (admin; new version) |
+| GET | `/api/admin/knowledge/{id}/versions` | List the recorded knowledge version chain (admin read) |
+| POST | `/api/admin/knowledge/{id}/rollback` | Roll back knowledge to a recorded version (`{"version": N}`; restores title/summary/status/chunks, syncs index + Wiki; audited) |
 | GET | `/api/config/mvp` | Seeded MVP parameters: weights, thresholds, windows, quota |
 | POST | `/api/config/mvp` | Update MVP parameters (admin; versioned + audited) |
 | GET | `/api/config/activation` | Activation settings for a scope |
@@ -824,6 +826,9 @@ A vector database returns chunks. SEAN adds identity, ACL prefiltering, evidence
 A candidate must pass the automatic quality gate (fields, owner, verifiable evidence chain, confidence, secrets, high-risk topics, expiry). Depending on the observation window, it becomes `observed` first and is promoted to `active` later. Anything uncertain becomes a review ticket instead. Failed auto-publish attempts can trip the global circuit breaker, and repeated conflict/duplicate outcomes in one session can open that session's auto-publish breaker (applied to distillation, `propose_knowledge` and observation promotion when a session is available), holding later publishable candidates as `provisional` for review.
 
 `propose_knowledge` never fabricates evidence: the server verifies caller evidence against an internal chunk/source document or turn digest, and self-attested or mismatched evidence stays `provisional` for review. Caller-supplied `confidence` is capped at the server publish threshold and cannot bypass evidence verification.
+
+**How does knowledge version rollback work?**
+Every saved version stores a chunk snapshot (`knowledge_version_chunk`) in the same transaction as its `knowledge_version` row. `POST /api/admin/knowledge/{id}/rollback` with `{"version": N}` restores the target version's title, summary, status, version number and chunks; original chunk ids are kept so evidence links stay valid. An `active` target is re-indexed and republished to the LLM-Wiki, while any other target is removed from the search index. Version status `published` maps to `active`, and `rejected`/`expired` versions restore as `provisional`. Rollback does **not** restore `project_id`, `knowledge_domain`, `valid_to` or `confidence` (the version table does not record them), and versions newer than the target are trimmed so the chain stays contiguous; each rollback writes a `knowledge_version_rollback` audit event with the from/to versions. Legacy versions without a chunk snapshot fall back to restoring metadata and rebuilding chunk 0 from the restored summary (re-embedded) while keeping the other current chunks.
 
 **What happens without an LLM or embedding provider?**
 Distillation falls back to deterministic extraction, and embeddings fall back to a development hash embedder. This keeps tests and local demos working; configure `LLM_API_BASE` / `EMBEDDING_API_BASE` for semantic quality.

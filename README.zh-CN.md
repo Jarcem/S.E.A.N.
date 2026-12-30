@@ -664,6 +664,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET | `/api/knowledge/{id}` | 知识详情，含分块与证据 |
 | POST | `/api/knowledge` | 提交知识候选 |
 | POST | `/api/knowledge/{id}` | 纠错知识（管理员；生成新版本） |
+| GET | `/api/admin/knowledge/{id}/versions` | 列出知识版本链（管理员只读） |
+| POST | `/api/admin/knowledge/{id}/rollback` | 回滚知识到指定版本（`{"version": N}`；恢复标题/摘要/状态/分块并同步索引与 Wiki；写审计） |
 | GET | `/api/config/mvp` | 由 seed 生成的 MVP 参数：权重、阈值、窗口、配额 |
 | POST | `/api/config/mvp` | 更新 MVP 参数（管理员；版本递增并审计） |
 | GET | `/api/config/activation` | 查询指定 scope 的激活配置 |
@@ -824,6 +826,9 @@ SEAN_AGENT_KEY=<AGENT_KEY> integrations/agent-adapters/check_contract.sh http://
 候选必须通过自动质量门（字段、归属、可验证证据链、置信度、敏感信息、高风险主题、有效期）。根据观察期设置，它可能先成为 `observed`，之后晋升为 `active`；不确定的内容会进入复核工单。自动发布失败可能触发全局熔断；同一 session 反复出现冲突 / 重复命中会触发该 session 的自动发布断路器（蒸馏、`propose_knowledge` 与观察期晋升在有 session 时均适用），使后续本应发布的候选保持 `provisional` 转人工复核。
 
 `propose_knowledge` 不会为候选补造证据：服务端会验证调用方证据是否命中内部 chunk/来源文档或 turn digest，仅自述或伪造的证据会停留在 `provisional` 并进入复核。调用方自报的 `confidence` 会被限制在服务端发布阈值以内，且不能绕过证据验证。
+
+**知识版本回滚是怎样工作的？**
+每次保存版本时，都会在写入 `knowledge_version` 行的同一事务中保存分块快照（`knowledge_version_chunk`）。`POST /api/admin/knowledge/{id}/rollback`（body `{"version": N}`）恢复目标版本的标题、摘要、状态、版本号与分块，并保留原分块 ID 使证据关联仍然有效。目标状态为 `active` 时重新建立索引并重新发布 LLM-Wiki，其他状态则从检索索引中移除。版本状态 `published` 映射为 `active`，`rejected`/`expired` 恢复为 `provisional`。回滚**不会**恢复 `project_id`、`knowledge_domain`、`valid_to` 与 `confidence`（版本表未记录这些字段）；高于目标版本的版本会从版本链裁剪以保持连续；每次回滚写入带 from/to 版本的 `knowledge_version_rollback` 审计。没有分块快照的旧版本会回退为恢复元数据并用恢复后的摘要重建 chunk 0（重新计算 embedding），其余当前分块保持不变。
 
 **没有 LLM 或 Embedding 提供方会怎样？**
 提炼回退到确定性提取，Embedding 回退到开发用哈希嵌入。这样测试和本地演示仍可运行；要获得语义质量，请配置 `LLM_API_BASE` / `EMBEDDING_API_BASE`。

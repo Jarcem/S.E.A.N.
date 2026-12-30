@@ -135,14 +135,27 @@ func (s *Store) ListKnowledgeVersions(ctx context.Context, knowledgeID string) (
 	return out, rows.Err()
 }
 
-// RestoreKnowledgeVersion puts a knowledge item, its first chunk and its
-// version chain back to an earlier snapshot. It is used for both publish
-// compensation (restore the pre-edit state) and patch rollback (restore the
-// recorded before_knowledge_version). Versions newer than the restored version
-// are removed so the chain stays contiguous and a later edit cannot collide on
-// UNIQUE(knowledge_id, version). title/summary/project/domain/valid_to/
-// confidence/status/version/updated_at are restored; the chunk is restored only
-// when non-nil (nil keeps chunk rows untouched, matching chunkless knowledge).
+// RestoreKnowledgeVersion puts a knowledge item, its chunks and its version
+// chain back to an earlier snapshot. It is used for publish compensation
+// (restore the pre-edit state), patch rollback (restore the recorded
+// before_knowledge_version), merge rollback and explicit version rollback.
+// Versions newer than the restored version are removed together with their
+// chunk snapshots so the chain stays contiguous and a later edit cannot
+// collide on UNIQUE(knowledge_id, version).
+//
+// title/summary/project/domain/valid_to/confidence/status/version/updated_at
+// are restored. Chunk restoration is snapshot-aware:
+//   - When knowledge_version_chunk rows exist for (k.ID, k.Version), every
+//     current chunk is replaced with the snapshot rows. Original chunk ids are
+//     reused so evidence links stay valid, and page/source/hash/embedding are
+//     restored from the snapshot. Restored chunks take the knowledge item's
+//     current ACL (ACL ownership is not versioned; the snapshot keeps the
+//     historical ACL for audit only).
+//   - Legacy versions without snapshot rows keep the old behavior: the single
+//     chunk argument, when non-nil, is updated in place (chunk 0 rebuilt by the
+//     caller from the restored summary). When the knowledge has no chunk rows
+//     at all, the supplied chunk is inserted as the new chunk 0. A nil chunk
+//     leaves chunks untouched (chunkless knowledge).
 func (s *Store) RestoreKnowledgeVersion(ctx context.Context, k domain.Knowledge, chunk *domain.KnowledgeChunk) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -167,7 +180,31 @@ func (s *Store) RestoreKnowledgeVersion(ctx context.Context, k domain.Knowledge,
 	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM knowledge_version WHERE knowledge_id = ? AND version > ?"), k.ID, k.Version); err != nil {
 		return fmt.Errorf("trim knowledge versions: %w", err)
 	}
-	if chunk != nil {
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM knowledge_version_chunk WHERE knowledge_id = ? AND version > ?"), k.ID, k.Version); err != nil {
+		return fmt.Errorf("trim knowledge version chunk snapshots: %w", err)
+	}
+	snapChunks, err := s.knowledgeVersionChunksTx(ctx, tx, k.ID, k.Version)
+	if err != nil {
+		return fmt.Errorf("load knowledge version chunks: %w", err)
+	}
+	if len(snapChunks) > 0 {
+		// Snapshot exists: replace the live chunk set with it. Deleting first
+		// avoids primary-key collisions on reused chunk ids and drops chunks
+		// that did not exist at the target version.
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM knowledge_chunk WHERE knowledge_id = ?"), k.ID); err != nil {
+			return fmt.Errorf("clear knowledge chunks: %w", err)
+		}
+		for _, c := range snapChunks {
+			aclID := k.ACLPolicyID
+			if aclID == "" {
+				aclID = c.ACLPolicyID
+			}
+			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO knowledge_chunk("+chunkCols+") VALUES(?,?,?,?,?,?,?,?,?)"),
+				c.ID, k.ID, c.ChunkIndex, c.Content, c.ContentHash, encodeEmbedding(c.Embedding), aclID, c.PageNo, c.SourceDocID); err != nil {
+				return fmt.Errorf("restore knowledge chunk snapshot: %w", err)
+			}
+		}
+	} else if chunk != nil {
 		if chunk.KnowledgeID != k.ID {
 			return ErrNotFound
 		}
@@ -181,7 +218,24 @@ func (s *Store) RestoreKnowledgeVersion(ctx context.Context, k domain.Knowledge,
 			return err
 		}
 		if n == 0 {
-			return ErrNotFound
+			// Legacy fallback for a knowledge item that had no chunks when the
+			// target version was recorded: create chunk 0 from the rebuilt chunk
+			// only when no current chunk row exists, otherwise the chunk id is
+			// stale and the restore must fail.
+			if chunk.ID == "" {
+				return ErrNotFound
+			}
+			var existing int
+			if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM knowledge_chunk WHERE knowledge_id = ?"), k.ID).Scan(&existing); err != nil {
+				return err
+			}
+			if existing > 0 {
+				return ErrNotFound
+			}
+			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO knowledge_chunk("+chunkCols+") VALUES(?,?,?,?,?,?,?,?,?)"),
+				chunk.ID, k.ID, chunk.ChunkIndex, chunk.Content, chunk.ContentHash, encodeEmbedding(chunk.Embedding), chunk.ACLPolicyID, chunk.PageNo, chunk.SourceDocID); err != nil {
+				return fmt.Errorf("insert restored knowledge chunk: %w", err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

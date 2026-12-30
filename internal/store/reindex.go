@@ -43,6 +43,7 @@ func (s *Store) DeleteKnowledgeBySource(ctx context.Context, sourceDocID string)
 	stmts := []string{
 		"DELETE FROM evidence WHERE knowledge_id IN (" + qmarks + ")",
 		"DELETE FROM knowledge_chunk WHERE knowledge_id IN (" + qmarks + ")",
+		"DELETE FROM knowledge_version_chunk WHERE knowledge_id IN (" + qmarks + ")",
 		"DELETE FROM knowledge_version WHERE knowledge_id IN (" + qmarks + ")",
 		"DELETE FROM activation_edge WHERE src_id IN (" + qmarks + ") OR dst_id IN (" + qmarks + ")",
 		"DELETE FROM activation_node WHERE node_id IN (" + qmarks + ")",

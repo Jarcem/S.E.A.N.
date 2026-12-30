@@ -212,6 +212,10 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("DELETE /api/admin/knowledge/{id}", s.adminHandler(adminKnowledgePublishScope, s.handleDeleteKnowledge))
 	s.Mux.HandleFunc("POST /api/knowledge/{id}", s.adminHandler(adminKnowledgePublishScope, s.handleCorrectKnowledge))
 	s.Mux.HandleFunc("PATCH /api/admin/knowledge/{id}", s.adminHandler(adminKnowledgePublishScope, s.handleEditKnowledge))
+	// R-04 knowledge version rollback: rollback is a publish-scoped mutation;
+	// version history is a read-scoped admin read.
+	s.Mux.HandleFunc("POST /api/admin/knowledge/{id}/rollback", s.adminHandler(adminKnowledgePublishScope, s.handleRollbackKnowledge))
+	s.Mux.HandleFunc("GET /api/admin/knowledge/{id}/versions", s.adminHandler(adminKnowledgeReadScope, s.handleListKnowledgeVersions))
 	s.Mux.HandleFunc("GET /api/config/update-check", s.adminHandler(adminConfigReadScope, s.handleGetUpdateCheckConfig))
 	s.Mux.HandleFunc("POST /api/config/update-check", s.adminHandler(adminConfigWriteScope, s.handleSetUpdateCheckConfig))
 	s.Mux.HandleFunc("GET /api/config/mvp", s.adminScopeIfAdmin(adminConfigReadScope, s.handleGetMVPConfig))

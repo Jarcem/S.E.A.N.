@@ -111,6 +111,27 @@ CREATE TABLE IF NOT EXISTS knowledge_chunk (
   source_doc_id TEXT NOT NULL DEFAULT ''
 );
 
+-- Immutable per-version chunk snapshots (R-04). One row per chunk captured
+-- when its knowledge_version is written, so rolling back to a version can
+-- restore every chunk (content/hash/embedding/page/source) without re-reading
+-- the live chunk rows. chunk_id is the original chunk id so evidence links
+-- survive a rollback. The snapshot ACL is recorded for audit while restored
+-- chunks keep the current knowledge ACL (ACL ownership is not versioned).
+CREATE TABLE IF NOT EXISTS knowledge_version_chunk (
+  knowledge_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  chunk_id TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  embedding BLOB,
+  acl_policy_id TEXT NOT NULL DEFAULT '',
+  page_no INTEGER NOT NULL DEFAULT 0,
+  source_doc_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (knowledge_id, version, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_version_chunk_version ON knowledge_version_chunk(knowledge_id, version);
+
 CREATE TABLE IF NOT EXISTS evidence (
   id TEXT PRIMARY KEY,
   knowledge_id TEXT NOT NULL,

@@ -117,6 +117,8 @@ func TestAdminScopeDeniedForNarrowAdminKeys(t *testing.T) {
 		{"DELETE", "/api/admin/knowledge/kn_missing", nil},
 		{"POST", "/api/knowledge/kn_missing", map[string]any{}},
 		{"PATCH", "/api/admin/knowledge/kn_missing", map[string]any{}},
+		{"POST", "/api/admin/knowledge/kn_missing/rollback", map[string]any{"version": 1}},
+		{"GET", "/api/admin/knowledge/kn_missing/versions", nil},
 		{"POST", "/api/admin/wiki/kn_missing/edit", map[string]any{}},
 		{"POST", "/api/admin/wiki/kn_missing/rollback", map[string]any{}},
 		{"POST", "/api/admin/wiki/drafts/wd_missing/apply", map[string]any{}},
@@ -337,6 +339,7 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 			"/api/activation/traces",
 			"/api/admin/activation/weights",
 			"/api/admin/knowledge/kn_scope_a/classification",
+			"/api/admin/knowledge/kn_scope_a/versions",
 		} {
 			resp, body := adminScopedRequest(t, http.DefaultClient, "GET", f.ts.URL+path, readKey, nil)
 			if resp.StatusCode != http.StatusOK {
@@ -354,6 +357,7 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 			{"GET", "/api/config/mvp", nil},
 			{"POST", "/api/admin/backup", map[string]any{}},
 			{"POST", "/api/admin/wiki/kn_scope_a/edit", map[string]any{}},
+			{"POST", "/api/admin/knowledge/kn_scope_a/rollback", map[string]any{"version": 1}},
 			{"POST", "/api/review/tickets/t_missing/approve", map[string]any{}},
 		} {
 			resp, body := adminScopedRequest(t, http.DefaultClient, p.method, f.ts.URL+p.path, readKey, p.body)
@@ -385,6 +389,7 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 			// scope gate has already passed, avoiding a real edit.
 			{"POST", "/api/knowledge/kn_scope_a", []any{}},
 			{"POST", "/api/admin/wiki/kn_scope_a/rollback", map[string]any{}},
+			{"POST", "/api/admin/knowledge/kn_scope_a/rollback", map[string]any{}},
 			{"POST", "/api/admin/wiki/drafts/wd_missing/apply", map[string]any{}},
 			{"POST", "/api/admin/knowledge/kn_scope_a/classification/replan", map[string]any{}},
 			{"PATCH", "/api/admin/knowledge/kn_scope_a/classification", map[string]any{}},
@@ -404,6 +409,7 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 			{"GET", "/api/audit", nil},
 			{"POST", "/api/config/storage", map[string]any{}},
 			{"POST", "/api/admin/backup", map[string]any{}},
+			{"GET", "/api/admin/knowledge/kn_scope_a/versions", nil},
 			{"POST", "/api/review/tickets/t_missing/approve", map[string]any{}},
 		} {
 			resp, body := adminScopedRequest(t, http.DefaultClient, p.method, f.ts.URL+p.path, publishKey, p.body)

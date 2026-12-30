@@ -345,6 +345,11 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 		if err != nil {
 			return fmt.Errorf("insert knowledge chunk: %w", err)
 		}
+		// Snapshot the initial chunks with the first knowledge_version row so a
+		// later rollback to this version can restore every chunk exactly (R-04).
+		if err := s.insertKnowledgeVersionChunkTx(ctx, tx, k.ID, k.Version, c); err != nil {
+			return fmt.Errorf("snapshot knowledge chunk: %w", err)
+		}
 	}
 	for _, e := range evidence {
 		_, err = tx.ExecContext(ctx, q("INSERT INTO evidence("+evidenceCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?)"), e.ID, e.KnowledgeID, e.ChunkID, e.EvidenceType, e.RefPath, e.PageNo, e.Quote, e.SourceDocumentID, e.ContentHash, e.Verification, e.VerifiedAt)
@@ -418,6 +423,12 @@ func (s *Store) UpdateKnowledgeWithChunk(ctx context.Context, k domain.Knowledge
 		if n == 0 {
 			return ErrNotFound
 		}
+	}
+	// Snapshot all chunks as they stand after this edit, in the same
+	// transaction as the version row. The snapshot belongs to the version just
+	// written, so rolling back to it restores the full multi-chunk state.
+	if err := s.snapshotKnowledgeChunksTx(ctx, tx, k.ID, k.Version); err != nil {
+		return fmt.Errorf("snapshot knowledge chunks: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return err

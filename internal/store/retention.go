@@ -27,6 +27,7 @@ func (s *Store) DeleteKnowledgeByID(ctx context.Context, id string) error {
 	}{
 		{"DELETE FROM evidence WHERE knowledge_id = ?", []any{id}},
 		{"DELETE FROM knowledge_chunk WHERE knowledge_id = ?", []any{id}},
+		{"DELETE FROM knowledge_version_chunk WHERE knowledge_id = ?", []any{id}},
 		{"DELETE FROM knowledge_version WHERE knowledge_id = ?", []any{id}},
 		{"DELETE FROM activation_edge WHERE src_id = ? OR dst_id = ?", []any{id, id}},
 		{"DELETE FROM activation_node WHERE node_id = ?", []any{id}},

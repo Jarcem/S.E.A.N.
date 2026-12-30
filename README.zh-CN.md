@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.2.0</strong> · <a href="RELEASE_NOTES_v1.2.0.md">发布说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">下载</a></p>
+<p align="center"><strong>v1.2.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">发布说明与下载</a></p>
 
 <br/>
 
@@ -912,7 +912,7 @@ SEAN/
 ├─ Makefile
 ├─ requirements.txt
 ├─ CHANGELOG.md
-├─ RELEASE_NOTES_v1.0.0.md
+├─ RELEASING.md
 ├─ README.md
 └─ README.zh-CN.md
 ```
@@ -949,7 +949,7 @@ SEAN/
 
 ## Contributing
 
-欢迎提 Issue 和 PR。本仓库只包含工程代码、测试、运行时配置和开发进度记录；技术设计、需求简报、架构图和设计与实现映射保存在本仓库之外，不得提交或推送到这里。请让设计副本留在 PR 之外，并在提交前运行上面的 Go 与 Python 检查。
+欢迎提 Issue 和 PR。发布步骤与发布说明口径见 [RELEASING.md](RELEASING.md)。本仓库只包含工程代码、测试、运行时配置和开发进度记录；技术设计、需求简报、架构图和设计与实现映射保存在本仓库之外，不得提交或推送到这里。请让设计副本留在 PR 之外，并在提交前运行上面的 Go 与 Python 检查。
 
 <br/>
 

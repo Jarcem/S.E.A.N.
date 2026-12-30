@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.2.0</strong> · <a href="RELEASE_NOTES_v1.2.0.md">Release notes</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">Download</a></p>
+<p align="center"><strong>v1.2.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">Release notes &amp; download</a></p>
 
 <br/>
 
@@ -912,7 +912,7 @@ SEAN/
 ├─ Makefile
 ├─ requirements.txt
 ├─ CHANGELOG.md
-├─ RELEASE_NOTES_v1.0.0.md
+├─ RELEASING.md
 ├─ README.md
 └─ README.zh-CN.md
 ```
@@ -948,7 +948,7 @@ SEAN/
 
 ## Contributing
 
-Issues and PRs are welcome. This repository contains engineering code, tests, runtime configuration and development progress only. Technical designs, requirement briefs, architecture diagrams and design-to-implementation mappings are maintained outside this repository and must not be committed or pushed here. Keep design copies out of pull requests, and run the Go and Python checks above before submitting.
+Issues and PRs are welcome. Release steps and the release-notes policy are in [RELEASING.md](RELEASING.md). This repository contains engineering code, tests, runtime configuration and development progress only. Technical designs, requirement briefs, architecture diagrams and design-to-implementation mappings are maintained outside this repository and must not be committed or pushed here. Keep design copies out of pull requests, and run the Go and Python checks above before submitting.
 
 <br/>
 

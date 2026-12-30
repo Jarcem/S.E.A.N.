@@ -2,8 +2,8 @@
 
 ## v1.2.0 — 2026-12-30 · M1.1-A governance, security and rollback closure plus config hot-reload fixes / M1.1-A 治理、安全与回滚收口与配置热重载修复
 
-> 本版本是 v1.1.2 之上的次版本，按 2026-12-30 修订口径完成 M1.1-A 工程收口，并修复全功能测试发现的 3 类配置热重载缺陷；发布说明见 `RELEASE_NOTES_v1.2.0.md`。`schema_migrations` 保持 v4（新表随 `schema.sql` 幂等创建，旧库新列由启动迁移补齐）。R-07 真实评测口径暂缓；OSS 归档仅预留接口与配置，不真实对接。
-> This minor release after v1.1.2 completes the 2026-12-30 M1.1-A engineering closure and fixes three config hot-reload gaps found in full functional testing; see `RELEASE_NOTES_v1.2.0.md`. `schema_migrations` stays at v4 (new tables are created idempotently by `schema.sql`, new columns are added by startup migrations). R-07 remains deferred; OSS archival is reserved (interface/config only, no real OSS connection).
+> 本版本是 v1.1.2 之上的次版本，按 2026-12-30 修订口径完成 M1.1-A 工程收口，并修复全功能测试发现的 3 类配置热重载缺陷；发布说明与下载见 [GitHub Release v1.2.0](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0)（本仓库不再保留独立 `RELEASE_NOTES_*.md`，发布流程见 `RELEASING.md`）。`schema_migrations` 保持 v4（新表随 `schema.sql` 幂等创建，旧库新列由启动迁移补齐）。R-07 真实评测口径暂缓；OSS 归档仅预留接口与配置，不真实对接。
+> This minor release after v1.1.2 completes the 2026-12-30 M1.1-A engineering closure and fixes three config hot-reload gaps found in full functional testing; see [GitHub Release v1.2.0](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) for release notes and downloads (standalone `RELEASE_NOTES_*.md` files are no longer kept in this repository; see `RELEASING.md`). `schema_migrations` stays at v4 (new tables are created idempotently by `schema.sql`, new columns are added by startup migrations). R-07 remains deferred; OSS archival is reserved (interface/config only, no real OSS connection).
 
 - **R-02 error-citation data path / 错误引用率数据通路** — new `error_citation_review` table, `POST/GET /api/admin/error-citation/reviews` (JSON or `format=jsonl` for `sean-eval review-report`), adopted-only validation, server-derived arm/activation-only, no self-review; `monitor.feedback.error_citation` and `by_activation_enabled`; monitor UI shows per-arm metrics, error-citation rates and a manual review form.
 - **R-03 governance / 治理最小集** — persisted `authority_level/authority_reason/claim_key/claim_value/conflict_state/superseded_by`; expanded `authority_rules`; conflict candidates across the same ACL + knowledge domain with same-project priority; rule-based `claim_key/claim_value` normalization (numbers/units/dates/negations) without requiring embeddings; `merge_content` for LLM/human resolution; `include_expired` admin list flag; `POST /api/admin/knowledge/{id}/conflict/recheck`; conflict states and `superseded_by` updated on resolution. Document import remains a trusted direct path.
@@ -15,8 +15,8 @@
 
 ## v1.1.2 — 2026-12-29 · WebUI update-notice link fix and documentation sync / WebUI 更新提示链接修复与文档同步
 
-> 本版本是 v1.1.1 之后的补丁版本，修复监控页更新提示的 Release 链接，并同步 DSH 插件安装说明与公开文档；发布说明见 `RELEASE_NOTES_v1.1.2.md`。
-> This patch release after v1.1.1 restores the monitor's update-notice Release link and syncs DSH plugin installation notes and public documentation; see `RELEASE_NOTES_v1.1.2.md`.
+> 本版本是 v1.1.1 之后的补丁版本，修复监控页更新提示的 Release 链接，并同步 DSH 插件安装说明与公开文档；发布说明与下载见 [GitHub Release v1.1.2](https://github.com/Jarcem/SEAN/releases/tag/v1.1.2)。
+> This patch release after v1.1.1 restores the monitor's update-notice Release link and syncs DSH plugin installation notes and public documentation; see [GitHub Release v1.1.2](https://github.com/Jarcem/SEAN/releases/tag/v1.1.2) for release notes and downloads.
 
 ### WebUI update notice / WebUI 更新提示
 
@@ -41,8 +41,8 @@
 
 ## v1.1.1 — 2026-12-29 · Repository move, SHA-256 CI, DSH 0.4 and confidence-config fixes / 仓库迁移、SHA-256 CI、DSH 0.4 与置信度配置修复
 
-> 本版本是 v1.1.0 之后的补丁版本，汇总仓库更名与 Go module path 迁移、SHA-256 仓库 CI 修复、DSH 0.4.0-rc.1 Hook 兼容，以及 MVP/Wiki-M 置信度动态配置修复；发布说明见 `RELEASE_NOTES_v1.1.1.md`。
-> This patch release after v1.1.0 aggregates the repository rename and Go module path migration, SHA-256 repository CI repair, DSH 0.4.0-rc.1 hook compatibility and the MVP/Wiki-M dynamic confidence-configuration fix; see `RELEASE_NOTES_v1.1.1.md`.
+> 本版本是 v1.1.0 之后的补丁版本，汇总仓库更名与 Go module path 迁移、SHA-256 仓库 CI 修复、DSH 0.4.0-rc.1 Hook 兼容，以及 MVP/Wiki-M 置信度动态配置修复；发布说明与下载见 [GitHub Release v1.1.1](https://github.com/Jarcem/SEAN/releases/tag/v1.1.1)。
+> This patch release after v1.1.0 aggregates the repository rename and Go module path migration, SHA-256 repository CI repair, DSH 0.4.0-rc.1 hook compatibility and the MVP/Wiki-M dynamic confidence-configuration fix; see [GitHub Release v1.1.1](https://github.com/Jarcem/SEAN/releases/tag/v1.1.1) for release notes and downloads.
 
 ### Repository rename and Go module path / 仓库更名与 Go 模块路径
 
@@ -86,8 +86,8 @@
 
 ## v1.1.0 — 2026-12-28 · M1.1 closure, SNN-V/AUC and operations hardening / M1.1 收口、SNN-V/AUC 与运维加固
 
-> 本版本汇总 2026-12-27 的 M1.1 收口、SNN-V、AUC、配置项补齐与无感自重启等工作；详细实现与剩余边界见 `README.md` / `README.zh-CN.md` 与 `RELEASE_NOTES_v1.1.0.md`。
-> This release aggregates the 2026-12-27 M1.1 closure, SNN-V, AUC, Web UI configuration coverage and seamless self-restart work; see `README.md` / `README.zh-CN.md` and `RELEASE_NOTES_v1.1.0.md` for details and remaining boundaries.
+> 本版本汇总 2026-12-27 的 M1.1 收口、SNN-V、AUC、配置项补齐与无感自重启等工作；详细实现与剩余边界见 `README.md` / `README.zh-CN.md`，发布说明与下载见 [GitHub Release v1.1.0](https://github.com/Jarcem/SEAN/releases/tag/v1.1.0)。
+> This release aggregates the 2026-12-27 M1.1 closure, SNN-V, AUC, Web UI configuration coverage and seamless self-restart work; see `README.md` / `README.zh-CN.md` for details and remaining boundaries, and [GitHub Release v1.1.0](https://github.com/Jarcem/SEAN/releases/tag/v1.1.0) for release notes and downloads.
 
 ### Seamless self-restart for restart-required configuration / 需重启配置的无感自重启
 

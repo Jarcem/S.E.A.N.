@@ -13,6 +13,7 @@ Agent endpoints use `Authorization: Bearer <AGENT_KEY>` (or `X-API-Key`) and the
 | `POST /api/agent/search` | HTTP form of `search_knowledge`: hybrid retrieval with optional SNN activation, same validation, ACL filter, `search_event` and result fields (`search_id`, `results` including `activation_only`, `total`, `has_more`, `activation_trace_id`, `server_elapsed_ms`, `self_reinforcement`). Rate limit: 120 requests/minute per client IP (`429 E4291`). |
 | `POST /api/agent/recall` | Opt-in prefetch: `{user_message, session_id, project_id, knowledge_domain, top_k, include_evidence, hint_id}` runs one search and returns the same result shape. Callers must opt in and decide whether to use the full results; SEAN never injects them automatically. Rate limit: 120 requests/minute per client IP (`429 E4291`). |
 | `POST /api/agent/wiki-hint` | Default-on non-citable hints: `{query, session_id, turn_id, platform, project_id, knowledge_domain, limit}` returns `{hint_id, hints, hint_text, self_reinforcement}`. Rate limit: 240 requests/minute per client IP (`429 E4291`). |
+| `POST /api/agent/turn` | Platform-hook turn report for the Wiki-Hint coverage denominator: `{session_id, turn_id, platform, project_id, knowledge_domain}`; idempotent per `(session_id, turn_id)`, requires `search` permission, and writes only `agent_turn` (no message content). |
 | `POST /api/search/feedback` | HTTP form of `search_feedback` for a returned `search_id`. |
 | `POST /api/agent/selftest` | Read-only capability check for the current key: auth, search permission, feedback permission, store/DB, search backend/index and Wiki-Hint capability. |
 
@@ -36,6 +37,7 @@ Skip it for greetings, general knowledge, pure arithmetic/formatting, or when th
 - Wiki-Hint is the narrow default hint mechanism (enabled by default, can be disabled in server config). Platform prompt hooks call `POST /api/agent/wiki-hint` before the prompt and inject only `hint_text`, clearly labelled as non-citable.
 - The payload has `hint_id`, `hints` (each with `knowledge_id`, `title`, `summary_short`) and `hint_text`. It never contains knowledge body, evidence or Wiki page content.
 - A hint is **not evidence**: cite only a `knowledge_id` returned by `search_knowledge` or `POST /api/agent/search`. Hints are recorded in `wiki_hint_event`, never in `search_event`; they never count as a search and `search_task_coverage` is unchanged.
+- `wiki_hint_turn_coverage` is hinted turns divided by turns reported via `POST /api/agent/turn`. Hooks that want this denominator must report each turn separately; `wiki-hint` alone records the hinted side.
 - When nothing matches, `hints` is `[]` and `hint_text` is empty. Hooks should fail open and continue without hints on empty text or error. The same `(session_id, turn_id)` is idempotent and returns the same `hint_id`. Passing that `hint_id` to the subsequent search/recall enables exact hint→search→adoption attribution; without it, attribution falls back to a same-session 30-minute window approximation.
 
 ## How to use results
@@ -86,6 +88,7 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 | `POST /api/agent/search` | `search_knowledge` 的 HTTP 形式：混合检索与可选 SNN 激活；校验、ACL 过滤、`search_event` 与结果字段（`search_id`、含 `activation_only` 的 `results`、`total`、`has_more`、`activation_trace_id`、`server_elapsed_ms`、`self_reinforcement`）与 MCP 一致。限流：每客户端 IP 120 次/分钟（`429 E4291`）。 |
 | `POST /api/agent/recall` | opt-in 预取：`{user_message, session_id, project_id, knowledge_domain, top_k, include_evidence, hint_id}` 执行一次搜索并返回相同结果结构。调用方必须显式 opt-in 并自行决定是否使用完整结果；SEAN 不会自动注入。限流：每客户端 IP 120 次/分钟（`429 E4291`）。 |
 | `POST /api/agent/wiki-hint` | 默认开启的不可引用提示：`{query, session_id, turn_id, platform, project_id, knowledge_domain, limit}` 返回 `{hint_id, hints, hint_text, self_reinforcement}`。限流：每客户端 IP 240 次/分钟（`429 E4291`）。 |
+| `POST /api/agent/turn` | 平台 hook 上报 turn，作为 Wiki-Hint 覆盖分母：`{session_id, turn_id, platform, project_id, knowledge_domain}`；按 `(session_id, turn_id)` 幂等，需 `search` 权限，仅写 `agent_turn`（不接收消息内容）。 |
 | `POST /api/search/feedback` | 针对返回的 `search_id`，`search_feedback` 的 HTTP 形式。 |
 | `POST /api/agent/selftest` | 当前 Key 的只读能力检查：鉴权、search 权限、feedback 权限、store/DB、检索后端/索引与 Wiki-Hint 能力。 |
 
@@ -109,6 +112,7 @@ Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），�
 - Wiki-Hint 是窄范围的默认提示机制（默认开启，可在服务端配置关闭）。平台 prompt hook 在用户提交前调用 `POST /api/agent/wiki-hint`，只注入 `hint_text`，并明确标注为不可引用。
 - 响应字段为 `hint_id`、`hints`（每项含 `knowledge_id`、`title`、`summary_short`）与 `hint_text`；不包含知识正文、证据或 Wiki 全文。
 - hint **不是证据**：引用只能使用 `search_knowledge` 或 `POST /api/agent/search` 返回的 `knowledge_id`。hint 写入 `wiki_hint_event`，绝不写入 `search_event`，不计入检索，`search_task_coverage` 不变。
+- `wiki_hint_turn_coverage` 的分母是通过 `POST /api/agent/turn` 上报的 turn；需要该覆盖率的 hook 必须另行上报每个 turn，仅调用 `wiki-hint` 只记录 hint 一侧。
 - 无命中时 `hints` 为 `[]`、`hint_text` 为空；hook 遇到空文本或错误应 fail-open 继续。同一 `(session_id, turn_id)` 幂等，返回同一 `hint_id`。将该 `hint_id` 传给后续 search/recall 可形成精确的提示→检索→采纳归因；不传则回退为同 session 30 分钟时间窗近似。
 
 ## 如何使用结果

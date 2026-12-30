@@ -661,7 +661,7 @@ func TestAgentGuideAndUsageContractDistribution(t *testing.T) {
 	if out.ContractVersion != agentUsageContractVersion {
 		t.Fatalf("contract_version = %q, want %q", out.ContractVersion, agentUsageContractVersion)
 	}
-	for _, key := range []string{"mcp", "guide", "search_http", "recall", "selftest", "wiki_hint", "feedback_http"} {
+	for _, key := range []string{"mcp", "guide", "search_http", "recall", "selftest", "wiki_hint", "feedback_http", "turn"} {
 		if strings.TrimSpace(out.Endpoints[key]) == "" {
 			t.Fatalf("guide endpoints missing %q: %+v", key, out.Endpoints)
 		}
@@ -672,7 +672,8 @@ func TestAgentGuideAndUsageContractDistribution(t *testing.T) {
 	if !strings.Contains(out.Endpoints["search_http"], "/api/agent/search") ||
 		!strings.Contains(out.Endpoints["recall"], "/api/agent/recall") ||
 		!strings.Contains(out.Endpoints["selftest"], "/api/agent/selftest") ||
-		!strings.Contains(out.Endpoints["wiki_hint"], "/api/agent/wiki-hint") {
+		!strings.Contains(out.Endpoints["wiki_hint"], "/api/agent/wiki-hint") ||
+		!strings.Contains(out.Endpoints["turn"], "/api/agent/turn") {
 		t.Fatalf("guide endpoint descriptions = %+v", out.Endpoints)
 	}
 	for _, key := range []string{"AGENTS.md", "CLAUDE.md", "DSH", "wiki_hint_hook", "http_client", "system"} {
@@ -691,9 +692,9 @@ func TestAgentGuideAndUsageContractDistribution(t *testing.T) {
 	md := out.InstructionsMarkdown
 	for _, want := range []string{
 		"/api/agent/search", "/api/agent/recall", "/api/agent/selftest",
-		"/api/agent/wiki-hint", "/api/search/feedback", "/api/agent/guide",
+		"/api/agent/wiki-hint", "/api/agent/turn", "/api/search/feedback", "/api/agent/guide",
 		"X-SEAN-Session-Id", "hint_id", "hints", "hint_text",
-		"search_task_coverage", "401", "403", "400",
+		"search_task_coverage", "wiki_hint_turn_coverage", "401", "403", "400",
 	} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("usage markdown missing %q", want)

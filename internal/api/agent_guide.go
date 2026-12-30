@@ -35,6 +35,7 @@ func (s *Server) handleAgentGuide(w http.ResponseWriter, r *http.Request) {
 			"recall":        "POST /api/agent/recall (opt-in prefetch from user_message; one search returning search_id + results; full results are not auto-injected; 120 req/min per client IP)",
 			"selftest":      "POST /api/agent/selftest (read-only capability check for the current key: auth, search/feedback permission, store, search backend, wiki_hint; no search_event/usage writes)",
 			"wiki_hint":     "POST /api/agent/wiki-hint (default-on non-citable title + short-summary hints; returns hint_id/hints/hint_text; never writes search_event and never counts as search; pass hint_id to the follow-up search for exact attribution; 240 req/min per client IP)",
+			"turn":          "POST /api/agent/turn (platform-hook turn report for the Wiki-Hint coverage denominator; requires search permission; idempotent per session_id/turn_id; writes only agent_turn and no message content)",
 			"feedback_http": "POST /api/search/feedback (HTTP form of search_feedback for a returned search_id)",
 		},
 		"platform_snippets": map[string]string{

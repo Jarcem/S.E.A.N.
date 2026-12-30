@@ -29,9 +29,9 @@
 
 All archives and executables are built from tag `v1.2.0` with Go 1.27.3 (`CGO_ENABLED=0`; Linux binaries are statically linked). The originally published amd64 assets are unchanged; Linux x86/arm64, macOS amd64/arm64 and Windows x86/arm64 assets were added after the initial publication.
 
-- Linux (`amd64`, `x86`/32-bit, `arm64`): `sean-v1.2.0-linux-{amd64,x86,arm64}.tar.gz`; extract with `tar -xzf <asset>`, then `chmod +x sean && ./sean`.
-- macOS (`amd64` for Intel, `arm64` for Apple Silicon): `sean-v1.2.0-macos-{amd64,arm64}.tar.gz`; extract and run `./sean`. These binaries are not Developer ID-signed or notarized; if Gatekeeper blocks the first launch, use right-click → Open or remove the quarantine attribute (`xattr -d com.apple.quarantine ./sean`).
-- Windows (`amd64`, `x86`/32-bit, `arm64`): `sean-v1.2.0-windows-{amd64,x86,arm64}.exe` or the matching `.zip`; run the executable directly or unzip and run `sean.exe`.
+- Linux: `sean-v1.2.0-linux-amd64.tar.gz` (64-bit x86 / amd64), `sean-v1.2.0-linux-x86.tar.gz` (32-bit x86 / 386), `sean-v1.2.0-linux-arm64.tar.gz` (64-bit ARM). Extract with `tar -xzf <asset>`, then `chmod +x sean && ./sean`.
+- macOS: `sean-v1.2.0-macos-amd64.tar.gz` (Intel) and `sean-v1.2.0-macos-arm64.tar.gz` (Apple Silicon). Extract and run `./sean`. These binaries are not Developer ID-signed or notarized; if Gatekeeper blocks the first launch, use right-click → Open or remove the quarantine attribute (`xattr -d com.apple.quarantine ./sean`).
+- Windows: `sean-v1.2.0-windows-amd64.exe` / `.zip` (64-bit x86 / amd64), `sean-v1.2.0-windows-x86.exe` / `.zip` (32-bit x86 / 386), `sean-v1.2.0-windows-arm64.exe` / `.zip` (64-bit ARM). Run the executable directly or unzip and run `sean.exe`.
 - DSH turn-hook plugin: install `sean-turn-hook-1.2.0.tgz` from this release, or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`.
 - First startup prints the bootstrap admin key; open `http://<host>:8000/admin/` and sign in. Data defaults to `data/`.
 - `SHA256SUMS.txt` lists the SHA-256 digest of every binary archive/executable and the plugin package.
@@ -65,9 +65,9 @@ All archives and executables are built from tag `v1.2.0` with Go 1.27.3 (`CGO_EN
 
 所有归档与可执行文件均由 tag `v1.2.0` 使用 Go 1.27.3 构建（`CGO_ENABLED=0`，Linux 为静态链接）。最初发布的 amd64 资产保持不变；Linux x86/arm64、macOS amd64/arm64 与 Windows x86/arm64 为首次发布后补充。
 
-- Linux（`amd64`、`x86`/32 位、`arm64`）：`sean-v1.2.0-linux-{amd64,x86,arm64}.tar.gz`；执行 `tar -xzf <资产>` 解压后 `chmod +x sean && ./sean`。
-- macOS（Intel 用 `amd64`，Apple Silicon 用 `arm64`）：`sean-v1.2.0-macos-{amd64,arm64}.tar.gz`；解压后运行 `./sean`。这些二进制未经 Developer ID 签名或公证；若首次启动被 Gatekeeper 拦截，可右键选择「打开」，或移除隔离属性（`xattr -d com.apple.quarantine ./sean`）。
-- Windows（`amd64`、`x86`/32 位、`arm64`）：`sean-v1.2.0-windows-{amd64,x86,arm64}.exe` 或对应 `.zip`；直接运行 exe，或解压后运行 `sean.exe`。
+- Linux：`sean-v1.2.0-linux-amd64.tar.gz`（64 位 x86 / amd64）、`sean-v1.2.0-linux-x86.tar.gz`（32 位 x86 / 386）、`sean-v1.2.0-linux-arm64.tar.gz`（64 位 ARM）；执行 `tar -xzf <资产>` 解压后 `chmod +x sean && ./sean`。
+- macOS：`sean-v1.2.0-macos-amd64.tar.gz`（Intel）与 `sean-v1.2.0-macos-arm64.tar.gz`（Apple Silicon）；解压后运行 `./sean`。这些二进制未经 Developer ID 签名或公证；若首次启动被 Gatekeeper 拦截，可右键选择「打开」，或移除隔离属性（`xattr -d com.apple.quarantine ./sean`）。
+- Windows：`sean-v1.2.0-windows-amd64.exe` / `.zip`（64 位 x86 / amd64）、`sean-v1.2.0-windows-x86.exe` / `.zip`（32 位 x86 / 386）、`sean-v1.2.0-windows-arm64.exe` / `.zip`（64 位 ARM）；直接运行 exe，或解压后运行 `sean.exe`。
 - DSH turn-hook 插件：安装本 Release 的 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。
 - 首次启动会打印 bootstrap admin key；打开 `http://<host>:8000/admin/` 登录；数据默认在 `data/`。
 - `SHA256SUMS.txt` 提供每个二进制归档/可执行文件与插件包的 SHA-256 摘要。

@@ -6,4 +6,13 @@ on ``sys.path``). See ``server.main``.
 
 __version__ = "1.3.1"
 
-from .server import build_app, main  # noqa: F401
+
+def __getattr__(name):
+    # Import the FastAPI app lazily so ``python -m sean_worker.maintain`` can
+    # run (and report missing optional dependencies cleanly) without importing
+    # the HTTP server or its optional packages.
+    if name in ("build_app", "main"):
+        from . import server
+
+        return getattr(server, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

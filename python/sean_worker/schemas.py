@@ -43,10 +43,18 @@ class IndexChunk(BaseModel):
 
 class IndexRequest(BaseModel):
     chunks: List[IndexChunk] = Field(default_factory=list)
+    # Knowledge ids whose complete chunk set is supplied in ``chunks``; stale
+    # chunks for these ids are removed in the same merge_insert commit.
+    replace_knowledge_ids: Optional[List[str]] = None
 
 
 class IndexResponse(BaseModel):
+    # ``indexed`` keeps the old /index contract; the remaining fields are
+    # additive and default to safe values for older workers/clients.
     indexed: int = 0
+    version: int = 0
+    replaced_knowledge_ids: List[str] = Field(default_factory=list)
+    removed_chunks: int = 0
 
 
 class SearchRequest(BaseModel):
@@ -82,3 +90,38 @@ class DeleteRequest(BaseModel):
 
 class DeleteResponse(BaseModel):
     deleted: int = 0
+
+
+class MaintainRequest(BaseModel):
+    # Omitted -> the worker applies its default retention window (1h or
+    # SEAN_VECTOR_CLEANUP_OLDER_THAN). Explicit 0 removes all old versions.
+    cleanup_older_than_seconds: Optional[int] = Field(default=None, ge=0)
+    delete_unverified: bool = False
+    compact: bool = True
+
+
+class MaintainResponse(BaseModel):
+    job_id: str
+    status: str = "running"
+
+
+class MaintenanceStatus(BaseModel):
+    at: str = ""
+    ok: bool = False
+    error: str = ""
+
+
+class StatsResponse(BaseModel):
+    version: int = 0
+    rows: int = 0
+    deleted_rows: int = 0
+    fragments: int = 0
+    small_fragments: int = 0
+    total_bytes: int = 0
+    indices: List[str] = Field(default_factory=list)
+    fts_ready: bool = False
+    embedding_dim: int = 0
+    schema_version: int = 0
+    fts_config_version: int = 0
+    last_maintenance: MaintenanceStatus = Field(default_factory=MaintenanceStatus)
+    error: str = ""

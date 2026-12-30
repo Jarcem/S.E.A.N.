@@ -4,9 +4,11 @@
 // routes relative to BaseURL:
 //
 //	POST /parse  {"path": "..."}          -> ParseResult
-//	POST /index  {"chunks": [IndexChunk...]} -> (no body)
+//	POST /index  {"chunks": [IndexChunk...], "replace_knowledge_ids": [...]} -> IndexResult
 //	POST /search SearchRequest               -> SearchResponse
 //	POST /delete {"knowledge_ids": ["..."]}  -> (no body)
+//	POST /maintain MaintainRequest           -> MaintainResponse (HTTP 202)
+//	GET  /stats                              -> StatsResponse
 //	GET  /health                             -> (200 OK)
 //
 // When no base URL is supplied the client defaults to http://127.0.0.1:8765.
@@ -77,6 +79,52 @@ type SearchResponse struct {
 	Results []SearchHit `json:"results"`
 }
 
+// IndexResult is the worker's /index response. Indexed keeps the original
+// response field; the remaining fields are additive for replace semantics.
+type IndexResult struct {
+	Indexed              int      `json:"indexed"`
+	Version              int64    `json:"version"`
+	ReplacedKnowledgeIDs []string `json:"replaced_knowledge_ids,omitempty"`
+	RemovedChunks        int      `json:"removed_chunks"`
+}
+
+// MaintainRequest is the worker's /maintain request body. A nil
+// CleanupOlderThanSeconds omits the field so the worker applies its default
+// retention window; an explicit zero asks for full version cleanup.
+type MaintainRequest struct {
+	CleanupOlderThanSeconds *int `json:"cleanup_older_than_seconds,omitempty"`
+	DeleteUnverified        bool `json:"delete_unverified"`
+	Compact                 bool `json:"compact"`
+}
+
+// MaintainResponse is returned immediately (HTTP 202) by /maintain.
+type MaintainResponse struct {
+	JobID  string `json:"job_id"`
+	Status string `json:"status,omitempty"`
+}
+
+// MaintenanceStatus mirrors last_maintenance in the worker /stats response.
+type MaintenanceStatus struct {
+	At    string `json:"at"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// StatsResponse is the worker's /stats snapshot.
+type StatsResponse struct {
+	Version         int64             `json:"version"`
+	Rows            int64             `json:"rows"`
+	DeletedRows     int64             `json:"deleted_rows"`
+	Fragments       int64             `json:"fragments"`
+	SmallFragments  int64             `json:"small_fragments"`
+	TotalBytes      int64             `json:"total_bytes"`
+	Indices         []string          `json:"indices"`
+	FTSReady        bool              `json:"fts_ready"`
+	EmbeddingDim    int64             `json:"embedding_dim"`
+	LastMaintenance MaintenanceStatus `json:"last_maintenance"`
+	Error           string            `json:"error,omitempty"`
+}
+
 // Client talks to the local knowledge worker over HTTP/JSON.
 type Client struct {
 	BaseURL string
@@ -142,6 +190,36 @@ func (c *Client) Parse(ctx context.Context, path string) (ParseResult, error) {
 // Index adds chunks to the knowledge index.
 func (c *Client) Index(ctx context.Context, chunks []IndexChunk) error {
 	return c.doJSON(ctx, http.MethodPost, "/index", map[string]any{"chunks": chunks}, nil)
+}
+
+// ReplaceIndex adds chunks to the knowledge index and, when
+// replaceKnowledgeIDs is non-empty, removes stale chunks for those knowledge
+// ids in the same worker commit. The extra response fields are additive; older
+// workers that omit them decode as zero values.
+func (c *Client) ReplaceIndex(ctx context.Context, chunks []IndexChunk, replaceKnowledgeIDs []string) (IndexResult, error) {
+	body := map[string]any{"chunks": chunks}
+	if len(replaceKnowledgeIDs) > 0 {
+		body["replace_knowledge_ids"] = replaceKnowledgeIDs
+	}
+	var out IndexResult
+	err := c.doJSON(ctx, http.MethodPost, "/index", body, &out)
+	return out, err
+}
+
+// Maintain starts an asynchronous maintenance job on the worker and returns
+// its job id. The worker responds HTTP 202 immediately; poll Stats for
+// completion via last_maintenance.
+func (c *Client) Maintain(ctx context.Context, req MaintainRequest) (MaintainResponse, error) {
+	var out MaintainResponse
+	err := c.doJSON(ctx, http.MethodPost, "/maintain", req, &out)
+	return out, err
+}
+
+// Stats fetches the worker's table/index/maintenance statistics.
+func (c *Client) Stats(ctx context.Context) (StatsResponse, error) {
+	var out StatsResponse
+	err := c.doJSON(ctx, http.MethodGet, "/stats", nil, &out)
+	return out, err
 }
 
 // Search runs a hybrid search and returns the ranked hits.

@@ -61,3 +61,60 @@ type SearchBackend interface {
 	DeleteKnowledge(ctx context.Context, knowledgeIDs []string) error
 	Health(ctx context.Context) error
 }
+
+// IndexResult reports the outcome of one index write. ReplacedKnowledgeIDs
+// echoes the knowledge ids whose complete chunk set was supplied;
+// RemovedChunks counts stale rows deleted in the same commit.
+type IndexResult struct {
+	Indexed              int      `json:"indexed"`
+	Version              int64    `json:"version"`
+	ReplacedKnowledgeIDs []string `json:"replaced_knowledge_ids,omitempty"`
+	RemovedChunks        int      `json:"removed_chunks"`
+}
+
+// ReplacingIndexer is the optional extension of SearchBackend used by callers
+// that hold the complete chunk set of a knowledge item (import, reconcile,
+// version rollback). Delete+add and stale-chunk removal happen in one
+// merge_insert commit. Backends that do not implement it keep using Index.
+type ReplacingIndexer interface {
+	IndexWithReplace(ctx context.Context, chunks []IndexChunk, replaceKnowledgeIDs []string) (IndexResult, error)
+}
+
+// MaintenanceStatus is the worker's record of its last maintenance run.
+type MaintenanceStatus struct {
+	At    string `json:"at"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// VectorStats is the worker /stats snapshot used by maintenance polling and
+// monitoring. It is read from table metadata (no recursive directory scan).
+type VectorStats struct {
+	Version         int64             `json:"version"`
+	Rows            int64             `json:"rows"`
+	DeletedRows     int64             `json:"deleted_rows"`
+	Fragments       int64             `json:"fragments"`
+	SmallFragments  int64             `json:"small_fragments"`
+	TotalBytes      int64             `json:"total_bytes"`
+	Indices         []string          `json:"indices"`
+	FTSReady        bool              `json:"fts_ready"`
+	LastMaintenance MaintenanceStatus `json:"last_maintenance"`
+	Error           string            `json:"error,omitempty"`
+}
+
+// MaintenanceRequest is the worker /maintain request body.
+// CleanupOlderThanSeconds == 0 is an explicit full cleanup and must only be
+// requested for an offline/stop-write maintenance window.
+type MaintenanceRequest struct {
+	CleanupOlderThanSeconds int  `json:"cleanup_older_than_seconds"`
+	DeleteUnverified        bool `json:"delete_unverified"`
+	Compact                 bool `json:"compact"`
+}
+
+// MaintenanceBackend is the optional extension of SearchBackend implemented by
+// the LanceDB bridge worker. Embedded/null backends do not implement it, so
+// maintenance jobs become no-ops without changing SearchBackend itself.
+type MaintenanceBackend interface {
+	Maintain(ctx context.Context, req MaintenanceRequest) (string, error)
+	Stats(ctx context.Context) (VectorStats, error)
+}

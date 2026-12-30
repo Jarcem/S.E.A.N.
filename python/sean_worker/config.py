@@ -26,6 +26,17 @@ def _env_int(key: str, default: int) -> int:
         return default
 
 
+def _env_float(key: str, default: float) -> float:
+    value = _env(key, "")
+    if not value:
+        return default
+    try:
+        parsed = float(value)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
 def _parse_addr(addr: str):
     """Parse ``SEAN_WORKER_ADDR`` into ``(host, port)``.
 
@@ -55,6 +66,9 @@ class Settings:
     lancedb_path: str
     embedding_dim: int
     table_name: str = "chunks"
+    # Seconds a write waits for the process-local write lock before returning
+    # busy (HTTP 503). Longer maintenance runs hold the same lock.
+    lock_timeout_seconds: float = 30.0
 
     @property
     def addr(self) -> str:
@@ -74,4 +88,5 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         lancedb_path=lancedb_path,
         embedding_dim=embedding_dim,
+        lock_timeout_seconds=_env_float("SEAN_VECTOR_WRITE_LOCK_TIMEOUT", 30.0),
     )

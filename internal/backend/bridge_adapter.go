@@ -38,6 +38,64 @@ func (b *BridgeSearch) Index(ctx context.Context, chunks []IndexChunk) error {
 	return b.c.Index(ctx, out)
 }
 
+// IndexWithReplace indexes chunks and removes stale chunks for the supplied
+// knowledge ids in the worker's single merge_insert commit.
+func (b *BridgeSearch) IndexWithReplace(ctx context.Context, chunks []IndexChunk, replaceKnowledgeIDs []string) (IndexResult, error) {
+	out := make([]bridge.IndexChunk, 0, len(chunks))
+	for _, c := range chunks {
+		out = append(out, bridge.IndexChunk{ID: c.ID, KnowledgeID: c.KnowledgeID, Text: c.Text, Embedding: c.Embedding, ACLPolicyID: c.ACLPolicyID, Page: c.Page, Metadata: c.Metadata})
+	}
+	res, err := b.c.ReplaceIndex(ctx, out, replaceKnowledgeIDs)
+	if err != nil {
+		return IndexResult{}, err
+	}
+	return IndexResult{
+		Indexed:              res.Indexed,
+		Version:              res.Version,
+		ReplacedKnowledgeIDs: res.ReplacedKnowledgeIDs,
+		RemovedChunks:        res.RemovedChunks,
+	}, nil
+}
+
+// Maintain starts an asynchronous worker maintenance job and returns its job id.
+func (b *BridgeSearch) Maintain(ctx context.Context, req MaintenanceRequest) (string, error) {
+	cleanup := req.CleanupOlderThanSeconds
+	resp, err := b.c.Maintain(ctx, bridge.MaintainRequest{
+		CleanupOlderThanSeconds: &cleanup,
+		DeleteUnverified:        req.DeleteUnverified,
+		Compact:                 req.Compact,
+	})
+	if err != nil {
+		return "", err
+	}
+	return resp.JobID, nil
+}
+
+// Stats fetches table/index/maintenance statistics from the worker.
+func (b *BridgeSearch) Stats(ctx context.Context) (VectorStats, error) {
+	res, err := b.c.Stats(ctx)
+	if err != nil {
+		return VectorStats{}, err
+	}
+	indices := append([]string(nil), res.Indices...)
+	return VectorStats{
+		Version:        res.Version,
+		Rows:           res.Rows,
+		DeletedRows:    res.DeletedRows,
+		Fragments:      res.Fragments,
+		SmallFragments: res.SmallFragments,
+		TotalBytes:     res.TotalBytes,
+		Indices:        indices,
+		FTSReady:       res.FTSReady,
+		LastMaintenance: MaintenanceStatus{
+			At:    res.LastMaintenance.At,
+			OK:    res.LastMaintenance.OK,
+			Error: res.LastMaintenance.Error,
+		},
+		Error: res.Error,
+	}, nil
+}
+
 func (b *BridgeSearch) Search(ctx context.Context, query SearchQuery) ([]SearchHit, error) {
 	resp, err := b.c.Search(ctx, bridge.SearchRequest{Query: query.Text, TopK: query.TopK, Vector: query.Vector, ACLPolicyIDs: query.ACLPolicyIDs})
 	if err != nil {
@@ -55,3 +113,8 @@ func (b *BridgeSearch) DeleteKnowledge(ctx context.Context, knowledgeIDs []strin
 }
 
 func (b *BridgeSearch) Health(ctx context.Context) error { return b.c.Health(ctx) }
+
+var (
+	_ ReplacingIndexer   = (*BridgeSearch)(nil)
+	_ MaintenanceBackend = (*BridgeSearch)(nil)
+)

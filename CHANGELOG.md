@@ -1,5 +1,13 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-30 · Cross-platform turn-end hooks / 跨平台 turn-end 采集
+
+> 面向 DSH 之外的 Agent 平台新增统一的 turn-end 采集器与各平台 hook 配置；发布说明将在下一次版本收口时归档到 GitHub Release 与本节。
+> Adds a unified turn-end collector and per-platform hook setups for agents other than DSH; release notes will be folded into the GitHub Release and this section at the next release.
+
+- **Cross-platform turn-end collector / 跨平台 turn-end 采集器** — `integrations/agent-turn-hook/sean_turn_hook.py` reads native hook payloads, extracts the final assistant message, maintains a contiguous per-session `turn_seq` in a local state file, and posts to `POST /api/events/turn-concluded` fail-open with no stdout noise. Supports Claude Code (`Stop`), Codex CLI (native `Stop` + `notify` fallback), Gemini CLI (`AfterAgent`), Qwen Code (`Stop`), Cursor (`afterAgentResponse` + `stop` cache), Grok Build terminal (`Stop`), Trae (`Stop`), WorkBuddy/CodeBuddy (transcript extraction), Windsurf Cascade (`post_cascade_response` / `_with_transcript`), Kiro (`Stop` best-effort), Cline (`TaskComplete` + `ui_messages.json` with `{"cancel": false}`), GitHub Copilot CLI (`agentStop` + transcript fallback), OpenCode (V1/V2 plugins), Amp (`agent.end` plugin), Continue (experimental) and the generic `--message-file` wrapper path for Aider/Roo Code/Zed.
+- **Hook setup docs and tests / 平台配置与测试** — per-platform paths, config snippets and official references are in `integrations/agent-turn-hook/platforms/README.md`; `tests/test_sean_turn_hook.py` covers payload normalization, transcript fallbacks, Cursor two-event caching, Cline's JSON decision, fail-open behavior, per-session sequence/dedupe and a local mock SEAN endpoint (28 tests). `project_id` / `knowledge_domain` remain optional and are omitted by default so SEAN Taxonomy Replan can classify auto-captured turns.
+
 ## v1.2.0 — 2026-12-30 · M1.1-A governance, security and rollback closure plus config hot-reload fixes / M1.1-A 治理、安全与回滚收口与配置热重载修复
 
 > 本版本是 v1.1.2 之上的次版本，按 2026-12-30 修订口径完成 M1.1-A 工程收口，并修复全功能测试发现的 3 类配置热重载缺陷；发布说明与下载见 [GitHub Release v1.2.0](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0)（本仓库不再保留独立 `RELEASE_NOTES_*.md`，发布流程见 `RELEASING.md`）。`schema_migrations` 保持 v4（新表随 `schema.sql` 幂等创建，旧库新列由启动迁移补齐）。R-07 真实评测口径暂缓；OSS 归档仅预留接口与配置，不真实对接。

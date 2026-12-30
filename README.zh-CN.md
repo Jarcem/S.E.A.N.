@@ -576,14 +576,15 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
   name: '@local/sean-turn-hook'
   config:
     endpoint: http://127.0.0.1:8000
-    projectId: general
-    knowledgeDomain: general
     apiKeyEnv: SEAN_AGENT_KEY
+    # projectId / knowledgeDomain 可选；省略时插件默认 general，SEAN Taxonomy 可自行归类
 ```
 
 Agent Key（角色 `rd-agent`、`propose` scope + ACL）在运行时从环境变量 `SEAN_AGENT_KEY` 读取，绝不写进 patch。
 
 本插件只负责 turn-end 采集。turn-start Wiki-Hint 与 turn-end `search_feedback` 提醒见 [`integrations/agent-adapters/dsh/`](integrations/agent-adapters/dsh/README.md) 的 DSH 参考适配脚本，需要接入 DSH 的 prompt/turn hook runner；它们不属于 Host 插件包，本插件也不会自动提交反馈。
+
+其他 Agent 平台（Claude Code、Codex CLI、Gemini CLI、Qwen Code、Cursor/Grok Build、Trae、CodeBuddy/WorkBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode、Amp 以及 wrapper 兜底）使用跨平台采集器与各平台 hook 配置：见 [`integrations/agent-turn-hook/`](integrations/agent-turn-hook/README.md)（[平台配置](integrations/agent-turn-hook/platforms/README.md)）。
 
 ### D. 普通 HTTP Agent（AUC-3）
 
@@ -903,6 +904,7 @@ SEAN/
 ├─ scripts/                  脱离进程的启停脚本 + Windows D 盘开发辅助脚本（环境、PostgreSQL）
 ├─ integrations/
 │  ├─ dsh-turn-hook/         DSH 宿主插件：自动提交每轮结论到 /api/events/turn-concluded
+│  ├─ agent-turn-hook/       跨平台 turn-end 采集器（Claude Code、Codex、Cursor、Trae、CodeBuddy/WorkBuddy 等）
 │  └─ agent-adapters/        跨平台规则文件、Wiki-Hint/反馈 hook、HTTP 客户端与契约自检
 ├─ .github/workflows/ci.yml  Go + Python Worker CI
 ├─ .github/workflows/pg-ci.yml  PostgreSQL 集成 CI

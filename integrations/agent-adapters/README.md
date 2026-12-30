@@ -23,6 +23,7 @@ hints and never counts as a search (`search_task_coverage` is unchanged).
 | [`DSH.md`](DSH.md) | Short pointer to the DSH adapter files. |
 | [`agent_client.py`](agent_client.py) | Generic stdlib-only HTTP client: `wiki-hint` → `search` → `feedback` (`turn` demo), plus `guide`, `selftest`, `recall`, standalone `search`/`feedback`, and `wiki-hint --hook-output --hook-stdin` for platform hooks. |
 | [`check_contract.sh`](check_contract.sh) | Self-check: verifies `GET /api/agent/guide` and calls `POST /api/agent/selftest` with the key from `SEAN_AGENT_KEY`; prints every capability step and exits non-zero when `ok=false`. |
+| [`../agent-turn-hook/`](../agent-turn-hook/README.md) | Cross-platform turn-end collection for Claude Code, Codex, Gemini CLI, Qwen Code, Cursor, Trae, CodeBuddy/WorkBuddy, Windsurf, Kiro, Cline, Copilot CLI, OpenCode, Amp, and wrapper fallbacks. |
 
 ## Prerequisites
 
@@ -137,6 +138,8 @@ python3 integrations/agent-adapters/agent_client.py selftest
 
 - Keep [`integrations/dsh-turn-hook`](../dsh-turn-hook/README.md) installed for
   automatic `turn-concluded` capture on turn end.
+- For non-DSH platforms, use the cross-platform collector and per-platform
+  configs in [`integrations/agent-turn-hook/`](../agent-turn-hook/README.md).
 - Add the turn-start Wiki-Hint run from [`dsh/README.md`](dsh/README.md) (or copy
   the call into the existing plugin's `session/event` listener). It sends the
   same `session_id` and stable `turn_id`; optional explicit agent-turn reporting

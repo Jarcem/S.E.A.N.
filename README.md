@@ -576,14 +576,15 @@ For fully automatic per-session capture, install the DSH host plugin in [`integr
   name: '@local/sean-turn-hook'
   config:
     endpoint: http://127.0.0.1:8000
-    projectId: general
-    knowledgeDomain: general
     apiKeyEnv: SEAN_AGENT_KEY
+    # projectId / knowledgeDomain are optional; omitted values default to general and SEAN taxonomy can classify
 ```
 
 The agent key (role `rd-agent`, `propose` scope + ACL) is read from the environment variable `SEAN_AGENT_KEY` at runtime and is never stored in the patch.
 
 This plugin covers turn-end capture only. For turn-start Wiki-Hint and a turn-end `search_feedback` reminder, see the DSH reference adapter in [`integrations/agent-adapters/dsh/`](integrations/agent-adapters/dsh/README.md); wire it into the DSH prompt/turn hook runner. It is not part of the Host plugin package, and the plugin does not submit feedback automatically.
+
+For other agent platforms (Claude Code, Codex CLI, Gemini CLI, Qwen Code, Cursor/Grok Build, Trae, CodeBuddy/WorkBuddy, Windsurf, Kiro, Cline, GitHub Copilot CLI, OpenCode, Amp, and wrapper fallbacks), use the cross-platform collector and per-platform hook setups in [`integrations/agent-turn-hook/`](integrations/agent-turn-hook/README.md) ([platform configs](integrations/agent-turn-hook/platforms/README.md)).
 
 ### D. Plain HTTP agents (AUC-3)
 
@@ -903,6 +904,7 @@ SEAN/
 ├─ scripts/                  detached start/stop scripts + Windows D-drive dev helpers
 ├─ integrations/
 │  ├─ dsh-turn-hook/         DSH Host plugin: automatic turn-end capture via /api/events/turn-concluded
+│  ├─ agent-turn-hook/       Cross-platform turn-end collector (Claude Code, Codex, Cursor, Trae, CodeBuddy/WorkBuddy, ...)
 │  └─ agent-adapters/        Cross-platform rule files, Wiki-Hint/feedback hooks, HTTP client and contract selftest
 ├─ .github/workflows/ci.yml  Go + Python worker CI
 ├─ .github/workflows/pg-ci.yml  PostgreSQL integration CI

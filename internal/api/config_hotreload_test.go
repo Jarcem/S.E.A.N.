@@ -126,6 +126,28 @@ func TestAllConfigGroupsPersistThroughAdminAPI(t *testing.T) {
 	if got["backup_interval_hours"] != float64(2) || got["alert_eval_seconds"] != float64(60) {
 		t.Fatalf("operations config not persisted: %+v", got)
 	}
+	// The legacy payload above omitted every storage-governance field. The
+	// handler must normalize them to the documented defaults (including the
+	// true boolean) instead of rejecting or persisting zero values.
+	if got["backup_max_total_mb"] != float64(0) || got["scheduler_retention_days"] != float64(7) ||
+		got["scheduler_run_history_enabled"] != true || got["scheduler_run_retention_days"] != float64(7) ||
+		got["vector_maintenance_interval_hours"] != float64(1) || got["vector_version_retention_hours"] != float64(1) ||
+		got["vector_maintenance_wait_seconds"] != float64(30) {
+		t.Fatalf("legacy operations payload did not receive storage defaults: %+v", got)
+	}
+	// Explicit values (false, unlimited 0 and a byte cap) must round-trip.
+	ops["scheduler_run_history_enabled"] = false
+	ops["backup_max_total_mb"] = 64
+	ops["scheduler_retention_days"] = 14
+	ops["vector_maintenance_wait_seconds"] = 120
+	if resp, body = postJSON(t, http.DefaultClient, base+"/api/config/operations", f.adminKey, ops); resp.StatusCode != http.StatusOK {
+		t.Fatalf("save extended operations = %d: %s", resp.StatusCode, body)
+	}
+	_, got = getJSONWithToken(t, base+"/api/config/operations", f.adminKey)
+	if got["scheduler_run_history_enabled"] != false || got["backup_max_total_mb"] != float64(64) ||
+		got["scheduler_retention_days"] != float64(14) || got["vector_maintenance_wait_seconds"] != float64(120) {
+		t.Fatalf("extended operations config not persisted: %+v", got)
+	}
 
 	// Archive config (local; OSS is reserved only)
 	if resp, body = postJSON(t, http.DefaultClient, base+"/api/config/archive", f.adminKey, map[string]any{

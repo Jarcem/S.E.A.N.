@@ -64,6 +64,11 @@ func (s *Service) RescheduleOperationsJobs(ctx context.Context) error {
 	if _, err := s.Sched.ReschedulePendingByType(ctx, "alert_eval", now.Add(s.EffectiveAlertInterval(ctx))); err != nil {
 		return err
 	}
+	// Vector maintenance cadence is also config-driven; reschedule its single
+	// periodic row so interval edits take effect without a restart.
+	if err := s.RescheduleLanceMaintenance(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 

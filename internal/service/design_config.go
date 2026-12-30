@@ -469,6 +469,12 @@ func (s *Service) SaveOperationsConfig(ctx context.Context, cfg OperationsConfig
 	_ = s.audit(ctx, actor, "config_change", "operations_config", "default", "", "allow", fmt.Sprintf("backup_interval_hours=%d backup_keep=%d backup_max_total_mb=%d log_retention_days=%d audit_retention_days=%d scheduler_retention_days=%d scheduler_run_history_enabled=%t scheduler_run_retention_days=%d vector_maintenance_interval_hours=%d vector_version_retention_hours=%d vector_maintenance_wait_seconds=%d", cfg.BackupIntervalHours, cfg.BackupKeep, cfg.BackupMaxTotalMB, cfg.LogRetentionDays, cfg.AuditRetentionDays, cfg.SchedulerRetentionDays, cfg.SchedulerRunHistoryEnabled, cfg.SchedulerRunRetentionDays, cfg.VectorMaintenanceIntervalHours, cfg.VectorVersionRetentionHours, cfg.VectorMaintenanceWaitSeconds))
 	// Apply changed backup/alert cadences immediately to already-queued jobs.
 	_ = s.RescheduleOperationsJobs(ctx)
+	// Lowering backup_keep or backup_max_total_mb takes effect immediately:
+	// prune old managed archives now (and write a backup_prune audit entry when
+	// anything is removed). The pruner reads the just-persisted configuration.
+	if err := s.PruneBackups(ctx, actor); err != nil {
+		return cfg, fmt.Errorf("prune backups: %w", err)
+	}
 	return cfg, nil
 }
 

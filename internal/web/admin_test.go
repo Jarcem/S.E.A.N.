@@ -63,3 +63,87 @@ func TestAdminM11APanelsWired(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminStorageGovernanceWired guards the storage-growth remediation WebUI
+// additions: the R-12 operations form fields (including the scheduler run
+// history checkbox), the global embedding status banner backed by
+// GET /api/admin/system-status, and the monitor system/storage cards.
+func TestAdminStorageGovernanceWired(t *testing.T) {
+	htmlRaw, err := Assets.ReadFile("admin.html")
+	if err != nil {
+		t.Fatalf("read admin.html: %v", err)
+	}
+	jsRaw, err := Assets.ReadFile("admin.js")
+	if err != nil {
+		t.Fatalf("read admin.js: %v", err)
+	}
+	cssRaw, err := Assets.ReadFile("admin.css")
+	if err != nil {
+		t.Fatalf("read admin.css: %v", err)
+	}
+	html := string(htmlRaw)
+	js := string(jsRaw)
+	css := string(cssRaw)
+
+	for _, id := range []string{
+		"ops-backup-max-total", "ops-scheduler-retention", "ops-scheduler-run-history",
+		"ops-scheduler-run-retention", "ops-vector-maint-interval",
+		"ops-vector-version-retention", "ops-vector-maint-wait",
+		"system-status-banner", "system-status-badge", "system-status-models",
+		"system-status-progress", "system-status-error", "system-status-action",
+	} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("admin.html missing element id %q", id)
+		}
+	}
+
+	for _, needle := range []string{
+		"{ key: 'backup_max_total_mb', id: 'ops-backup-max-total', int: true, default: 0, zeroOrRange: [64, 102400] }",
+		"{ key: 'scheduler_retention_days', id: 'ops-scheduler-retention', int: true, default: 7, min: 1, max: 365 }",
+		"{ key: 'scheduler_run_history_enabled', id: 'ops-scheduler-run-history', type: 'checkbox', default: true }",
+		"{ key: 'scheduler_run_retention_days', id: 'ops-scheduler-run-retention', int: true, default: 7, min: 1, max: 365 }",
+		"{ key: 'vector_maintenance_interval_hours', id: 'ops-vector-maint-interval', int: true, default: 1, min: 1, max: 168 }",
+		"{ key: 'vector_version_retention_hours', id: 'ops-vector-version-retention', int: true, default: 1, min: 1, max: 720 }",
+		"{ key: 'vector_maintenance_wait_seconds', id: 'ops-vector-maint-wait', int: true, default: 30, min: 5, max: 600 }",
+	} {
+		if !strings.Contains(js, needle) {
+			t.Errorf("admin.js missing operations designGroup field %s", needle)
+		}
+	}
+
+	for _, needle := range []string{
+		"'/api/admin/system-status'",
+		"renderSystemStatusBanner",
+		"refreshSystemStatus",
+		"startSystemStatusPolling",
+		"system-status-banner",
+		"'monitor-system'",
+		"'monitor-storage'",
+		"'monitor-recent-runs'",
+		"renderMonitorSystem(m)",
+		"renderMonitorStorage(m)",
+		"monitor.system.index",
+		"storage.scheduler.recent_runs",
+		"pending_chains",
+		"recent_runs",
+		"terminal_rows",
+		"last_maintenance",
+		"fts_ready",
+		"max_total_mb",
+		"last_success_at",
+		"freelist_bytes",
+		"deleted_rows",
+		"small_fragments",
+		"last_reconcile_at",
+	} {
+		if !strings.Contains(js, needle) {
+			t.Errorf("admin.js missing storage/system hook %q", needle)
+		}
+	}
+
+	for _, sel := range []string{".system-status-banner", "#monitor-system", "#monitor-storage", ".monitor-chip"} {
+		if !strings.Contains(css, sel) {
+			t.Errorf("admin.css missing style hook %q", sel)
+		}
+	}
+}

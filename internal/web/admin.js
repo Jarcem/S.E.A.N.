@@ -33,6 +33,16 @@
     running: 'info', done: 'ok', scheduled: 'info', cancelled: 'neutral', skipped: 'neutral'
   };
 
+  // Embedding 索引重建状态（GET /api/admin/system-status 与 monitor.system.index 共用）。
+  var EMBEDDING_STATUS_META = {
+    ok: { label: '正常', tone: 'ok', summary: 'Embedding 索引与当前生效模型/维度一致。' },
+    rebuild_required: { label: '需要重建', tone: 'warn', summary: '当前 Embedding 模型/维度与索引不一致，向量/混合检索已暂停；需停服重建索引。' },
+    rebuilding: { label: '重建中', tone: 'info', summary: 'Embedding 索引正在重建；基线完成前向量/混合检索不可用。' },
+    failed: { label: '重建失败', tone: 'danger', summary: 'Embedding 索引重建失败；向量/混合检索不可用，请处理后重新运行重建。' }
+  };
+  var EMBEDDING_PHASE_LABEL = { db: '重算 DB 向量', baseline: '重建基线索引', baseline_pending: '等待启动后基线' };
+  var SYSTEM_STATUS_POLL_MS = 30000;
+
   var MVP_FIELDS = [
     { key: 'seed', id: 'mvp-seed', int: true },
     { key: 'version', id: 'mvp-version', int: true },
@@ -142,10 +152,17 @@
       fields: [
         { key: 'backup_interval_hours', id: 'ops-backup-interval', int: true },
         { key: 'backup_keep', id: 'ops-backup-keep', int: true },
+        { key: 'backup_max_total_mb', id: 'ops-backup-max-total', int: true, default: 0, zeroOrRange: [64, 102400] },
         { key: 'log_retention_days', id: 'ops-log-retention', int: true },
         { key: 'audit_retention_days', id: 'ops-audit-retention', int: true },
         { key: 'alert_eval_seconds', id: 'ops-alert-eval', int: true },
-        { key: 'alert_webhook_url', id: 'ops-alert-webhook', type: 'text' }
+        { key: 'alert_webhook_url', id: 'ops-alert-webhook', type: 'text' },
+        { key: 'scheduler_retention_days', id: 'ops-scheduler-retention', int: true, default: 7, min: 1, max: 365 },
+        { key: 'scheduler_run_history_enabled', id: 'ops-scheduler-run-history', type: 'checkbox', default: true },
+        { key: 'scheduler_run_retention_days', id: 'ops-scheduler-run-retention', int: true, default: 7, min: 1, max: 365 },
+        { key: 'vector_maintenance_interval_hours', id: 'ops-vector-maint-interval', int: true, default: 1, min: 1, max: 168 },
+        { key: 'vector_version_retention_hours', id: 'ops-vector-version-retention', int: true, default: 1, min: 1, max: 720 },
+        { key: 'vector_maintenance_wait_seconds', id: 'ops-vector-maint-wait', int: true, default: 30, min: 5, max: 600 }
       ]
     },
     archive: {
@@ -201,7 +218,12 @@
     reviewDetail: null,
     monitor: null,
     monitorError: '',
-    monitorTimer: null
+    monitorTimer: null,
+    systemStatus: null,
+    systemStatusError: '',
+    systemStatusTimer: null,
+    systemStatusLoading: false,
+    systemStatusRequest: 0
   };
 
   var authEpoch = 0;
@@ -568,6 +590,7 @@
     // 再次进入运行监控时静默刷新一次（首次进入由 LOADERS 加载）。
     if (tab === 'monitor' && previous !== tab && state.loaded.monitor) loadMonitor({ silent: true });
     syncMonitorAutoRefresh();
+    if (state.me !== null) refreshSystemStatus();
   }
 
   function ensureTabLoaded(tab) {
@@ -603,6 +626,8 @@
     authEpoch += 1;
     stopAllPollers();
     stopMonitorAutoRefresh();
+    stopSystemStatusPolling();
+    hideSystemStatusBanner();
     state.loaded = Object.create(null);
     state.tabLoading = Object.create(null);
     state.loading = Object.create(null);
@@ -636,6 +661,10 @@
     state.storageConfig = null;
     state.monitor = null;
     state.monitorError = '';
+    state.systemStatus = null;
+    state.systemStatusError = '';
+    state.systemStatusLoading = false;
+    state.systemStatusRequest += 1;
 
     hideOneTimeKey();
 
@@ -703,6 +732,7 @@
   }
 
   function showLoginView(message) {
+    hideSystemStatusBanner();
     $('boot').hidden = true;
     $('app-view').hidden = true;
     $('login-view').hidden = false;
@@ -734,6 +764,8 @@
     state.tab = null;
     activateTab(initial, { updateHash: false, scroll: false });
     window.scrollTo(0, 0);
+    startSystemStatusPolling();
+    refreshSystemStatus();
   }
 
   async function checkSession() {
@@ -3752,6 +3784,7 @@
       var elx = $(f.id);
       if (!elx) return;
       var v = c[f.key];
+      if ((v === undefined || v === null) && f.default !== undefined) v = f.default;
       if (f.type === 'checkbox') {
         elx.checked = !!v;
       } else if (f.type === 'json') {
@@ -3823,6 +3856,18 @@
       var num = Number(v);
       if (!isFinite(num)) { failForm(g.errorId, '参数 ' + f.key + ' 不是有效数字。', elx); return null; }
       if (f.int && !Number.isInteger(num)) { failForm(g.errorId, '参数 ' + f.key + ' 必须是整数。', elx); return null; }
+      if (Array.isArray(f.zeroOrRange) && num !== 0 && (num < f.zeroOrRange[0] || num > f.zeroOrRange[1])) {
+        failForm(g.errorId, '参数 ' + f.key + ' 需为 0（不限）或 ' + f.zeroOrRange[0] + '–' + f.zeroOrRange[1] + ' 之间的整数。', elx);
+        return null;
+      }
+      if (typeof f.min === 'number' && num < f.min) {
+        failForm(g.errorId, '参数 ' + f.key + ' 不能小于 ' + f.min + '。', elx);
+        return null;
+      }
+      if (typeof f.max === 'number' && num > f.max) {
+        failForm(g.errorId, '参数 ' + f.key + ' 不能大于 ' + f.max + '。', elx);
+        return null;
+      }
       payload[f.key] = num;
     }
     return payload;
@@ -4101,6 +4146,198 @@
   }
 
   // ===========================================================================
+  // 全局系统状态横幅（GET /api/admin/system-status）
+  // ===========================================================================
+  function hasEmbeddingFields(obj) {
+    if (!isObj(obj)) return false;
+    return hasOwn(obj, 'embedding_status') || hasOwn(obj, 'rebuild_required') ||
+      hasOwn(obj, 'current_model') || hasOwn(obj, 'index_model');
+  }
+
+  // 兼容 {"index": EmbeddingState}、monitor.system.index 以及直接返回 EmbeddingState 的响应。
+  function unwrapEmbeddingState(data) {
+    if (!isObj(data)) return null;
+    if (isObj(data.index)) return data.index;
+    if (isObj(data.system)) {
+      if (isObj(data.system.index)) return data.system.index;
+      if (hasEmbeddingFields(data.system)) return data.system;
+    }
+    if (isObj(data.data) && isObj(data.data.index)) return data.data.index;
+    if (hasEmbeddingFields(data)) return data;
+    return null;
+  }
+
+  function normalizeEmbeddingStatus(raw) {
+    var k = s(raw).trim().toLowerCase().replace(/-/g, '_');
+    if (k === 'ok') return 'ok';
+    if (k === 'rebuild_required' || k === 'required') return 'rebuild_required';
+    if (k === 'rebuilding') return 'rebuilding';
+    if (k === 'failed' || k === 'error') return 'failed';
+    return '';
+  }
+
+  function embeddingStatusOf(index) {
+    if (!isObj(index)) return '';
+    var status = normalizeEmbeddingStatus(index.embedding_status !== undefined ? index.embedding_status : index.status);
+    // 防御性处理：状态字段缺失或仍为 ok 但 rebuild_required=true 时，仍按待重建处理。
+    if (index.rebuild_required === true && (!status || status === 'ok')) status = 'rebuild_required';
+    return status;
+  }
+
+  function embeddingDimText(dim) {
+    if (dim === undefined || dim === null || dim === '') return '—';
+    return s(dim) + ' 维';
+  }
+
+  function embeddingModelText(model, dim) {
+    var m = (model === undefined || model === null || model === '') ? '—' : s(model);
+    var d = embeddingDimText(dim);
+    if (m === '—' && d === '—') return '—';
+    return m + ' · ' + d;
+  }
+
+  function embeddingProgressInfo(progress) {
+    if (!isObj(progress)) return { hasProgress: false, text: '', pct: null, error: '' };
+    var phaseRaw = s(progress.phase).trim();
+    var phase = phaseRaw ? (EMBEDDING_PHASE_LABEL[phaseRaw.toLowerCase()] || phaseRaw) : '';
+    var doneRaw = progress.done;
+    var totalRaw = progress.total;
+    var done = (doneRaw === undefined || doneRaw === null || doneRaw === '') ? NaN : Number(doneRaw);
+    var total = (totalRaw === undefined || totalRaw === null || totalRaw === '') ? NaN : Number(totalRaw);
+    var hasDone = isFinite(done);
+    var hasTotal = isFinite(total);
+    var pct = (hasDone && hasTotal && total > 0) ? Math.min(100, Math.max(0, (done / total) * 100)) : null;
+    var parts = [];
+    if (phase) parts.push('阶段 ' + phase);
+    if (hasDone && hasTotal) parts.push(monitorCountText(done) + ' / ' + monitorCountText(total));
+    else if (hasDone) parts.push('已完成 ' + monitorCountText(done));
+    else if (hasTotal) parts.push('总计 ' + monitorCountText(total));
+    if (pct !== null) parts.push((Math.round(pct * 10) / 10).toFixed(1) + '%');
+    if (progress.started_at !== undefined && progress.started_at !== null && progress.started_at !== '') {
+      parts.push('开始于 ' + formatTime(progress.started_at));
+    }
+    return { hasProgress: parts.length > 0, text: parts.join(' · '), pct: pct, error: s(progress.error).trim() };
+  }
+
+  function embeddingDefaultAction(status) {
+    if (status === 'rebuild_required' || status === 'failed') {
+      return '停服后运行 `sean maintenance index rebuild --reembed`（仅索引损坏或恢复场景可去掉 --reembed），完成后启动 SEAN 等待基线索引完成。';
+    }
+    if (status === 'rebuilding') return '等待服务启动后的基线索引完成；期间向量/混合检索不可用，请勿中途停服。';
+    if (status === 'ok') return '无需操作。';
+    return '—';
+  }
+
+  function embeddingActionText(index, status) {
+    var action = s(pick(index, 'action')).trim();
+    return action || embeddingDefaultAction(status);
+  }
+
+  function hideSystemStatusBanner() {
+    var banner = $('system-status-banner');
+    if (!banner) return;
+    banner.hidden = true;
+    banner.classList.remove('tone-warn', 'tone-info', 'tone-danger');
+    ['system-status-badge', 'system-status-summary', 'system-status-models', 'system-status-progress',
+      'system-status-error', 'system-status-action', 'system-status-meta'].forEach(function (id) {
+      var node = $(id);
+      if (!node) return;
+      node.textContent = '';
+      if (id === 'system-status-error' || id === 'system-status-meta') node.hidden = true;
+    });
+    var badgeNode = $('system-status-badge');
+    if (badgeNode) badgeNode.className = 'badge badge-neutral';
+  }
+
+  function renderSystemStatusBanner(data) {
+    var banner = $('system-status-banner');
+    if (!banner) return;
+    var index = unwrapEmbeddingState(data);
+    if (!index) { hideSystemStatusBanner(); return; }
+    var status = embeddingStatusOf(index);
+    if (!status || status === 'ok') { hideSystemStatusBanner(); return; }
+    var meta = EMBEDDING_STATUS_META[status] || { label: status, tone: 'neutral', summary: '' };
+    banner.classList.remove('tone-warn', 'tone-info', 'tone-danger');
+    if (meta.tone !== 'neutral') banner.classList.add('tone-' + meta.tone);
+    var badgeNode = $('system-status-badge');
+    if (badgeNode) {
+      badgeNode.textContent = meta.label;
+      badgeNode.className = 'badge badge-' + meta.tone;
+    }
+    var setText = function (id, text) { var node = $(id); if (node) node.textContent = text; };
+    setText('system-status-title', 'Embedding 索引状态');
+    setText('system-status-summary', meta.summary);
+    setText('system-status-models', '当前：' + embeddingModelText(index.current_model, index.current_dim) +
+      ' → 索引：' + embeddingModelText(index.index_model, index.index_dim));
+    var progress = embeddingProgressInfo(index.progress);
+    setText('system-status-progress', '进度：' + (progress.hasProgress ? progress.text : '—'));
+    var errorText = s(pick(index, 'last_error')).trim();
+    if (progress.error && errorText.indexOf(progress.error) === -1) {
+      errorText = errorText ? errorText + '；' + progress.error : progress.error;
+    }
+    var errorNode = $('system-status-error');
+    if (errorNode) {
+      if (errorText) { errorNode.textContent = '错误：' + errorText; errorNode.hidden = false; }
+      else { errorNode.textContent = ''; errorNode.hidden = true; }
+    }
+    setText('system-status-action', '建议操作：' + embeddingActionText(index, status));
+    var metaBits = [];
+    if (index.schema_version !== undefined && index.schema_version !== null && index.schema_version !== '') {
+      metaBits.push('Schema v' + s(index.schema_version));
+    }
+    if (index.built_at !== undefined && index.built_at !== null && index.built_at !== '') metaBits.push('基线构建 ' + formatTime(index.built_at));
+    if (index.last_rebuild_at !== undefined && index.last_rebuild_at !== null && index.last_rebuild_at !== '') {
+      metaBits.push('最近重建 ' + formatTime(index.last_rebuild_at));
+    }
+    if (index.updated_at !== undefined && index.updated_at !== null && index.updated_at !== '') {
+      metaBits.push('状态更新 ' + formatTime(index.updated_at));
+    }
+    var metaNode = $('system-status-meta');
+    if (metaNode) {
+      if (metaBits.length) { metaNode.textContent = metaBits.join(' · '); metaNode.hidden = false; }
+      else { metaNode.textContent = ''; metaNode.hidden = true; }
+    }
+    banner.hidden = false;
+  }
+
+  async function refreshSystemStatus() {
+    if (state.me === null || state.systemStatusLoading) return;
+    var epoch = authEpoch;
+    var req = ++state.systemStatusRequest;
+    state.systemStatusLoading = true;
+    try {
+      var data = await api('/api/admin/system-status');
+      if (epoch !== authEpoch || req !== state.systemStatusRequest) return;
+      state.systemStatus = unwrapEmbeddingState(data);
+      state.systemStatusError = '';
+      renderSystemStatusBanner(data);
+    } catch (err) {
+      if (epoch !== authEpoch || req !== state.systemStatusRequest || (err && err.status === 401)) return;
+      state.systemStatusError = (err && err.message) || '系统状态加载失败';
+      // /api/admin/system-status 暂不可用时不打扰其他管理端功能，仅隐藏横幅等待下次刷新。
+      hideSystemStatusBanner();
+    } finally {
+      if (req === state.systemStatusRequest) state.systemStatusLoading = false;
+    }
+  }
+
+  function stopSystemStatusPolling() {
+    if (state.systemStatusTimer !== null && state.systemStatusTimer !== undefined) {
+      clearInterval(state.systemStatusTimer);
+      state.systemStatusTimer = null;
+    }
+  }
+
+  // 仅登录后启动；页面隐藏时跳过轮询，重新可见时立即刷新一次。
+  function startSystemStatusPolling() {
+    stopSystemStatusPolling();
+    state.systemStatusTimer = window.setInterval(function () {
+      if (state.me === null || document.hidden) return;
+      refreshSystemStatus();
+    }, SYSTEM_STATUS_POLL_MS);
+  }
+
+  // ===========================================================================
   // 运行监控（GET /api/admin/monitor）
   // ===========================================================================
   var MONITOR_REFRESH_MS = 15000;
@@ -4264,6 +4501,64 @@
     } else if (s(update.status) === 'error' && s(update.error)) {
       card.appendChild(el('p', { class: 'field-hint' }, '更新检查失败：' + s(update.error) + (s(update.checked_at) ? '（' + formatTime(update.checked_at) + '）' : '')));
     }
+    return card;
+  }
+
+  // ---------- 系统状态（Embedding 索引） ----------
+  function monitorEmbeddingState(m) {
+    if (!isObj(m)) return null;
+    if (isObj(m.system)) {
+      if (isObj(m.system.index)) return m.system.index;
+      if (hasEmbeddingFields(m.system)) return m.system;
+    }
+    if (isObj(m.index)) return m.index;
+    if (hasEmbeddingFields(m)) return m;
+    return null;
+  }
+
+  function renderMonitorSystem(m) {
+    var index = monitorEmbeddingState(m);
+    var card = el('section', { class: 'card monitor-detail-card', id: 'monitor-system', 'aria-label': '系统状态' });
+    if (!index) {
+      card.appendChild(el('div', { class: 'card-head' }, el('h2', null, '系统状态')));
+      card.appendChild(emptyBox('暂无系统状态数据。', '服务端未返回 monitor.system.index。'));
+      return card;
+    }
+    var status = embeddingStatusOf(index);
+    var meta = EMBEDDING_STATUS_META[status] || { label: status || '未知', tone: 'neutral', summary: '' };
+    var statusNode = status ? badge(meta.label, meta.tone, status) : el('span', { class: 'muted' }, '—');
+    card.appendChild(el('div', { class: 'card-head' },
+      el('h2', null, '系统状态'),
+      el('div', { class: 'monitor-card-head-right' },
+        statusNode,
+        el('span', { class: 'muted small' }, 'Embedding 索引与重建'))));
+    if (status === 'ok') {
+      card.appendChild(el('p', { class: 'monitor-ok-line' }, '正常：' + (meta.summary || 'Embedding 索引与当前模型/维度一致。')));
+    } else if (status) {
+      card.appendChild(el('p', { class: 'monitor-status-line' }, meta.summary));
+    }
+    var progress = embeddingProgressInfo(index.progress);
+    var errorText = s(pick(index, 'last_error')).trim();
+    if (progress.error && errorText.indexOf(progress.error) === -1) {
+      errorText = errorText ? errorText + '；' + progress.error : progress.error;
+    }
+    card.appendChild(el('div', { class: 'meta-grid' },
+      monitorFact('当前模型', s(pick(index, 'current_model')) || '—'),
+      monitorFact('当前维度', embeddingDimText(index.current_dim)),
+      monitorFact('索引模型', s(pick(index, 'index_model')) || '—'),
+      monitorFact('索引维度', embeddingDimText(index.index_dim)),
+      monitorFact('Schema', index.schema_version !== undefined && index.schema_version !== null && index.schema_version !== '' ? 'v' + s(index.schema_version) : '—'),
+      monitorFact('最近重建', formatTime(index.last_rebuild_at)),
+      monitorFact('基线构建', formatTime(index.built_at)),
+      monitorFact('状态更新', formatTime(index.updated_at))));
+    card.appendChild(el('div', { class: 'monitor-progress-row' },
+      el('span', { class: 'monitor-progress-label' }, '进度'),
+      progress.hasProgress ? el('span', null, progress.text) : el('span', { class: 'muted' }, '—'),
+      progress.pct !== null
+        ? el('progress', { class: 'monitor-progress', max: '100', value: progress.pct.toFixed(1), 'aria-label': '重建进度 ' + progress.pct.toFixed(1) + '%' })
+        : null));
+    if (errorText) card.appendChild(el('p', { class: 'monitor-alert', role: 'alert' }, '最近错误：' + errorText));
+    card.appendChild(el('p', { class: 'monitor-action' }, '建议操作：' + embeddingActionText(index, status)));
     return card;
   }
 
@@ -5058,6 +5353,180 @@
     return card;
   }
 
+  // ---------- 存储与保留（monitor.storage + 顶层 scheduler 兼容） ----------
+  function monitorBytes(v) {
+    if (v === undefined || v === null || v === '') return '—';
+    var text = formatBytes(v);
+    return text || s(v);
+  }
+
+  function monitorMsText(v) {
+    if (v === undefined || v === null || v === '') return '—';
+    var n = Number(v);
+    if (!isFinite(n)) return s(v);
+    if (n >= 1000) return (n / 1000).toFixed(2) + ' s';
+    return Math.round(n) + ' ms';
+  }
+
+  function monitorAnyText(v) {
+    if (v === undefined || v === null || v === '') return '—';
+    if (Array.isArray(v)) return v.length ? v.map(function (x) { return s(x); }).join('、') : '无';
+    if (isObj(v)) {
+      var keys = Object.keys(v);
+      return keys.length ? keys.map(function (k) { return k + ':' + s(v[k]); }).join(' · ') : '无';
+    }
+    return s(v);
+  }
+
+  function monitorPendingChainChips(raw) {
+    var items = [];
+    if (isObj(raw)) {
+      Object.keys(raw).forEach(function (k) {
+        items.push({ key: k, raw: raw[k], count: monitorCount(raw[k], 0) });
+      });
+    } else if (Array.isArray(raw)) {
+      raw.forEach(function (item, i) {
+        if (isObj(item)) {
+          items.push({
+            key: s(pick(item, 'job_type', 'type', 'kind')) || ('#' + (i + 1)),
+            raw: pick(item, 'count', 'value', 'pending'),
+            count: monitorCount(pick(item, 'count', 'value', 'pending'), 0)
+          });
+        } else {
+          items.push({ key: '#' + (i + 1), raw: item, count: monitorCount(item, 0) });
+        }
+      });
+    } else {
+      return el('span', { class: 'muted' }, '—');
+    }
+    if (!items.length) return el('span', { class: 'muted' }, '暂无');
+    items.sort(function (a, b) { return b.count - a.count || String(a.key).localeCompare(String(b.key)); });
+    return el('div', { class: 'monitor-chip-row' }, items.map(function (item) {
+      return el('span', { class: 'monitor-chip' + (item.count > 1 ? ' is-warn' : '') },
+        el('code', null, item.key),
+        el('strong', null, monitorCountText(item.raw)));
+    }));
+  }
+
+  function renderMonitorStorage(m) {
+    var storage = isObj(m.storage) ? m.storage : {};
+    var topScheduler = isObj(m.scheduler) ? m.scheduler : {};
+    var db = isObj(storage.db) ? storage.db : {};
+    var backups = isObj(storage.backups) ? storage.backups : {};
+    var scheduler = isObj(storage.scheduler) ? storage.scheduler : {};
+    var index = isObj(storage.index) ? storage.index : {};
+    var lancedb = isObj(storage.lancedb) ? storage.lancedb : {};
+    var lastMaint = isObj(lancedb.last_maintenance) ? lancedb.last_maintenance : {};
+
+    // 兼容约定：优先 storage.scheduler.*，同时回退顶层 monitor.scheduler.*。
+    var pendingChains = null;
+    if (hasOwn(scheduler, 'pending_chains') && scheduler.pending_chains !== undefined && scheduler.pending_chains !== null) {
+      pendingChains = scheduler.pending_chains;
+    } else if (hasOwn(topScheduler, 'pending_chains')) {
+      pendingChains = topScheduler.pending_chains;
+    }
+    var terminalRows = pick(scheduler, 'terminal_rows');
+    if (terminalRows === undefined) terminalRows = pick(topScheduler, 'terminal_rows');
+    // 最近运行：优先 monitor.storage.scheduler.recent_runs，兼容顶层 monitor.scheduler.recent_runs。
+    var recentRuns = [];
+    if (Array.isArray(scheduler.recent_runs)) recentRuns = scheduler.recent_runs;
+    else if (Array.isArray(storage.recent_runs)) recentRuns = storage.recent_runs;
+    else if (Array.isArray(topScheduler.recent_runs)) recentRuns = topScheduler.recent_runs;
+
+    var dbPath = s(pick(db, 'path'));
+    var dbPathNode = dbPath ? el('code', { class: 'mono' }, dbPath) : '—';
+    var capText = '—';
+    if (backups.max_total_mb !== undefined && backups.max_total_mb !== null && backups.max_total_mb !== '') {
+      var cap = Number(backups.max_total_mb);
+      capText = isFinite(cap) ? (cap === 0 ? '不限' : s(cap) + ' MB') : s(backups.max_total_mb);
+    }
+    var ftsReadyNode = lancedb.fts_ready === true ? badge('就绪', 'ok')
+      : lancedb.fts_ready === false ? badge('未就绪', 'warn') : '—';
+    var maintOkNode = lastMaint.ok === true ? badge('成功', 'ok')
+      : lastMaint.ok === false ? badge('失败', 'danger') : '—';
+    var maintError = s(pick(lastMaint, 'error')).trim();
+
+    var card = el('section', { class: 'card monitor-detail-card', id: 'monitor-storage', 'aria-label': '存储与保留' },
+      el('div', { class: 'card-head' },
+        el('h2', null, '存储与保留'),
+        el('span', { class: 'muted small' }, 'SQLite / 备份 / 调度 / LanceDB')));
+
+    card.appendChild(el('div', { class: 'monitor-storage-block' },
+      el('h3', { class: 'monitor-subhead' }, '数据库与备份'),
+      el('div', { class: 'meta-grid' },
+        monitorFact('数据库后端', s(pick(db, 'backend')) || '—'),
+        monitorFact('数据库路径', dbPathNode),
+        monitorFact('数据库大小', monitorBytes(db.size_bytes)),
+        monitorFact('WAL 大小', monitorBytes(db.wal_bytes)),
+        monitorFact('SHM 大小', monitorBytes(db.shm_bytes)),
+        monitorFact('Freelist', monitorBytes(db.freelist_bytes)),
+        monitorFact('备份份数', monitorCountText(backups.count)),
+        monitorFact('备份总大小', monitorBytes(backups.total_bytes)),
+        monitorFact('最近成功备份', formatTime(backups.last_success_at)),
+        monitorFact('保留份数', monitorCountText(backups.keep)),
+        monitorFact('备份总量上限', capText))));
+
+    card.appendChild(el('div', { class: 'monitor-storage-block' },
+      el('h3', { class: 'monitor-subhead' }, '调度与索引'),
+      el('div', { class: 'monitor-pending-block' },
+        el('span', { class: 'meta-label' }, '调度 pending 链（按类型）'),
+        monitorPendingChainChips(pendingChains)),
+      el('div', { class: 'meta-grid' },
+        monitorFact('终态任务行数', monitorCountText(terminalRows)),
+        monitorFact('索引 dirty', monitorCountText(index.dirty)),
+        monitorFact('索引 stale', monitorCountText(index.stale)),
+        monitorFact('最近 reconcile', formatTime(index.last_reconcile_at)))));
+
+    card.appendChild(el('div', { class: 'monitor-storage-block' },
+      el('h3', { class: 'monitor-subhead' }, 'LanceDB 派生索引'),
+      el('div', { class: 'meta-grid' },
+        monitorFact('版本数', monitorCountText(lancedb.version)),
+        monitorFact('行数', monitorCountText(lancedb.rows)),
+        monitorFact('删除行', monitorCountText(lancedb.deleted_rows)),
+        monitorFact('Fragments', monitorCountText(lancedb.fragments)),
+        monitorFact('Small fragments', monitorCountText(lancedb.small_fragments)),
+        monitorFact('目录大小', monitorBytes(lancedb.total_bytes)),
+        monitorFact('索引', monitorAnyText(lancedb.indices)),
+        monitorFact('FTS', ftsReadyNode),
+        monitorFact('最近维护', formatTime(lastMaint.at)),
+        monitorFact('维护结果', maintOkNode))));
+    if (maintError) card.appendChild(el('p', { class: 'monitor-alert' }, '最近维护错误：' + maintError));
+
+    var runRows = [];
+    recentRuns.forEach(function (run) {
+      if (!isObj(run)) return;
+      if (runRows.length >= 100) return;
+      var jobType = s(pick(run, 'job_type', 'jobType')) || '—';
+      var jobNode = el('code', { class: 'mono' }, monitorTruncate(jobType, 48));
+      var kind = s(pick(run, 'kind'));
+      jobNode.setAttribute('title', jobType + (kind ? ' · ' + kind : ''));
+      var errText = s(pick(run, 'error'));
+      var errNode = errText
+        ? el('span', { class: 'mono monitor-run-error' }, monitorTruncate(errText, 120))
+        : el('span', { class: 'muted' }, '—');
+      if (errText) errNode.setAttribute('title', errText);
+      runRows.push([
+        cell('任务类型', jobNode),
+        cell('状态', statusBadge(run.status)),
+        cell('尝试', monitorCountText(run.attempt)),
+        cell('开始', formatTime(run.started_at)),
+        cell('结束', formatTime(run.finished_at)),
+        cell('耗时', monitorMsText(run.duration_ms)),
+        cell('错误', errNode)
+      ]);
+    });
+    var runsWrap = el('div', { id: 'monitor-recent-runs' });
+    if (runRows.length) {
+      runsWrap.appendChild(buildTable(['任务类型', '状态', '尝试', '开始', '结束', '耗时', '错误'], runRows));
+    } else {
+      runsWrap.appendChild(el('p', { class: 'empty' }, '暂无最近运行记录。'));
+    }
+    card.appendChild(el('div', { class: 'monitor-storage-block' },
+      el('h3', { class: 'monitor-subhead' }, '最近运行记录' + (runRows.length ? ' · 最近 ' + runRows.length + ' 条' : '')),
+      runsWrap));
+    return card;
+  }
+
   // ---------- 组合与加载 ----------
   function renderMonitor() {
     var root = $('monitor-root');
@@ -5078,6 +5547,9 @@
       el('div', { class: 'monitor-group' },
         el('h3', { class: 'eyebrow' }, '健康与调用'),
         el('div', { class: 'monitor-grid' }, renderMonitorStatus(m), kpiSection)),
+      el('div', { class: 'monitor-group' },
+        el('h3', { class: 'eyebrow' }, '存储与系统状态'),
+        el('div', { class: 'monitor-grid' }, renderMonitorSystem(m), renderMonitorStorage(m))),
       el('div', { class: 'monitor-group' },
         el('h3', { class: 'eyebrow' }, '资产与治理'),
         el('div', { class: 'monitor-grid' }, distributions[0], distributions[1], renderMonitorGovernance(m), renderMonitorUsage(m), renderMonitorFeedback(m), renderMonitorReconcile(m))),
@@ -5282,6 +5754,7 @@
 
     document.addEventListener('visibilitychange', function () {
       syncMonitorAutoRefresh();
+      if (!document.hidden && state.me !== null) refreshSystemStatus();
     });
   }
 

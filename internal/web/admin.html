@@ -59,6 +59,23 @@
       </div>
     </header>
 
+    <!-- 全局系统状态横幅（Embedding 索引重建状态；ok 时隐藏，所有管理端页面可见） -->
+    <div id="system-status-banner" class="system-status-banner" role="status" aria-live="polite" hidden>
+      <div class="system-status-head">
+        <span class="system-status-dot" aria-hidden="true"></span>
+        <strong class="system-status-title" id="system-status-title">Embedding 索引状态</strong>
+        <span class="badge badge-neutral" id="system-status-badge">—</span>
+        <span class="system-status-summary" id="system-status-summary"></span>
+      </div>
+      <div class="system-status-body">
+        <p class="system-status-line" id="system-status-models"></p>
+        <p class="system-status-line" id="system-status-progress"></p>
+        <p class="system-status-error" id="system-status-error" hidden></p>
+        <p class="system-status-action" id="system-status-action"></p>
+        <p class="system-status-meta muted small" id="system-status-meta" hidden></p>
+      </div>
+    </div>
+
     <div class="layout">
       <nav class="sidenav" aria-label="管理面板导航">
         <a class="nav-link is-active" href="#monitor" data-tab="monitor" aria-current="page">
@@ -1456,7 +1473,7 @@ Content-Type: application/json
               <h2 id="operations-config-title">可观测与运维（R-12）</h2>
               <button class="btn btn-secondary btn-sm" id="ops-reload" type="button">重新读取</button>
             </div>
-            <p class="field-hint">备份、保留期与告警评估配置。PostgreSQL 16 / PG CI 与权重导入导出（先走 admin API）为固定口径，不在本页配置。</p>
+            <p class="field-hint">备份、保留期与告警评估配置。PostgreSQL 16 / PG CI 与权重导入导出（先走 admin API）为固定口径，不在本页配置。备份文件为压缩后的数据库快照 <code>.db.gz</code>（仅数据库，不含 LanceDB 派生索引；恢复后需重建索引）；保留份数 <code>backup_keep</code> 与总量上限 <code>backup_max_total_mb</code> 同时约束裁剪，始终保留最新一份。以下保留期、上限与间隔由运行时任务读取，保存后立即按新配置裁剪备份。</p>
             <form id="ops-form" class="form" novalidate>
               <div class="field-grid-3">
                 <div class="field">
@@ -1467,19 +1484,40 @@ Content-Type: application/json
                 <div class="field">
                   <label class="field-label" for="ops-backup-keep">备份保留份数 <code>backup_keep</code></label>
                   <input id="ops-backup-keep" type="number" step="1" min="1" max="365" inputmode="numeric">
-                  <span class="field-hint">默认 14。</span>
+                  <span class="field-hint">默认 7，建议 3–7（已有部署保留原值）。</span>
                 </div>
+                <div class="field">
+                  <label class="field-label" for="ops-backup-max-total">备份总量上限（MB） <code>backup_max_total_mb</code></label>
+                  <input id="ops-backup-max-total" type="number" step="1" min="0" max="102400" inputmode="numeric">
+                  <span class="field-hint">默认 0 = 不限；可填 0 或 64–102400。超过上限时从最旧备份开始裁剪，始终保留最新一份。</span>
+                </div>
+              </div>
+              <div class="field-grid-3">
                 <div class="field">
                   <label class="field-label" for="ops-log-retention">运行事件日志保留（天） <code>log_retention_days</code></label>
                   <input id="ops-log-retention" type="number" step="1" min="1" max="3650" inputmode="numeric">
                   <span class="field-hint">默认 30；清理 search_event / search_feedback / wiki_hint_event（不影响审计、知识/证据与激活 trace 固定 7 天）。</span>
                 </div>
-              </div>
-              <div class="field-grid-3">
                 <div class="field">
                   <label class="field-label" for="ops-audit-retention">审计保留（天） <code>audit_retention_days</code></label>
                   <input id="ops-audit-retention" type="number" step="1" min="1" max="3650" inputmode="numeric">
                   <span class="field-hint">默认 90；清理前归档。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-scheduler-retention">调度终态任务保留（天） <code>scheduler_retention_days</code></label>
+                  <input id="ops-scheduler-retention" type="number" step="1" min="1" max="365" inputmode="numeric">
+                  <span class="field-hint">默认 7，范围 1–365；清理已完成/失败的一次性调度任务，周期任务保留。</span>
+                </div>
+              </div>
+              <div class="field-row">
+                <label class="switch" for="ops-scheduler-run-history"><input id="ops-scheduler-run-history" type="checkbox"><span>记录逐次运行历史 <code>scheduler_run_history_enabled</code></span></label>
+              </div>
+              <p class="field-hint switch-hint">默认开启；关闭后不再新增 <code>scheduler_run</code> 运行历史记录（已有记录仍按保留天数清理）。</p>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="ops-scheduler-run-retention">运行历史保留（天） <code>scheduler_run_retention_days</code></label>
+                  <input id="ops-scheduler-run-retention" type="number" step="1" min="1" max="365" inputmode="numeric">
+                  <span class="field-hint">默认 7，范围 1–365；清理 <code>scheduler_run</code> 旧记录。</span>
                 </div>
                 <div class="field">
                   <label class="field-label" for="ops-alert-eval">告警评估间隔（秒） <code>alert_eval_seconds</code></label>
@@ -1492,6 +1530,24 @@ Content-Type: application/json
                   <span class="field-hint">HTTP(S) URL；触发/恢复都 POST JSON，并写 audit_log。</span>
                 </div>
               </div>
+              <div class="field-grid-3">
+                <div class="field">
+                  <label class="field-label" for="ops-vector-maint-interval">向量维护间隔（小时） <code>vector_maintenance_interval_hours</code></label>
+                  <input id="ops-vector-maint-interval" type="number" step="1" min="1" max="168" inputmode="numeric">
+                  <span class="field-hint">默认 1，范围 1–168；周期执行 LanceDB optimize/cleanup。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-vector-version-retention">向量版本保留（小时） <code>vector_version_retention_hours</code></label>
+                  <input id="ops-vector-version-retention" type="number" step="1" min="1" max="720" inputmode="numeric">
+                  <span class="field-hint">默认 1，范围 1–720；清理更旧的 LanceDB 版本文件（LanceDB 不备份、可重建）。</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ops-vector-maint-wait">向量维护等待（秒） <code>vector_maintenance_wait_seconds</code></label>
+                  <input id="ops-vector-maint-wait" type="number" step="1" min="5" max="600" inputmode="numeric">
+                  <span class="field-hint">默认 30，范围 5–600；写入后等待维护完成的时长。</span>
+                </div>
+              </div>
+              <p class="field-hint">以上配置保存后由运行时任务读取并在下次调度/清理/维护时生效；备份保存后立即裁剪。</p>
               <p class="form-error" id="ops-error" role="alert" hidden></p>
               <div class="form-actions">
                 <button class="btn btn-primary" id="ops-submit" type="submit">保存运维配置</button>

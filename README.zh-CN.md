@@ -478,6 +478,7 @@ POST /api/events/turn-concluded
 - **在线 A/B 实验（SNN-V4）** — 管理端表单编辑实验 ID、启用、on 臂比例、分桶盐、作用域（全局/project/knowledge_domain）、起止时间；保存写入 `/api/config/experiment`，报告见 `GET /api/admin/experiments/report`。
 - **更新检查（GitHub Release）** — 管理端表单编辑启用、检查间隔（分钟）、Release API URL 与只写 token；保存后写入 settings 并审计，启用时立即触发一次后台检查；结果展示在监控页服务状态卡片与 `monitor.update`。
 - **动态角色绑定** — API Key 标签页列出/新增/删除 `role_binding`（选择 Key、角色、ACL 域或全局）；即时生效并吊销相关会话，写审计。
+- **配置热更新语义** — 配置保存即校验、持久化并写审计，默认无需重启：MVP、激活、治理、蒸馏一致性、Taxonomy、反馈学习、在线实验、运维、归档、Wiki 维护计划与更新检查均按各自读取时机生效；备份/告警间隔与 Wiki 计划间隔变更会重排待执行的调度任务，更新检查保存后立即触发检查并重排定时器（`enabled` 关闭时轮询/唤醒，开启后按新间隔）。模型与存储配置保存会触发无感自重启（数据库切换不迁移数据、切换检索引擎需重建索引）；OSS 仅预留。
 - **证据与模式** — 提案证据通过 chunk / 来源文档 / turn digest 验证并写入 `verification` 链字段；原始来源文件可删除而分块与证据链仍可验证。多页 Docling 文档按页生成知识并自动建立结构边；Wiki-M 生成/审阅/回滚见上表 API。
 
 <br/>

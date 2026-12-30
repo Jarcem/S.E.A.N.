@@ -32,6 +32,16 @@ jobs:
       - name: Worker smoke test
         run: python python/tests/smoke_test.py
 
+  agent-turn-hook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Agent turn-hook tests
+        run: python -m unittest discover -s integrations/agent-turn-hook/tests -v
+
   config-hotreload:
     runs-on: ubuntu-latest
     steps:

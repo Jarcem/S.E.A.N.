@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -121,7 +122,10 @@ func TestOperationsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.BackupIntervalHours != 24 || cfg.BackupKeep != 14 || cfg.LogRetentionDays != 30 || cfg.AuditRetentionDays != 90 || cfg.AlertEvalSeconds != 30 {
+	if cfg.BackupIntervalHours != 24 || cfg.BackupKeep != 7 || cfg.BackupMaxTotalMB != 0 ||
+		cfg.LogRetentionDays != 30 || cfg.AuditRetentionDays != 90 || cfg.AlertEvalSeconds != 30 ||
+		cfg.SchedulerRetentionDays != 7 || !cfg.SchedulerRunHistoryEnabled || cfg.SchedulerRunRetentionDays != 7 ||
+		cfg.VectorMaintenanceIntervalHours != 1 || cfg.VectorVersionRetentionHours != 1 || cfg.VectorMaintenanceWaitSeconds != 30 {
 		t.Fatalf("unexpected operations defaults: %+v", cfg)
 	}
 	cfg.AlertEvalSeconds = 10
@@ -132,6 +136,63 @@ func TestOperationsConfig(t *testing.T) {
 	cfg.AlertWebhookURL = "https://example.invalid/hook"
 	if _, err := s.SaveOperationsConfig(ctx, cfg, "test"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOperationsConfigLegacyJSONDefaultsAndNormalization(t *testing.T) {
+	// An older client only sends the six original fields.
+	legacy := `{"backup_interval_hours":12,"backup_keep":14,"log_retention_days":20,"audit_retention_days":60,"alert_eval_seconds":45,"alert_webhook_url":""}`
+	var cfg OperationsConfig
+	if err := json.Unmarshal([]byte(legacy), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BackupKeep != 14 {
+		t.Fatalf("persisted backup_keep should not be silently overwritten: %+v", cfg)
+	}
+	if cfg.BackupMaxTotalMB != 0 || cfg.SchedulerRetentionDays != 7 || !cfg.SchedulerRunHistoryEnabled || cfg.SchedulerRunRetentionDays != 7 ||
+		cfg.VectorMaintenanceIntervalHours != 1 || cfg.VectorVersionRetentionHours != 1 || cfg.VectorMaintenanceWaitSeconds != 30 {
+		t.Fatalf("legacy JSON did not receive new-field defaults: %+v", cfg)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("legacy JSON after defaulting should validate: %v", err)
+	}
+
+	// Explicitly disabling run history must survive unmarshalling.
+	var disabled OperationsConfig
+	if err := json.Unmarshal([]byte(`{"scheduler_run_history_enabled":false}`), &disabled); err != nil {
+		t.Fatal(err)
+	}
+	if disabled.SchedulerRunHistoryEnabled {
+		t.Fatal("explicit scheduler_run_history_enabled=false was overridden")
+	}
+
+	// Zero values for new numeric knobs normalize to defaults; the unlimited
+	// backup cap stays 0.
+	zeroes := OperationsConfig{BackupMaxTotalMB: 0, SchedulerRetentionDays: 0, SchedulerRunRetentionDays: 0, VectorMaintenanceIntervalHours: 0, VectorVersionRetentionHours: 0, VectorMaintenanceWaitSeconds: 0}
+	normalized := NormalizeOperationsConfig(zeroes)
+	if normalized.BackupKeep != 7 || normalized.BackupMaxTotalMB != 0 || normalized.SchedulerRetentionDays != 7 || normalized.SchedulerRunRetentionDays != 7 ||
+		normalized.VectorMaintenanceIntervalHours != 1 || normalized.VectorVersionRetentionHours != 1 || normalized.VectorMaintenanceWaitSeconds != 30 {
+		t.Fatalf("unexpected normalized config: %+v", normalized)
+	}
+	if err := normalized.Validate(); err != nil {
+		t.Fatalf("normalized config should validate: %v", err)
+	}
+
+	// Ranges from the storage remediation design.
+	bad := DefaultOperationsConfig()
+	bad.BackupMaxTotalMB = 10
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected invalid backup_max_total_mb")
+	}
+	bad = DefaultOperationsConfig()
+	bad.SchedulerRetentionDays = 0
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected invalid scheduler_retention_days")
+	}
+	bad = DefaultOperationsConfig()
+	bad.VectorMaintenanceWaitSeconds = 4
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected invalid vector_maintenance_wait_seconds")
 	}
 }
 

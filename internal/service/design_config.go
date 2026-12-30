@@ -155,18 +155,94 @@ func (c TaxonomyReplanConfig) Validate() error {
 	return nil
 }
 
-// OperationsConfig is the R-12 backup/log/alert configuration.
+// OperationsConfig is the R-12 backup/log/alert configuration plus the
+// storage-governance knobs for scheduler history, vector maintenance and
+// backup caps.
 type OperationsConfig struct {
-	BackupIntervalHours int    `json:"backup_interval_hours"`
-	BackupKeep          int    `json:"backup_keep"`
-	LogRetentionDays    int    `json:"log_retention_days"`
-	AuditRetentionDays  int    `json:"audit_retention_days"`
-	AlertEvalSeconds    int    `json:"alert_eval_seconds"`
-	AlertWebhookURL     string `json:"alert_webhook_url"`
+	BackupIntervalHours            int    `json:"backup_interval_hours"`
+	BackupKeep                     int    `json:"backup_keep"`
+	BackupMaxTotalMB               int    `json:"backup_max_total_mb"`
+	LogRetentionDays               int    `json:"log_retention_days"`
+	AuditRetentionDays             int    `json:"audit_retention_days"`
+	AlertEvalSeconds               int    `json:"alert_eval_seconds"`
+	AlertWebhookURL                string `json:"alert_webhook_url"`
+	SchedulerRetentionDays         int    `json:"scheduler_retention_days"`
+	SchedulerRunHistoryEnabled     bool   `json:"scheduler_run_history_enabled"`
+	SchedulerRunRetentionDays      int    `json:"scheduler_run_retention_days"`
+	VectorMaintenanceIntervalHours int    `json:"vector_maintenance_interval_hours"`
+	VectorVersionRetentionHours    int    `json:"vector_version_retention_hours"`
+	VectorMaintenanceWaitSeconds   int    `json:"vector_maintenance_wait_seconds"`
 }
 
 func DefaultOperationsConfig() OperationsConfig {
-	return OperationsConfig{BackupIntervalHours: 24, BackupKeep: 14, LogRetentionDays: 30, AuditRetentionDays: 90, AlertEvalSeconds: 30}
+	return OperationsConfig{
+		BackupIntervalHours:            24,
+		BackupKeep:                     7,
+		BackupMaxTotalMB:               0, // 0 means unlimited.
+		LogRetentionDays:               30,
+		AuditRetentionDays:             90,
+		AlertEvalSeconds:               30,
+		SchedulerRetentionDays:         7,
+		SchedulerRunHistoryEnabled:     true,
+		SchedulerRunRetentionDays:      7,
+		VectorMaintenanceIntervalHours: 1,
+		VectorVersionRetentionHours:    1,
+		VectorMaintenanceWaitSeconds:   30,
+	}
+}
+
+// NormalizeOperationsConfig fills missing/zero values for the newer storage
+// governance fields with their documented defaults. backup_max_total_mb keeps
+// its 0 ("unlimited") meaning and is never replaced. scheduler_run_history_enabled
+// is a boolean; missing fields are defaulted by UnmarshalJSON, while an explicit
+// false is preserved.
+func NormalizeOperationsConfig(cfg OperationsConfig) OperationsConfig {
+	d := DefaultOperationsConfig()
+	if cfg.BackupIntervalHours == 0 {
+		cfg.BackupIntervalHours = d.BackupIntervalHours
+	}
+	if cfg.BackupKeep == 0 {
+		cfg.BackupKeep = d.BackupKeep
+	}
+	if cfg.LogRetentionDays == 0 {
+		cfg.LogRetentionDays = d.LogRetentionDays
+	}
+	if cfg.AuditRetentionDays == 0 {
+		cfg.AuditRetentionDays = d.AuditRetentionDays
+	}
+	if cfg.AlertEvalSeconds == 0 {
+		cfg.AlertEvalSeconds = d.AlertEvalSeconds
+	}
+	if cfg.SchedulerRetentionDays == 0 {
+		cfg.SchedulerRetentionDays = d.SchedulerRetentionDays
+	}
+	if cfg.SchedulerRunRetentionDays == 0 {
+		cfg.SchedulerRunRetentionDays = d.SchedulerRunRetentionDays
+	}
+	if cfg.VectorMaintenanceIntervalHours == 0 {
+		cfg.VectorMaintenanceIntervalHours = d.VectorMaintenanceIntervalHours
+	}
+	if cfg.VectorVersionRetentionHours == 0 {
+		cfg.VectorVersionRetentionHours = d.VectorVersionRetentionHours
+	}
+	if cfg.VectorMaintenanceWaitSeconds == 0 {
+		cfg.VectorMaintenanceWaitSeconds = d.VectorMaintenanceWaitSeconds
+	}
+	return cfg
+}
+
+// UnmarshalJSON starts from the defaults so an older client that omits the new
+// storage governance fields (especially the boolean scheduler_run_history_enabled)
+// gets the documented defaults instead of zero values. Explicitly supplied
+// values, including false and backup_max_total_mb=0, override the defaults.
+func (c *OperationsConfig) UnmarshalJSON(data []byte) error {
+	type plain OperationsConfig
+	cfg := DefaultOperationsConfig()
+	if err := json.Unmarshal(data, (*plain)(&cfg)); err != nil {
+		return err
+	}
+	*c = cfg
+	return nil
 }
 
 func (c OperationsConfig) Validate() error {
@@ -175,6 +251,9 @@ func (c OperationsConfig) Validate() error {
 	}
 	if c.BackupKeep < 1 || c.BackupKeep > 365 {
 		return fmt.Errorf("backup_keep must be in [1,365], got %d", c.BackupKeep)
+	}
+	if c.BackupMaxTotalMB != 0 && (c.BackupMaxTotalMB < 64 || c.BackupMaxTotalMB > 102400) {
+		return fmt.Errorf("backup_max_total_mb must be 0 (unlimited) or in [64,102400], got %d", c.BackupMaxTotalMB)
 	}
 	if c.LogRetentionDays < 1 || c.LogRetentionDays > 3650 {
 		return fmt.Errorf("log_retention_days must be in [1,3650], got %d", c.LogRetentionDays)
@@ -190,6 +269,21 @@ func (c OperationsConfig) Validate() error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("alert_webhook_url must be an http(s) URL")
 		}
+	}
+	if c.SchedulerRetentionDays < 1 || c.SchedulerRetentionDays > 365 {
+		return fmt.Errorf("scheduler_retention_days must be in [1,365], got %d", c.SchedulerRetentionDays)
+	}
+	if c.SchedulerRunRetentionDays < 1 || c.SchedulerRunRetentionDays > 365 {
+		return fmt.Errorf("scheduler_run_retention_days must be in [1,365], got %d", c.SchedulerRunRetentionDays)
+	}
+	if c.VectorMaintenanceIntervalHours < 1 || c.VectorMaintenanceIntervalHours > 168 {
+		return fmt.Errorf("vector_maintenance_interval_hours must be in [1,168], got %d", c.VectorMaintenanceIntervalHours)
+	}
+	if c.VectorVersionRetentionHours < 1 || c.VectorVersionRetentionHours > 720 {
+		return fmt.Errorf("vector_version_retention_hours must be in [1,720], got %d", c.VectorVersionRetentionHours)
+	}
+	if c.VectorMaintenanceWaitSeconds < 5 || c.VectorMaintenanceWaitSeconds > 600 {
+		return fmt.Errorf("vector_maintenance_wait_seconds must be in [5,600], got %d", c.VectorMaintenanceWaitSeconds)
 	}
 	return nil
 }
@@ -355,11 +449,13 @@ func (s *Service) LoadOperationsConfig(ctx context.Context) (OperationsConfig, e
 		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			return cfg, fmt.Errorf("parse %s: %w", operationsConfigSetting, err)
 		}
+		cfg = NormalizeOperationsConfig(cfg)
 	}
 	return cfg, nil
 }
 
 func (s *Service) SaveOperationsConfig(ctx context.Context, cfg OperationsConfig, actor string) (OperationsConfig, error) {
+	cfg = NormalizeOperationsConfig(cfg)
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
 	}
@@ -370,7 +466,7 @@ func (s *Service) SaveOperationsConfig(ctx context.Context, cfg OperationsConfig
 	if err := s.St.SetSetting(ctx, operationsConfigSetting, string(raw)); err != nil {
 		return cfg, err
 	}
-	_ = s.audit(ctx, actor, "config_change", "operations_config", "default", "", "allow", fmt.Sprintf("backup_interval_hours=%d backup_keep=%d log_retention_days=%d audit_retention_days=%d", cfg.BackupIntervalHours, cfg.BackupKeep, cfg.LogRetentionDays, cfg.AuditRetentionDays))
+	_ = s.audit(ctx, actor, "config_change", "operations_config", "default", "", "allow", fmt.Sprintf("backup_interval_hours=%d backup_keep=%d backup_max_total_mb=%d log_retention_days=%d audit_retention_days=%d scheduler_retention_days=%d scheduler_run_history_enabled=%t scheduler_run_retention_days=%d vector_maintenance_interval_hours=%d vector_version_retention_hours=%d vector_maintenance_wait_seconds=%d", cfg.BackupIntervalHours, cfg.BackupKeep, cfg.BackupMaxTotalMB, cfg.LogRetentionDays, cfg.AuditRetentionDays, cfg.SchedulerRetentionDays, cfg.SchedulerRunHistoryEnabled, cfg.SchedulerRunRetentionDays, cfg.VectorMaintenanceIntervalHours, cfg.VectorVersionRetentionHours, cfg.VectorMaintenanceWaitSeconds))
 	// Apply changed backup/alert cadences immediately to already-queued jobs.
 	_ = s.RescheduleOperationsJobs(ctx)
 	return cfg, nil

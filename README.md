@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.2.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.2.0">Release notes &amp; download</a></p>
+<p align="center"><strong>v1.3.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.3.0">Release notes &amp; download</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
 3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall, periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
-v1.2.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+v1.3.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
 
 `turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
 
@@ -83,6 +83,12 @@ v1.2.0 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2026-12-30 · v1.3.0: cross-platform turn-end hooks for mainstream agents (v1.3.0)
+
+- **Cross-platform turn-end capture** — new `integrations/agent-turn-hook/` provides a stdlib-only collector, per-platform hook setups and Amp/OpenCode plugins for Claude Code, Codex, Gemini CLI, Qwen Code, Cursor/Grok Build, Trae, WorkBuddy/CodeBuddy, Windsurf, Kiro, Cline, GitHub Copilot CLI, OpenCode and Amp; Aider, Roo Code and Zed use wrapper/MCP fallbacks. Hooks fail open, read the key from the environment, omit optional project/domain by default and keep a contiguous per-session `turn_seq`.
+- **Tests, CI and contract sync** — 28 unit/CLI tests plus a dedicated `agent-turn-hook` CI job; the platform setup matrix cites official references. `POST /api/agent/turn` is documented in the contract and `GET /api/agent/guide` as the Wiki-Hint coverage denominator, and DSH adapter docs explain the opt-in reporting path.
+- **Release process and DSH plugin** — legacy standalone release-note files were consolidated into GitHub Releases + `CHANGELOG.md` with the process in `RELEASING.md`. The DSH turn-hook package is unchanged at 1.2.0; `sean-turn-hook-1.2.0.tgz` remains on the v1.2.0 release.
+
 ### 2026-12-30 · v1.2.0: M1.1-A governance, security, rollback and config hot reload (v1.2.0)
 
 - **Error-citation review and knowledge governance** — new human error-citation review API and monitor card plus the `error_citation_review` table; persisted authority, claim and conflict fields with `merge_content` resolution and conflict recheck; knowledge versions snapshot their chunks, and the admin UI can roll back to a version and re-sync the search index and Wiki; erasure covers versions, Wiki state, conflicts, feedback and the activation graph, and whole sessions can be deleted.
@@ -95,13 +101,6 @@ v1.2.0 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Update-notice Release link** — the monitor status card's “查看 Release” anchor now uses `safeLink()`, so it carries a real `href` and opens the published GitHub Release in a new tab; previously `el('a', {href: ...})` silently dropped the destination because `el()` ignores raw `href`/`src`. A regression test guards the admin script.
 - **DSH turn-hook install notes** — README documents the prebuilt `sean-turn-hook-1.1.1.tgz` package from the v1.1.1 release and the source-install command; the plugin package is unchanged at 1.1.1.
 - **Documentation sync** — public README, CHANGELOG, release notes and evaluation-facing help/report text use neutral descriptions; technical boundaries remain.
-
-### 2026-12-29 · v1.1.1: Jarcem/SEAN rename, SHA-256 CI, DSH 0.4 and confidence-config fixes (v1.1.1)
-
-- **Repository and module path** — the public repository moved to [`Jarcem/SEAN`](https://github.com/Jarcem/SEAN); the Go module path is now `github.com/Jarcem/SEAN`, the update-check default endpoint and docs use the new repository, and v1.1.1 is the first tagged release with the new module path and endpoint (`go install github.com/Jarcem/SEAN/cmd/sean@latest` resolves to v1.1.1). The v1.1.0 assets remain unchanged; GitHub redirects the old endpoint.
-- **CI for SHA-256 repositories** — workflows upgraded to `actions/checkout@v7`, `actions/setup-go@v7` and `actions/setup-python@v7`; `pg-ci` now reads `go-version-file: go.mod`. Both `ci` and `pg-ci` pass on v1.1.1.
-- **DSH 0.4 turn-hook compatibility** — `integrations/dsh-turn-hook` widens `engines.dsh` to `^0.4.0-rc.1` so it loads on DSH 0.4.0-rc.1; hook surfaces are unchanged.
-- **Confidence configuration fixes** — for knowledge domains without a saved Wiki maintenance plan, Wiki-M `risk_policy.min_confidence` now falls back to MVP `reusable_min_confidence` (saved plans still override). Review-ticket reasons identify the policy, domain and plan source. Explicit zero values for `reusable_min_confidence`, `hybrid_default_valid_days`, `wiki_hint_limit` and `wiki_hint_summary_chars` now survive restarts. Existing open tickets are not auto-closed.
 
 ## SEAN is for you if
 
@@ -569,7 +568,7 @@ In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose
 
 #### Automatic session-end capture
 
-For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. Install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.3.0; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
 
 ```yaml
 - id: sean-turn-hook

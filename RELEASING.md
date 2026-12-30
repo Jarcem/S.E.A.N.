@@ -26,14 +26,14 @@ Build from a clean worktree at the release tag with Go 1.27.3 and `CGO_ENABLED=0
 | Linux | `amd64`, `x86` (32-bit / Go `386`), `arm64` | `sean-vX.Y.Z-linux-{amd64,x86,arm64}.tar.gz` (contains `sean`) |
 | macOS | `amd64` (Intel), `arm64` (Apple Silicon) | `sean-vX.Y.Z-macos-{amd64,arm64}.tar.gz` (contains `sean`) |
 | Windows | `amd64`, `x86` (32-bit / Go `386`), `arm64` | `sean-vX.Y.Z-windows-{amd64,x86,arm64}.exe` and matching `.zip` (contains `sean.exe`) |
-| DSH plugin | — | `sean-turn-hook-X.Y.Z.tgz` (from `npm pack`; rename the generated tarball) |
-| Checksums | — | `SHA256SUMS.txt` covering every binary archive/executable and the plugin package (not itself) |
+| DSH plugin | — | `sean-turn-hook-<package-version>.tgz` (from `npm pack`; rename the generated tarball) — **only when the plugin package changes**; otherwise the unchanged package remains on the release that shipped it and README keeps that link |
+| Checksums | — | `SHA256SUMS.txt` covering every shipped binary archive/executable and, when included, the plugin package (not itself) |
 
 Checks before publishing:
 
 - `go version -m` shows the module version and Go version; `file` confirms ELF/PE/Mach-O architecture and linkage.
 - Tar archives contain the executable at the expected path; each Windows zip's `sean.exe` hash equals the standalone exe.
-- `shasum -a 256 -c SHA256SUMS.txt` passes; `npm pack` contains the expected files and `package.json` version.
+- `shasum -a 256 -c SHA256SUMS.txt` passes; when the DSH plugin package is shipped, `npm pack` contains the expected files and `package.json` version.
 - Smoke-test native macOS builds (`--version`, `/health`, `/ready`); record in the release record that Linux/Windows non-native targets were cross-compiled and verifier-checked unless actually executed on those systems.
 - macOS builds are not Developer ID-signed/notarized; keep the Gatekeeper note in the Release body.
 

@@ -4,7 +4,7 @@ Launched by the Go server via ``python -m sean_worker`` (with ``python/``
 on ``sys.path``). See ``server.main``.
 """
 
-__version__ = "1.3.1"
+__version__ = "1.4.0"
 
 
 def __getattr__(name):

@@ -186,11 +186,11 @@ h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.4; }
 
 /* ---------- 全局系统状态横幅（Embedding 索引重建） ---------- */
 .system-status-banner {
-  margin: 8px clamp(10px, 1.6vw, 20px) 0;
-  padding: 6px 12px;
+  margin: 6px clamp(10px, 1.6vw, 20px) 0;
+  padding: 4px 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   border: 1px solid var(--warn-border);
   border-left: 4px solid var(--warn);
   border-radius: 12px;
@@ -210,7 +210,7 @@ h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.4; }
 /* 布局改版：模型/进度/建议操作/Schema 元信息并排为一行，异常时把横幅压到约 60px，
    让 1440×900 首屏的 KPI、质量环与系统/质量门仍然完整可见（移动端自动换行）。 */
 .system-status-body { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 1px 12px; }
-.system-status-line { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-soft); overflow-wrap: anywhere; }
+.system-status-line { margin: 0; font-size: 12px; line-height: 1.35; color: var(--text-soft); overflow-wrap: anywhere; }
 .system-status-error {
   flex: 1 1 100%;
   margin: 0;
@@ -223,7 +223,7 @@ h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.4; }
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.system-status-action { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+.system-status-action { margin: 0; font-size: 12px; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
 .system-status-meta { margin: 0; line-height: 1.5; }
 
 /* ---------- 布局 ---------- */

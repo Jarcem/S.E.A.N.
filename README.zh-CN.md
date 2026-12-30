@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.3.1</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.3.1">发布说明与下载</a></p>
+<p align="center"><strong>v1.4.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.4.0">发布说明与下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.3.1 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.4.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -83,6 +83,12 @@ v1.3.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2026-12-31 · v1.4.0：存储膨胀治理与管理台布局改版（v1.4.0）
+
+- **存储膨胀治理** — 周期任务改为每类一条固定行并带租约/心跳，`scheduler_run` 保留有界运行历史；`knowledge_index_state` 驱动脏集增量对账；LanceDB 写入改用 `merge_insert`，新增单飞 `/maintain` 与 `/stats`；备份改为 gzip（`.db.gz`）并按份数/总量裁剪、恢复前校验；Embedding 模型/维度变更进入 fail-closed 的重建状态机；`sean maintenance` 新增 `db vacuum`、`db prune-jobs`、`backup restore`、`legacy` 与 `index rebuild`；补齐存储指标、告警、WebUI 与 PostgreSQL 索引状态修复。`schema_migrations` 升至 v5（纯新增）。
+- **管理台布局改版** — 运行监控首屏收拢 12 个 KPI、8 个质量环、6 个系统环与 7 个系统数字，指标定义、原始计数与明细表下沉到「资产与队列 / 治理与实验 / 调度与审计」分组（最近运行默认显示 6 条，可展开全部）。配置页在保持 13 个配置组、121 个字段不变的前提下改为 5 个 Tab，支持语义分组、卡片级搜索、未保存标记与离开守卫，并用 `sessionStorage` 记住当前 Tab。两页均支持到 390 px 的响应式布局与基础键盘/ARIA 无障碍；Embedding 全局横幅改为紧凑两行。仅界面改版：不新增依赖、构建步骤，不改变 API、权限或审计。
+- **升级与兼容** — 首次 v5 启动前停止旧实例（旧二进制会重新产生重复周期链）；旧 `.db` 备份与既有运维配置继续有效；Embedding 模型/维度变更后需执行 `sean maintenance index rebuild --reembed`；LanceDB 是派生索引、可重建（C1/C2 仍不做）；DSH turn-hook 插件包仍为 1.2.0，保留在 v1.2.0 Release。Linux/Windows 目标为交叉编译与静态校验，macOS arm64/amd64 已完成原生冒烟。
+
 ### 2026-12-31 · v1.3.1：可复用性复核原因拆分（v1.3.1）
 
 - **复核原因分开显示** — 蒸馏复核工单不再统一写“LLM 不可用或置信度低”，而是分别说明：LLM 未配置、LLM 调用失败、每日预算耗尽，或 `reusable_confidence X is below threshold Y`（附实际值与配置阈值）。同一条工单可同时列出 `confidence` 与 `reusable_confidence` 两道阈值的失败。
@@ -94,13 +100,6 @@ v1.3.1 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **跨平台 turn-end 采集** — 新增 `integrations/agent-turn-hook/`：Python 标准库采集器、各平台原生 hook 配置与 Amp/OpenCode 插件，覆盖 Claude Code、Codex、Gemini CLI、Qwen Code、Cursor/Grok Build、Trae、WorkBuddy/CodeBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode 与 Amp；Aider、Roo Code、Zed 走 wrapper/MCP 兜底。hook 默认 fail-open、Key 只读环境变量、默认省略可选 project/domain，并按会话维护连续 `turn_seq`。
 - **测试、CI 与契约同步** — 28 个单元/CLI 测试与独立 `agent-turn-hook` CI job；平台配置矩阵附官方参考。`POST /api/agent/turn` 已写入契约与 `GET /api/agent/guide`，作为 Wiki-Hint 覆盖率分母，DSH 适配文档说明可选上报路径。
 - **发布流程与 DSH 插件** — 历史独立发布说明文件已收口到 GitHub Release 与 `CHANGELOG.md`，流程见 `RELEASING.md`。DSH turn-hook 包未改动，仍为 1.2.0；`sean-turn-hook-1.2.0.tgz` 保留在 v1.2.0 Release。
-
-### 2026-12-30 · v1.2.0：M1.1-A 治理、安全与回滚收口 + 配置热重载修复（v1.2.0）
-
-- **错误引用复核与知识治理** — 新增人工错误引用复核 API 与监控卡、`error_citation_review` 表；持久化权威/claim/冲突字段并支持 `merge_content` 裁决与冲突重检；知识版本保存分块快照，管理端可按版本回滚并重同步检索与 Wiki；擦除覆盖版本、Wiki、冲突、反馈与激活图，并新增会话整体删除。
-- **输入边界与权限** — 按 API Key 的 QPS/burst 与并发限制、按 IP 的管理端限流与登录锁定、可信代理感知、上传统计上限与 SSRF 安全下载；反馈使用独立 `feedback` 权限动作。归档新增 `local`/`oss` 配置，OSS 仍仅预留。
-- **配置热重载修复** — 备份/告警间隔修改会重排待执行任务；Wiki 维护计划的 `enabled`/`interval_minutes`/`merge_window_seconds` 在运行期生效；更新检查配置保存后立即唤醒并重置计时器。
-- **DSH 插件** — DSH turn-hook 包升级到 `1.2.0`（文档修正 `minChars` 默认 120 并明确范围，运行行为未变）；新增的 API、调度与更新检查回归测试随现有 CI Go 测试 job 运行。
 
 ## SEAN 适合你，如果你
 
@@ -162,7 +161,7 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：流式全宽布局与 12 列运行监控仪表盘（服务/模型提供方状态条、KPI、知识与队列、SNN、熔断、预算、治理概览、采纳/噪声反馈、AUC 使用率与 Wiki-Hint、存储与系统状态、traces、审计），加上模型配置与存储配置卡片、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：流式全宽布局与监控优先的仪表盘（服务状态条、12 个 KPI、8 个质量环、6 个系统环、存储/质量门/预算卡片，以及资产与队列、治理与实验、调度与审计明细分组），加上 5 个 Tab 的配置工作区（13 个配置组、121 个字段；支持卡片搜索与未保存守卫）、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
@@ -306,7 +305,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td>
 
-**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：12 列运行监控仪表盘（服务/模型提供方状态条、KPI、分布、SNN、熔断、预算、治理概览、存储与系统状态、traces、审计），模型配置与存储配置卡片，资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核与 Agent 接入指南。
+**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：监控优先的仪表盘（服务状态条、12 个 KPI、8 个质量环、6 个系统环、存储与质量门卡片，以及资产与队列、治理与实验、调度与审计明细分组，含最近运行、traces 与审计），5 个 Tab 的配置工作区（13 个配置组、121 个字段；搜索与未保存守卫），资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核与 Agent 接入指南。
 
 </td>
 <td>
@@ -429,24 +428,23 @@ POST /api/events/turn-concluded
 
 ### 运行监控
 
-监控页是 12 列仪表盘，每 15 秒自动刷新：
+监控页每 15 秒自动刷新，围绕首屏组织信息。
 
-- **服务状态条** — 运行状态、数据库 / 检索引擎、Schema 版本、Worker 健康、运行时长、版本、当前 Embedding / LLM 提供方，以及 GitHub Release 更新检查结果（发现新版本时显示提示与 Release 链接）。
-- **关键指标** — MCP 检索 / 提案调用与错误、HTTP 请求、知识数、待复核、观察期、导入任务、调度队列、API Key。
-- **知识与队列** — 知识按状态 / 知识域 / 项目分布；导入任务与调度任务状态。
-- **SNN 激活层** — 全局 α、最大跳数、阈值、边权归一化、图节点 / 边数与自强化保护。
-- **质量门与预算** — 熔断器状态、按 session 的自动发布断路器状态（打开 / 跟踪的 session 与阈值）、每日 LLM 提炼次数 / token 使用情况及已配置的项目 / 知识域限额。
-- **治理概览** — LLM-Wiki 节点数、待复核、观察期到期、API Key 状态、今日剩余提炼次数。
-- **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；另含按 `activation_enabled` 的 on/off 分组与人工错误引用率（`error_citation_rate`）；卡片内附口径说明。
-- **AUC 使用率与 Wiki-Hint** — 近 30 天 `search_task_coverage`、`search_calls_per_turn`、`feedback_coverage_rate`、`session_id_coverage`，以及 `wiki_hint_turn_coverage`、`hint_exposure_count`、`hint_to_search_rate`、`hint_to_adoption_rate`、`knowledge_utilization_rate`；空分母显示 `—`，并标注 hint 不等于检索、归因为近似。
-- **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
-- **存储与系统状态** — 数据库 / WAL 大小、备份份数 / 总大小 / 最近成功时间、按类型统计的调度 pending 链、`scheduler_run` 最近运行记录、索引 dirty / stale 数量与 LanceDB 版本 / fragment / 体积；**系统状态**卡片展示 embedding 重建状态、当前 / 索引模型与维度、进度、最近错误与操作指引。当 embedding 状态不是 `ok` 时，管理端所有页面顶部显示全局状态横幅（`rebuild_required` / `rebuilding` / `failed`）；横幅读取 `GET /api/admin/system-status`，因此所有 WebUI 角色都能看到。
+- **服务状态条** — 运行状态（页面头 pill 同步显示，并在检索暂停时追加「检索暂停」、存储需关注时追加「存储需关注」）、数据库 / 检索后端、Worker 健康、Schema 版本、运行时长、版本与 Embedding 状态徽标，并附带存储告警、GitHub Release 更新检查结果（发现新版本时显示版本与 Release 链接，检查失败时显示错误）及 Worker / 状态说明。当 Embedding 状态不是 `ok` 时，页面顶部显示全局横幅，监控页隐藏服务状态条，避免同一状态重复展示。
+- **12 个 KPI** — MCP 检索调用、MCP 提案调用、MCP 错误合计、知识总数、待复核、观察期、导入任务、调度队列、API Key、HTTP 请求、LLM-Wiki 节点、今日剩余提炼。每张卡包含大数字、文字状态标记（颜色不是唯一信息）与一行补充；定义、公式与分母放在 ⓘ tooltip 中。
+- **8 个质量环** — 采纳率、噪声率、反馈覆盖率、明确拒绝率、检索覆盖率、提示→检索、提示→采纳、知识利用率。每个环显示比率及其分子 / 分母；空分母显示 `—`；tooltip 列出公式、方向（越高 / 越低越好）与统计窗口。
+- **系统与存储 ｜ 质量门与预算** — 两张并排卡片，各含 3 个迷你环与 4 / 3 个统计格。**系统与存储**：备份份数 / 保留上限、Embedding 基线、索引健康（dirty / stale），以及 SQLite（含 WAL / 空闲页）、LanceDB（版本 / fragments / 体积）、备份总量、调度队列（pending / running / 终态行），并附存储告警、最近维护 / 对账与「最近运行」跳转。**质量门与预算**：质量门失败率、每日提炼、每日 Token，以及熔断阈值、会话自动发布断路器（打开 / 跟踪）、今日剩余提炼；完整预算 / 限额明细收在脚注旁的折叠块中。
+- **资产与队列** — 知识按状态 / 知识域 / 项目各用一条堆叠条 + 图例展示；导入任务状态；按任务类型以 5 列小格展示调度 pending 链（超过 1 条会高亮）。
+- **治理与实验** — 近 30 天检索采纳与噪声、按 `activation_enabled` 的 on/off 分组、任务结果与人工错误引用复核表单；AUC 使用率与 Wiki-Hint 指标；SNN 激活层参数与图谱摘要；索引对账。指标定义收在 tooltip 或折叠块中。
+- **调度与审计** — 全宽的 `scheduler_run` 最近运行表（最新在前；默认显示最近 6 条，「显示全部 N 条」展开其余，最多 100 条）、最近激活 traces（紧凑行）与审计时间线。
 
-宽屏下卡片按 12 列网格铺排；低于 1220px 回退为两列，低于 1020px 回退为单列。
+ⓘ 按钮在悬停或键盘聚焦时显示说明，`Esc` 或滚动关闭。自动刷新会保留滚动位置、`<details>` 展开状态、当前 tooltip 焦点与错误引用复核表单草稿。布局在 1181 / 1024 / 901 / 721 / 560 px 断点自适应：KPI 从 6 列降为 4/3/2 列，环形指标从 8 列降为 4/2 列；390 px 下无横向溢出。
+
+**Embedding 状态横幅**：当 `embedding_status` 不是 `ok` 时，所有管理端页面顶部显示紧凑两行的全局横幅（高约 60–70 px），展示当前 / 索引模型与维度、重建进度、最近错误与建议操作；横幅读取 `GET /api/admin/system-status`，因此所有管理员角色都能看到；状态同时用文字与颜色表达。监控页的「系统与存储」卡片还会显示 Embedding 基线环。
 
 ### 检索采纳反馈
 
-每次 `search_knowledge` 都会返回 `search_id`，并在每个结果项上标记 `activation_only`。任务结束后，Agent 通过 MCP 工具 `search_feedback` 或 `POST /api/search/feedback` 提交 `task_outcome` 及逐项 `adopted` / `rejected` / `unused` 判定。监控页的 **检索采纳与噪声** 卡片展示最近 30 个 UTC 日的：
+每次 `search_knowledge` 都会返回 `search_id`，并在每个结果项上标记 `activation_only`。任务结束后，Agent 通过 MCP 工具 `search_feedback` 或 `POST /api/search/feedback` 提交 `task_outcome` 及逐项 `adopted` / `rejected` / `unused` 判定。**治理与实验**明细分组中的 **检索采纳与噪声** 卡片（连同首屏的质量环）展示最近 30 个 UTC 日的：
 
 - **反馈覆盖率** = 有反馈的检索数 / 总检索数
 - **采纳率** = adopted / 已反馈检索的返回项总数
@@ -460,23 +458,41 @@ POST /api/events/turn-concluded
 
 **按 `activation_enabled` 分组（SNN A/B）**：`monitor.feedback.by_activation_enabled` 给出 `on`/`off` 两臂的检索数、已反馈检索、返回项、采纳/拒绝/未采纳、采纳率、噪声率、activation-only 曝光率与任务结果分布。在线实验（`GET/POST /api/config/experiment`）开启时由服务端按 `session_id`（无 session 时为 `api_key_id + UTC 日期`）hash 分配实验臂，调用方不能自选；`experiment_id/experiment_arm/assignment_source` 随 `search_event` 落库。
 
-**人工错误引用复核（`error_citation_rate`）**：`POST /api/admin/error-citation/reviews` 记录人工复核（仅 `verdict=adopted` 的返回项；`reviewer` 不能等于反馈提交者；`arm`/`activation_only` 由服务端派生；同一 `search_id+knowledge_id+reviewer` 可更新）。`GET /api/admin/error-citation/reviews` 列出或 `format=jsonl` 导出给离线 `sean-eval review-report`；监控页「检索采纳与噪声」卡展示总体与 on/off 错误引用率，并可录入复核。口径：同一被复核 adopted 项只要有一条非 `correct` 判定即计为错误；无分母时显示 `—`；样本不足仅作参考，不能用 `rejection_rate` 代替。
+**人工错误引用复核（`error_citation_rate`）**：`POST /api/admin/error-citation/reviews` 记录人工复核（仅 `verdict=adopted` 的返回项；`reviewer` 不能等于反馈提交者；`arm`/`activation_only` 由服务端派生；同一 `search_id+knowledge_id+reviewer` 可更新）。`GET /api/admin/error-citation/reviews` 列出或 `format=jsonl` 导出给离线 `sean-eval review-report`；「检索采纳与噪声」卡展示总体与 on/off 错误引用率，并内置复核表单。口径：同一被复核 adopted 项只要有一条非 `correct` 判定即计为错误；无分母时显示 `—`；样本不足仅作参考，不能用 `rejection_rate` 代替。
 
 ### 配置卡片
 
+配置页在保持现有 **13 个配置组、121 个字段** 不变的前提下组织为 **5 个 Tab**。每个配置组仍是独立 `<form>`，拥有自己的保存按钮、校验与错误 / 成功提示；不新增、删减字段，也不合并为一次提交。
+
+| Tab | 配置组 | 字段数 |
+| --- | --- | --- |
+| 检索与激活 | MVP 参数、激活层参数 | 36 |
+| 模型与存储 | 模型配置、存储配置、归档（OSS 预留） | 19 |
+| 治理与质量 | 知识治理、LLM 归属重规划、蒸馏一致性 | 19 |
+| 反馈与实验 | SNN 反馈学习、在线 A/B 实验 | 18 |
+| 运维与计划 | 可观测与运维、Wiki 维护计划、更新检查 | 29 |
+
+- **Tab 与卡片** — Tab 栏吸顶在顶栏下方，并显示各 Tab 的配置组数量；当前 Tab 存在 `sessionStorage` 中，刷新后保持。Tab 可点击切换，也支持 `←`/`→` 与 `Home`/`End`；监控页上的「调整上限」「调整保留」等链接会直接跳到对应 Tab。卡片按 12 列网格排布，组内按语义分组。
+- **搜索** — 搜索框（按 `/` 聚焦）在客户端按标题、描述、分组、字段标签、字段代码与提示文本过滤卡片（多个关键词按 AND 组合）。搜索时 Tab 计数显示命中的配置组数；当前 Tab 无命中时自动切到第一个有命中的 Tab；清空查询（`×`、`Esc` 或删空）后恢复全部卡片与计数。无结果显示「没有匹配的配置项」；搜索不会修改字段值或未保存状态。
+- **未保存状态** — 修改字段后，卡片标记「未保存」、Tab 出现小圆点、该组保存按钮启用，并显示「N 个配置组未保存 · 查看」浮动按钮，点击跳到第一个未保存组。保存后清除该组 dirty 并恢复「已保存」；「重新读取」在放弃未保存修改前会确认；存在未保存修改时离开配置页会确认，关闭或刷新页面会触发浏览器的未保存提示。
+- **字段说明与无障碍** — 字段详细说明、公式与约束放在 ⓘ tooltip 按钮中，悬停或键盘聚焦时显示（`Esc`、点击外部或滚动关闭）；仅少数关键提示保留在行内（`w1 + w2 + w3 ≈ 1`、`默认 7，建议 3–7`、`0 = 不限`）。Tab 使用 `role="tablist"` / `role="tab"` / `role="tabpanel"`，带 `aria-selected`、`aria-controls` 与方向键导航；卡片、开关、输入框与 tooltip 均可键盘操作，保留 `:focus-visible`，并遵循 `prefers-reduced-motion`。布局在 1181 / 1024 / 901 / 721 / 560 px 断点自适应；移动端配置字段降为单列、输入框字号 16 px，390 px 下无横向溢出。
+- **纯前端** — 不引入新依赖或构建步骤；在 `style-src 'self'` CSP 下不使用内联样式；保留现有表单 id 与提交 handler；不改变 API、权限、审计或业务逻辑。
+
+各 Tab 内的配置组：
+
+- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、LLM 响应缓存 TTL（`llm_cache_ttl_seconds`）、`reusable_min_confidence`（可复用性闸门，并作为未配置 Wiki 计划知识域的默认置信度下限；显式 0 表示不设下限）、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；保存后若与当前生效配置不同，服务会自动无感重启生效（无需手动重启）。Embedding 模型 / 维度变更会先置 `embedding_rebuild_required`，重启后状态为 `rebuild_required` 且检索 fail-closed，需执行 `sean maintenance index rebuild --reembed` 重建（见 [Embedding 模型或维度变更](#embedding-模型或维度变更)）。
 - **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；保存后服务会自动无感重启生效（无需手动重启）。**切换数据库后端不会自动迁移已有数据**，且新库中不存在旧会话对应 Key 时会话失效需重新登录；切换检索引擎或 LanceDB 路径后需重建索引。LanceDB 是派生索引，不包含在数据库备份中；恢复数据库后同样需要重建索引。
-- **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、LLM 响应缓存 TTL（`llm_cache_ttl_seconds`）、`reusable_min_confidence`（可复用性闸门，并作为未配置 Wiki 计划知识域的默认置信度下限；显式 0 表示不设下限）、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
-- **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数、`authority_rules`（支持 `source_type`/`source_document_id`/`knowledge_domain`/`project_id`/`owner` 匹配）与治理 API；知识提交支持可选 `claim_key`/`claim_value` 结构化事实。
-- **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
-- **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重（`snn_relatedness_weight` 默认 0.37）。
-- **可观测与运维（R-12）** — 备份间隔 / 保留份数（`backup_keep`，默认 7，建议 3–7）/ 总大小上限（`backup_max_total_mb`，默认 0 = 不限；范围 0 或 64–102400）、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook、调度任务保留（`scheduler_retention_days`，默认 7，范围 1–365）、逐次运行历史（`scheduler_run_history_enabled` 默认 true、`scheduler_run_retention_days` 默认 7，范围 1–365）、向量维护（`vector_maintenance_interval_hours` 默认 1，范围 1–168；`vector_version_retention_hours` 默认 1，范围 1–720；`vector_maintenance_wait_seconds` 默认 30，范围 5–600）；执行备份、激活权重导入导出。这些值在运行时由系统配置驱动（默认值只是初始值），保存即校验 / 持久化 / 审计，并立即重排 backup / alert / `lance_maintenance` 任务、触发一次备份裁剪。完整矩阵见[数据保留](#数据保留)，指标与告警见[可观测与告警](#可观测与告警)。
 - **归档（OSS 预留）** — 管理端「归档（OSS 预留）」表单编辑 `local`/`oss`、endpoint、bucket、region、prefix、Access Key ID 与只写 Secret；`local` 写本地 `audit-archive`；`oss` 仅保存配置并预留接口，当前版本不发起网络请求、不真实上传；`oss` 模式下审计归档会明确失败且不删除审计行。
-- **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。已保存的知识域计划以其 `risk_policy.min_confidence` 为准；未保存计划的知识域回退到 MVP `reusable_min_confidence`（默认 0.7）。
-- **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
+- **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数、`authority_rules`（支持 `source_type`/`source_document_id`/`knowledge_domain`/`project_id`/`owner` 匹配）与治理 API；知识提交支持可选 `claim_key`/`claim_value` 结构化事实。
+- **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重（`snn_relatedness_weight` 默认 0.37）。
+- **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **SNN 反馈学习（V3）** — 管理端表单编辑启用、窗口天数、初始权重/上限、正负向参数、最少/最多 adopted 与同会话去重天数；保存写审计，下一次激活维护生效。
+- **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
 - **在线 A/B 实验（SNN-V4）** — 管理端表单编辑实验 ID、启用、on 臂比例、分桶盐、作用域（全局/project/knowledge_domain）、起止时间；保存写入 `/api/config/experiment`，报告见 `GET /api/admin/experiments/report`。
-- **更新检查（GitHub Release）** — 管理端表单编辑启用、检查间隔（分钟）、Release API URL 与只写 token；保存后写入 settings 并审计，启用时立即触发一次后台检查；结果展示在监控页服务状态卡片与 `monitor.update`。
+- **可观测与运维（R-12）** — 备份间隔 / 保留份数（`backup_keep`，默认 7，建议 3–7）/ 总大小上限（`backup_max_total_mb`，默认 0 = 不限；范围 0 或 64–102400）、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook、调度任务保留（`scheduler_retention_days`，默认 7，范围 1–365）、逐次运行历史（`scheduler_run_history_enabled` 默认 true、`scheduler_run_retention_days` 默认 7，范围 1–365）、向量维护（`vector_maintenance_interval_hours` 默认 1，范围 1–168；`vector_version_retention_hours` 默认 1，范围 1–720；`vector_maintenance_wait_seconds` 默认 30，范围 5–600）；执行备份、激活权重导入导出。这些值在运行时由系统配置驱动（默认值只是初始值），保存即校验 / 持久化 / 审计，并立即重排 backup / alert / `lance_maintenance` 任务、触发一次备份裁剪。完整矩阵见[数据保留](#数据保留)，指标与告警见[可观测与告警](#可观测与告警)。
+- **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。已保存的知识域计划以其 `risk_policy.min_confidence` 为准；未保存计划的知识域回退到 MVP `reusable_min_confidence`（默认 0.7）。
+- **更新检查（GitHub Release）** — 管理端表单编辑启用、检查间隔（分钟）、Release API URL 与只写 token；保存后写入 settings 并审计，启用时立即触发一次后台检查；结果展示在监控页服务状态条（发现新版本或检查失败时）与 `monitor.update`。
 - **动态角色绑定** — API Key 标签页列出/新增/删除 `role_binding`（选择 Key、角色、ACL 域或全局）；即时生效并吊销相关会话，写审计。
 - **配置热更新语义** — 配置保存即校验、持久化并写审计，默认无需重启：MVP、激活、治理、蒸馏一致性、Taxonomy、反馈学习、在线实验、运维、归档、Wiki 维护计划与更新检查均按各自读取时机生效；备份 / 告警 / `lance_maintenance` 间隔变更会重排待执行的调度任务，运维配置保存后立即触发一次备份裁剪（降低 `backup_keep` 或设置 `backup_max_total_mb` 即时生效），调度 / 运行历史 / 向量保留期在下一次 retention、Claim 或维护读取时生效；Wiki 计划间隔变更会重排维护任务；更新检查保存后立即触发检查并重排定时器（`enabled` 关闭时轮询/唤醒，开启后按新间隔）。模型与存储配置保存会触发无感自重启（数据库切换不迁移数据、切换检索引擎或恢复数据库后需重建索引；Embedding 模型 / 维度变更后进入 `rebuild_required` 需执行重建）；OSS 仅预留。
 - **证据与模式** — 提案证据通过 chunk / 来源文档 / turn digest 验证并写入 `verification` 链字段；原始来源文件可删除而分块与证据链仍可验证。多页 Docling 文档按页生成知识并自动建立结构边；Wiki-M 生成/审阅/回滚见上表 API。
@@ -571,7 +587,7 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 #### 自动按会话捕获
 
-要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.3.1 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
+要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.4.0 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
 
 ```yaml
 - id: sean-turn-hook
@@ -841,7 +857,7 @@ Embedding 模型或维度与已有向量不一致时，新旧向量混用会静�
 - **状态与设置**：`index_meta`（JSON：`embedding_model`、`embedding_dim`、`schema_version`、`built_at`、`last_rebuild_at`）记录索引构建时的模型/维度；`knowledge_chunk` 与 `knowledge_version_chunk` 逐行保存 `embedding_model`/`embedding_dim`。首次升级到 v5 且无 `index_meta` 时，以当前生效配置初始化并回填 chunk 行（沿用当前服务已按该配置运行的假设）。
 - **`embedding_status`**：`ok | rebuild_required | rebuilding | failed`；配套 setting `embedding_rebuild_required`、`embedding_rebuild_progress`（`phase` 为 `db` 或 `baseline`，含 `done`、`total`、`started_at`、`error`）与 `embedding_rebuild_last_success_at`。在 **配置 → 模型配置** 保存不同的模型/维度时，先置 `embedding_rebuild_required`，无感重启后状态为 `rebuild_required`。启动时若 `index_meta` 或 chunk 行与当前生效 model/dim 不一致，也会进入 `rebuild_required`。
 - **重建期保护**：`rebuild_required` / `rebuilding` / `failed` 期间跳过自动 reconcile 与索引写入，**向量与混合检索 fail-closed**（返回明确错误，避免用新查询向量匹配旧索引）；FTS-only 降级可作可选开关、默认关闭。重建完成前检索不可用属于预期行为。
-- **WebUI 与 API**：管理端所有页面顶部显示**全局状态横幅**（`ok` 时隐藏；其余状态显示当前/目标 model+dim、进度/错误与操作指引）；监控页有**系统状态**卡片。`GET /api/admin/system-status` 是轻量只读接口（沿用管理端认证，只返回状态字段），`GET /api/admin/monitor` 的 `system.index` 返回同一组数据（`embedding_status`、当前/索引 model+dim、`last_rebuild_at`、`last_error`、`progress`、操作指引）。
+- **WebUI 与 API**：管理端所有页面顶部显示**紧凑两行的全局状态横幅**（高约 60–70 px；`ok` 时隐藏；其余状态显示当前 / 索引 model+dim、进度、最近错误与建议操作）。监控页的**系统与存储**卡片展示 Embedding 基线环与 tooltip，服务状态条展示 Embedding 状态徽标；横幅可见时监控页隐藏服务状态条，页面头 pill 显示「检索暂停」。`GET /api/admin/system-status` 是轻量只读接口（沿用管理端认证，只返回状态字段），`GET /api/admin/monitor` 的 `system.index` 返回同一组数据（`embedding_status`、当前/索引 model+dim、`last_rebuild_at`、`last_error`、`progress`、操作指引）。
 - **告警**：`embedding_rebuild_required`（P1，`rebuild_required`/`rebuilding` 且未恢复）与 `embedding_rebuild_failed`（P1，`failed` 且带错误）作为 `AlertEvent` 走现有 `RunAlertEvaluation` 的审计 `alert` + `alert_webhook_url` 投递链路，不新建通知渠道；重建完成写 `embedding_rebuild_completed` 并清除告警条件。`alert_eval_seconds` 与每次评估写审计的行为不变。
 - **重建命令（停服）**：`sean maintenance index rebuild [--reembed]`。
   - 不带 `--reembed`：只重建索引（把 DB 向量视为与当前模型一致），用于备份恢复后、LanceDB 目录损坏或手工清理后；若检测到 DB 行 model/dim 与当前模型不一致，命令拒绝执行并提示加 `--reembed`。
@@ -1045,7 +1061,7 @@ SEAN/
 - ✅ **M1.2 提炼与质量门** — `POST /api/events/turn-concluded`、幂等事件、每会话水位、合并窗口、LLM 提炼与每日配额 + 确定性回退、七类质量检查、复核工单、熔断与发布失败回滚；DSH 会话结束钩子实现自动按会话捕获
 - ✅ **M1.3 知识生命周期** — `provisional → observed → active`、观察期晋升、有效期、版本与纠错、Git 化 LLM-Wiki 的发布 / 日志（可通过 API / 管理端 UI 回滚）、检索索引对账
 - ✅ **M1.4 SNN 激活层** — 加权图、带衰减与阈值的种子传播、按 scope 配置、可关闭回退、自强化保护、trace 持久化（路径/耗时/权重版本、7 天留存）、60s 热缓存 TTL、Hebbian 共现学习与 30 天衰减、权重快照版本化、内存缓存 + DB 邻接表 + 快照
-- ✅ **M1.5 Web 管理控制台** — 流式全宽布局；12 列运行监控仪表盘（含 LLM-Wiki 与模型提供方指标）；模型配置与存储配置卡片；资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核、审计与 Agent 接入指南
+- ✅ **M1.5 Web 管理控制台** — 流式全宽布局；监控优先的仪表盘（12 个 KPI、8 个质量环、6 个系统环、明细分组）与 5 个 Tab 的配置工作区（13 个配置组、121 个字段；搜索与未保存守卫）；资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核、审计与 Agent 接入指南
 - ✅ **运维加固** — Prometheus `/metrics`、Docker / Compose、CI、schema 版本化及旧 SQLite 迁移
 - ⚪ **M2** — 轻量代码索引、`search_code`、`analyze_change_impact`、工程变更分析；FDE 五条工作流（研发工程分析、交付准备、实施执行、售后处置、复盘分析）
 - ⚪ **M3+** — 企业通讯连接、Ontology、聊天归档 / 复盘、AGI 客服岗位分身、SSO、复杂代码图谱、GNN 与 Reverie 循环激活

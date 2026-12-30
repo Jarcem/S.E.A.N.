@@ -1,6 +1,6 @@
 # Compare: where SEAN fits
 
-> Last reviewed: 2026-12-30. This is a positioning guide, not an exhaustive feature audit. Adjacent projects evolve quickly; check their current documentation before choosing. Nothing here says SEAN is better than another project — most of the time, a different tool is the right answer.
+> Last reviewed: 2026-12-31. This is a positioning guide, not an exhaustive feature audit. Adjacent projects evolve quickly; check their current documentation before choosing. Nothing here says SEAN is better than another project — most of the time, a different tool is the right answer.
 
 ## The short version
 
@@ -44,7 +44,7 @@ This list is not exhaustive, not a ranking and not an endorsement. Descriptions 
 - It is **not an agent framework or workflow suite**; it sits next to any MCP-speaking agent.
 - It is **not a code-intelligence tool** today. `search_code` and `analyze_change_impact` are declared for M2 and currently return `E3001`.
 - It is **not a hosted SaaS** today; you run it on your own infrastructure.
-- It is **not a distributed cluster**; v1.3.1 is a single application container with embedded storage and a local Python worker.
+- It is **not a distributed cluster**; v1.4.0 is a single application container with embedded storage and a local Python worker.
 - It is **not a general-purpose temporal graph query engine**; its conflict, claim and association structures serve memory retrieval and publication governance.
 
 ## Where SEAN is weaker today

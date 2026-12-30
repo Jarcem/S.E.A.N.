@@ -264,6 +264,9 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/review/tickets", s.adminHandler(adminKnowledgeReadScope, s.handleListTickets))
 	s.Mux.HandleFunc("GET /api/activation/traces", s.adminHandler(adminKnowledgeReadScope, s.handleListTraces))
 	s.Mux.HandleFunc("GET /api/admin/monitor", s.adminHandler(adminKnowledgeReadScope, s.handleMonitor))
+	// Lightweight embedding index state for the WebUI global status banner.
+	// Identity-only admin scope: any authenticated admin may read it.
+	s.Mux.HandleFunc("GET /api/admin/system-status", s.adminHandler(adminIdentityScope, s.handleSystemStatus))
 	s.Mux.HandleFunc("POST /api/admin/backup", s.adminHandler(adminSystemMaintainScope, s.handleBackup))
 	s.Mux.HandleFunc("DELETE /api/admin/sessions/{session_id}", s.adminHandler(adminSystemMaintainScope, s.handleDeleteSession))
 	s.Mux.HandleFunc("GET /api/admin/wiki", s.adminHandler(adminKnowledgeReadScope, s.handleListWiki))

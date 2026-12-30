@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jarcem/SEAN/internal/auth"
 	"github.com/Jarcem/SEAN/internal/domain"
+	"github.com/Jarcem/SEAN/internal/scheduler"
 	"github.com/Jarcem/SEAN/internal/store"
 	"github.com/Jarcem/SEAN/internal/version"
 )
@@ -148,6 +149,14 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	}
 	out["service"] = svc
 
+	// Embedding index state (design §5.2.5/§5.5.3): the same EmbeddingState
+	// payload returned by GET /api/admin/system-status.
+	if est, err := s.Svc.EmbeddingState(ctx); err == nil {
+		out["system"] = map[string]any{"index": est}
+	} else {
+		out["system"] = map[string]any{"index": nil, "error": err.Error()}
+	}
+
 	out["metrics"] = s.Metrics.snapshot()
 
 	// Knowledge asset counts.
@@ -178,9 +187,39 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	importJobs, _ := s.St.CountImportJobsByStatus(ctx)
 	out["sources"] = map[string]any{"documents": docs, "jobs_by_status": nameCountMap(importJobs)}
 
-	// Scheduler queue (optional table).
+	// Scheduler queue (optional table). Every scheduler read is best-effort so a
+	// legacy database without the scheduler tables still renders the monitor
+	// page instead of failing with a 500.
 	schedJobs, schedErr := s.St.CountSchedulerJobsByStatus(ctx)
-	out["scheduler"] = map[string]any{"available": schedErr == nil, "jobs_by_status": nameCountMap(schedJobs)}
+	pendingChains := map[string]int{}
+	terminalRows := int64(0)
+	periodicJobs := []map[string]any{}
+	recentRuns := []map[string]any{}
+	if s.Svc != nil {
+		if m, err := s.Svc.SchedulerPendingChains(ctx); err == nil && m != nil {
+			pendingChains = m
+		}
+		if n, err := s.Svc.SchedulerTerminalRows(ctx); err == nil {
+			terminalRows = n
+		}
+		if jobs, err := s.Svc.SchedulerPeriodicJobs(ctx); err == nil {
+			periodicJobs = schedulerPeriodicJobPayloads(jobs)
+		}
+		if runs, err := s.Svc.SchedulerRecentRuns(ctx, 50); err == nil {
+			recentRuns = schedulerRunPayloads(runs)
+		}
+	}
+	out["scheduler"] = map[string]any{
+		"available":      schedErr == nil,
+		"jobs_by_status": nameCountMap(schedJobs),
+		"pending_chains": pendingChains,
+		"periodic_jobs":  periodicJobs,
+		"recent_runs":    recentRuns,
+		"terminal_rows":  terminalRows,
+	}
+
+	// Storage observability (design §5.5.3): DB/backup/scheduler/index/LanceDB.
+	out["storage"] = s.buildStoragePayload(ctx, now, pendingChains, terminalRows, recentRuns)
 
 	// Quality gate review queue.
 	review, _ := s.St.CountReviewTicketsByStatus(ctx)
@@ -293,5 +332,146 @@ func (s *Server) monitorTraces(ctx context.Context, limit int) []map[string]any 
 			"weight_version": t.WeightVersion, "params": t.Params, "created_at": t.CreatedAt,
 		})
 	}
+	return out
+}
+
+// schedulerPeriodicJobPayloads renders periodic scheduler rows for monitoring.
+// The API field is job_type (the persisted scheduler column) so it matches the
+// rest of the scheduler payloads (pending_chains, recent_runs).
+func schedulerPeriodicJobPayloads(jobs []scheduler.Job) []map[string]any {
+	out := make([]map[string]any, 0, len(jobs))
+	for _, j := range jobs {
+		leaseUntil := ""
+		if j.LeaseUntil != nil {
+			leaseUntil = j.LeaseUntil.UTC().Format(time.RFC3339Nano)
+		}
+		out = append(out, map[string]any{
+			"id":          j.ID,
+			"job_type":    j.Type,
+			"kind":        j.Kind,
+			"status":      string(j.Status),
+			"attempt":     j.Attempt,
+			"last_error":  j.LastError,
+			"next_run_at": formatSchedulerTimestamp(j.NextRunAt),
+			"lease_until": leaseUntil,
+			"created_at":  formatSchedulerTimestamp(j.CreatedAt),
+			"updated_at":  formatSchedulerTimestamp(j.UpdatedAt),
+		})
+	}
+	return out
+}
+
+// schedulerRunPayloads renders scheduler_run history rows newest-first as
+// returned by the scheduler store.
+func schedulerRunPayloads(runs []scheduler.Run) []map[string]any {
+	out := make([]map[string]any, 0, len(runs))
+	for _, r := range runs {
+		finishedAt := ""
+		if r.FinishedAt != nil {
+			finishedAt = r.FinishedAt.UTC().Format(time.RFC3339Nano)
+		}
+		out = append(out, map[string]any{
+			"id":          r.ID,
+			"job_type":    r.JobType,
+			"kind":        r.Kind,
+			"started_at":  formatSchedulerTimestamp(r.StartedAt),
+			"finished_at": finishedAt,
+			"status":      r.Status,
+			"attempt":     r.Attempt,
+			"error":       r.Error,
+			"duration_ms": r.DurationMS,
+		})
+	}
+	return out
+}
+
+func formatSchedulerTimestamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// buildStoragePayload assembles the monitor `storage` block (design §5.5.3).
+// Field names are part of the admin UI contract; keep them stable.
+func (s *Server) buildStoragePayload(ctx context.Context, now time.Time, pendingChains map[string]int, terminalRows int64, recentRuns []map[string]any) map[string]any {
+	if s.Svc == nil {
+		return map[string]any{
+			"db":        map[string]any{"backend": "", "path": "", "size_bytes": int64(0), "wal_bytes": int64(0), "shm_bytes": int64(0), "freelist_bytes": int64(0)},
+			"backups":   map[string]any{"count": 0, "total_bytes": int64(0), "last_success_at": "", "keep": 0, "max_total_mb": 0},
+			"scheduler": map[string]any{"pending_chains": pendingChains, "terminal_rows": terminalRows, "recent_runs": recentRuns},
+			"index":     map[string]any{"dirty": 0, "stale": 0, "last_reconcile_at": ""},
+			"lancedb":   s.lanceStoragePayload(ctx),
+		}
+	}
+	db := s.Svc.DBFileStats(ctx)
+	backups := s.Svc.BackupStorageStats(ctx)
+	idx := s.Svc.IndexStorageStats(ctx, now)
+	return map[string]any{
+		"db":      db,
+		"backups": backups,
+		"scheduler": map[string]any{
+			"pending_chains": pendingChains,
+			"terminal_rows":  terminalRows,
+			"recent_runs":    recentRuns,
+		},
+		"index": map[string]any{
+			"dirty":             idx.Dirty,
+			"stale":             idx.Stale,
+			"last_reconcile_at": idx.LastReconcileAt,
+		},
+		"lancedb": s.lanceStoragePayload(ctx),
+	}
+}
+
+// lanceStoragePayload maps the persisted LanceDB maintenance snapshot into the
+// monitor payload. Missing/corrupt snapshots return zero values (and an error
+// string when the stored snapshot cannot be parsed) with indices always [].
+func (s *Server) lanceStoragePayload(ctx context.Context) map[string]any {
+	out := map[string]any{
+		"version":          int64(0),
+		"rows":             int64(0),
+		"deleted_rows":     int64(0),
+		"fragments":        int64(0),
+		"small_fragments":  int64(0),
+		"total_bytes":      int64(0),
+		"indices":          []string{},
+		"fts_ready":        false,
+		"last_maintenance": map[string]any{"at": "", "ok": false, "error": ""},
+		"state":            "",
+		"checked_at":       "",
+		"error":            "",
+	}
+	if s.Svc == nil {
+		return out
+	}
+	stats, found, err := s.Svc.VectorMaintenanceStats(ctx)
+	if err != nil {
+		out["error"] = err.Error()
+		return out
+	}
+	if !found {
+		return out
+	}
+	indices := stats.Indices
+	if indices == nil {
+		indices = []string{}
+	}
+	out["version"] = stats.Version
+	out["rows"] = stats.Rows
+	out["deleted_rows"] = stats.DeletedRows
+	out["fragments"] = stats.Fragments
+	out["small_fragments"] = stats.SmallFragments
+	out["total_bytes"] = stats.TotalBytes
+	out["indices"] = indices
+	out["fts_ready"] = stats.FTSReady
+	out["last_maintenance"] = map[string]any{
+		"at":    stats.LastMaintenance.At,
+		"ok":    stats.LastMaintenance.OK,
+		"error": stats.LastMaintenance.Error,
+	}
+	out["state"] = stats.State
+	out["checked_at"] = stats.CheckedAt
+	out["error"] = stats.Error
 	return out
 }

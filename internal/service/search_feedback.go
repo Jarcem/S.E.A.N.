@@ -82,6 +82,13 @@ type SearchFeedbackSummary struct {
 	ActivationOnlyExposureRate     *float64                            `json:"activation_only_exposure_rate"`
 	TaskOutcomes                   map[string]int                      `json:"task_outcomes"`
 	ByActivationEnabled            map[string]SearchFeedbackArmSummary `json:"by_activation_enabled"`
+	// ErrorCitation is the human-review error-citation metric over adopted
+	// feedback items in the same 30-day search window. reviewed_adopted_items
+	// counts distinct adopted (search_id, knowledge_id) pairs with >=1 review;
+	// an item is an error when ANY reviewer verdict is not "correct"; the rate
+	// is errors/reviewed_adopted_items (null when the denominator is 0) and is
+	// split by activation arm in by_activation_enabled.
+	ErrorCitation ErrorCitationSummary `json:"error_citation"`
 }
 
 // SearchFeedbackArmSummary is the item-level feedback view for one activation
@@ -321,5 +328,10 @@ func (s *Service) SearchFeedbackSummary(ctx context.Context, days int) (*SearchF
 			}
 		}
 	}
+	errorCitation, err := s.errorCitationSummaryAt(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out.ErrorCitation = *errorCitation
 	return out, nil
 }

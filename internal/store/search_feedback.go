@@ -38,6 +38,24 @@ func (s *Store) GetSearchEvent(ctx context.Context, id string) (domain.SearchEve
 	return ev, nil
 }
 
+// GetSearchFeedback loads the feedback row for one (search_id, knowledge_id)
+// item. It returns ErrNotFound when the item has no feedback or when a legacy
+// row predates per-item feedback persistence.
+func (s *Store) GetSearchFeedback(ctx context.Context, searchID, knowledgeID string) (domain.SearchFeedback, error) {
+	var f domain.SearchFeedback
+	var activationOnly int
+	err := s.queryRow(ctx, "SELECT id,search_id,knowledge_id,verdict,task_outcome,activation_only,note,actor,created_at,updated_at FROM search_feedback WHERE search_id = ? AND knowledge_id = ?", searchID, knowledgeID).
+		Scan(&f.ID, &f.SearchID, &f.KnowledgeID, &f.Verdict, &f.TaskOutcome, &activationOnly, &f.Note, &f.Actor, &f.CreatedAt, &f.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, ErrNotFound
+	}
+	if err != nil {
+		return f, err
+	}
+	f.ActivationOnly = activationOnly == 1
+	return f, nil
+}
+
 // ReplaceSearchFeedback replaces the complete feedback set for one search.
 // Every returned knowledge item must be represented; callers fill omitted
 // items as unused before calling. This makes repeated submissions idempotent.

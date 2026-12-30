@@ -152,6 +152,10 @@ func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
 			args:  []any{"aturn_1", "sess_1", "turn_1", "dsh", "proj_a", "domain_a", ts},
 		},
 		{
+			query: `INSERT INTO error_citation_review(id,search_id,knowledge_id,activation_only,arm,reviewer,verdict,note,reviewed_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			args:  []any{"ecr_1", "srch_1", "k_1", 1, "on", "alice", "wrong", "wrong quote", ts, ts, ts},
+		},
+		{
 			query: `INSERT INTO scheduler_job(id,job_type,payload,status,attempt,last_error,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
 			args:  []any{"job_1", "distillation", `{"task_id":"distill_1"}`, "pending", 2, "transient", ts, ts, ts},
 		},
@@ -178,6 +182,7 @@ func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
 		"wiki_summary_card: 1 -> 1",
 		"wiki_hint_event: 1 -> 1",
 		"agent_turn: 1 -> 1",
+		"error_citation_review: 1 -> 1",
 		"scheduler_job: 1 -> 1",
 		"settings: 2 -> 2",
 	} {
@@ -233,6 +238,16 @@ func TestMigrateCopiesNewTablesAndPreservesColumns(t *testing.T) {
 	}
 	if jobType != "distillation" || jobPayload != `{"task_id":"distill_1"}` || jobStatus != "pending" || jobAttempt != 2 || jobLastError != "transient" {
 		t.Errorf("scheduler_job row mismatch: type=%q payload=%q status=%q attempt=%d err=%q", jobType, jobPayload, jobStatus, jobAttempt, jobLastError)
+	}
+	var ecrSearch, ecrKnowledge, ecrArm, ecrReviewer, ecrVerdict, ecrNote, ecrReviewedAt string
+	var ecrActivationOnly int
+	if err := dst.DB.QueryRowContext(ctx, `SELECT search_id,knowledge_id,activation_only,arm,reviewer,verdict,note,reviewed_at FROM error_citation_review WHERE id=?`, "ecr_1").
+		Scan(&ecrSearch, &ecrKnowledge, &ecrActivationOnly, &ecrArm, &ecrReviewer, &ecrVerdict, &ecrNote, &ecrReviewedAt); err != nil {
+		t.Fatal(err)
+	}
+	if ecrSearch != "srch_1" || ecrKnowledge != "k_1" || ecrActivationOnly != 1 || ecrArm != "on" || ecrReviewer != "alice" || ecrVerdict != "wrong" || ecrNote != "wrong quote" || ecrReviewedAt != ts {
+		t.Errorf("error_citation_review row mismatch: search=%q knowledge=%q activation_only=%d arm=%q reviewer=%q verdict=%q note=%q reviewed_at=%q",
+			ecrSearch, ecrKnowledge, ecrActivationOnly, ecrArm, ecrReviewer, ecrVerdict, ecrNote, ecrReviewedAt)
 	}
 
 	// BLOB values (including NULL) must survive as raw bytes; text columns stay text.

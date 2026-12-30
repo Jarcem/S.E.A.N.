@@ -270,6 +270,8 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/admin/activation/graph-health", s.adminHandler(adminKnowledgeReadScope, s.handleActivationGraphHealth))
 	s.Mux.HandleFunc("POST /api/admin/activation/weights/import", s.adminHandler(adminSystemMaintainScope, s.handleImportActivationWeights))
 	s.Mux.HandleFunc("GET /api/admin/conflicts", s.adminHandler(adminKnowledgeReadScope, s.handleListConflicts))
+	s.Mux.HandleFunc("POST /api/admin/error-citation/reviews", s.adminHandler(adminKnowledgeApproveScope, s.handleSubmitErrorCitationReview))
+	s.Mux.HandleFunc("GET /api/admin/error-citation/reviews", s.adminHandler(adminKnowledgeReadScope, s.handleListErrorCitationReviews))
 	s.Mux.HandleFunc("GET /api/admin/knowledge/{id}/classification", s.adminHandler(adminKnowledgeReadScope, s.handleGetClassification))
 	s.Mux.HandleFunc("POST /api/admin/knowledge/{id}/classification/replan", s.adminHandler(adminKnowledgePublishScope, s.handleReclassifyKnowledge))
 	s.Mux.HandleFunc("PATCH /api/admin/knowledge/{id}/classification", s.adminHandler(adminKnowledgePublishScope, s.handleCorrectClassification))

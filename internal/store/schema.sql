@@ -382,6 +382,28 @@ CREATE TABLE IF NOT EXISTS search_feedback (
 CREATE INDEX IF NOT EXISTS idx_search_feedback_search ON search_feedback(search_id);
 CREATE INDEX IF NOT EXISTS idx_search_feedback_created ON search_feedback(created_at);
 
+-- Human error-citation reviews for adopted search_feedback items (R-02).
+-- arm and activation_only are derived server-side at submission time (from
+-- search_event.activation_enabled and search_feedback.activation_only) and are
+-- never supplied by the caller. The natural key allows multiple reviewers per
+-- item and makes a reviewer's re-submission an update.
+CREATE TABLE IF NOT EXISTS error_citation_review (
+  id TEXT PRIMARY KEY,
+  search_id TEXT NOT NULL,
+  knowledge_id TEXT NOT NULL,
+  activation_only INTEGER NOT NULL DEFAULT 0,
+  arm TEXT NOT NULL DEFAULT 'off',
+  reviewer TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  reviewed_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(search_id, knowledge_id, reviewer)
+);
+CREATE INDEX IF NOT EXISTS idx_error_citation_review_search ON error_citation_review(search_id);
+CREATE INDEX IF NOT EXISTS idx_error_citation_review_reviewed ON error_citation_review(reviewed_at);
+
 CREATE TABLE IF NOT EXISTS wiki_summary_card (
   knowledge_id TEXT PRIMARY KEY,
   title TEXT NOT NULL,

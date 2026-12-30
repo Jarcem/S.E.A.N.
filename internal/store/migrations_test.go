@@ -191,3 +191,117 @@ func TestMigrateAddsEvidenceVerificationColumnsToLegacySQLite(t *testing.T) {
 		t.Fatalf("verification fields did not round-trip: %+v", got[0])
 	}
 }
+
+// TestMigrateCreatesErrorCitationReviewTableOnLegacySQLite models upgrading an
+// existing database that predates the R-02 error_citation_review table. Open()
+// must create the new table idempotently without touching legacy
+// search_event/search_feedback rows, and legacy adopted feedback without
+// reviews must leave the error-citation denominator at zero.
+func TestMigrateCreatesErrorCitationReviewTableOnLegacySQLite(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy-ecr.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDDL := []string{
+		`CREATE TABLE search_event (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL DEFAULT '',
+  api_key_id TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  knowledge_domain TEXT NOT NULL DEFAULT '',
+  experiment_id TEXT NOT NULL DEFAULT '',
+  experiment_arm TEXT NOT NULL DEFAULT '',
+  assignment_source TEXT NOT NULL DEFAULT '',
+  hint_id TEXT NOT NULL DEFAULT '',
+  contract_version TEXT NOT NULL DEFAULT '',
+  entry_source TEXT NOT NULL DEFAULT '',
+  activation_enabled INTEGER NOT NULL DEFAULT 0,
+  result_count INTEGER NOT NULL DEFAULT 0,
+  activation_only_count INTEGER NOT NULL DEFAULT 0,
+  results TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+)`,
+		`CREATE TABLE search_feedback (
+  id TEXT PRIMARY KEY,
+  search_id TEXT NOT NULL,
+  knowledge_id TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  task_outcome TEXT NOT NULL DEFAULT 'unknown',
+  activation_only INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(search_id, knowledge_id)
+)`,
+		`INSERT INTO search_event(id,session_id,api_key_id,project_id,knowledge_domain,experiment_id,experiment_arm,assignment_source,hint_id,contract_version,entry_source,activation_enabled,result_count,activation_only_count,results,created_at)
+VALUES('srch_legacy','sess','key_legacy','p','d','','','','','1','',1,2,1,'[{"knowledge_id":"k_legacy","activation_only":true},{"knowledge_id":"k_legacy_2"}]','2026-12-01T00:00:00Z')`,
+		`INSERT INTO search_feedback(id,search_id,knowledge_id,verdict,task_outcome,activation_only,note,actor,created_at,updated_at)
+VALUES('sf_legacy','srch_legacy','k_legacy','adopted','success',1,'legacy note','key_legacy','2026-12-01T00:00:00Z','2026-12-01T00:00:00Z')`,
+	}
+	for _, ddl := range legacyDDL {
+		if _, err := raw.Exec(ddl); err != nil {
+			t.Fatalf("seed legacy ddl: %v", err)
+		}
+	}
+	raw.Close()
+
+	cfg := config.Config{DBBackend: "sqlite", SQLitePath: path}
+	st, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	// The new table is auto-created by schema.sql on open.
+	var tableName string
+	if err := st.queryRow(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'error_citation_review'").Scan(&tableName); err != nil {
+		t.Fatalf("error_citation_review table not created on legacy db: %v", err)
+	}
+	// Legacy search/feedback rows survive unchanged.
+	fb, err := st.GetSearchFeedback(ctx, "srch_legacy", "k_legacy")
+	if err != nil || fb.Verdict != "adopted" || !fb.ActivationOnly || fb.Actor != "key_legacy" {
+		t.Fatalf("legacy feedback row not preserved: %+v err=%v", fb, err)
+	}
+	// No reviews yet: denominator 0 for overall and both arms.
+	before, err := st.ErrorCitationAggregate(ctx, "2026-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.ReviewedAdoptedItems != 0 || before.Errors != 0 {
+		t.Fatalf("legacy aggregate before reviews = %+v, want 0/0", before)
+	}
+
+	// A review written after the upgrade works and derives from legacy data.
+	now := domain.Now()
+	stored, created, err := st.UpsertErrorCitationReview(ctx, domain.ErrorCitationReview{
+		SearchID: "srch_legacy", KnowledgeID: "k_legacy", ActivationOnly: fb.ActivationOnly, Arm: "on",
+		Reviewer: "alice", Verdict: "wrong", Note: "legacy review", ReviewedAt: now, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil || !created || stored.ID == "" {
+		t.Fatalf("upsert review on legacy db: created=%v err=%v", created, err)
+	}
+	after, err := st.ErrorCitationAggregate(ctx, "2026-01-01T00:00:00Z")
+	if err != nil || after.ReviewedAdoptedItems != 1 || after.Errors != 1 {
+		t.Fatalf("aggregate after review = %+v err=%v, want reviewed=1 errors=1", after, err)
+	}
+	// Re-running migrations is idempotent and preserves rows.
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	if v, err := st.SchemaVersion(ctx); err != nil || v != "4" {
+		t.Fatalf("schema version = %q err=%v, want 4", v, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st2, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("reopen migrated db: %v", err)
+	}
+	defer st2.Close()
+	got, err := st2.GetErrorCitationReview(ctx, "srch_legacy", "k_legacy", "alice")
+	if err != nil || got.Verdict != "wrong" || got.ID != stored.ID || got.CreatedAt != stored.CreatedAt {
+		t.Fatalf("review not preserved across reopen: %+v err=%v", got, err)
+	}
+}

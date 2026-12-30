@@ -64,6 +64,14 @@ func (s *Store) applyDataMigrations(ctx context.Context) error {
 		{"knowledge", "owner", "TEXT NOT NULL DEFAULT ''"},
 		{"knowledge", "source_session_id", "TEXT NOT NULL DEFAULT ''"},
 		{"knowledge", "observation_until", "TEXT"},
+		// R-03 governance facts: persisted authority, structured claims and
+		// conflict/supersession state. Legacy rows default to unknown/empty/none.
+		{"knowledge", "authority_level", "INTEGER NOT NULL DEFAULT 0"},
+		{"knowledge", "authority_reason", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge", "claim_key", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge", "claim_value", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge", "conflict_state", "TEXT NOT NULL DEFAULT 'none'"},
+		{"knowledge", "superseded_by", "TEXT NOT NULL DEFAULT ''"},
 		{"activation_config", "trace_enabled", "INTEGER NOT NULL DEFAULT 0"},
 		{"activation_trace", "path", "TEXT NOT NULL DEFAULT '[]'"},
 		{"activation_trace", "duration_ms", "INTEGER NOT NULL DEFAULT 0"},

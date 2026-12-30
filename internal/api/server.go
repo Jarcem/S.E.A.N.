@@ -283,6 +283,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("POST /api/admin/knowledge/{id}/classification/replan", s.adminHandler(adminKnowledgePublishScope, s.handleReclassifyKnowledge))
 	s.Mux.HandleFunc("PATCH /api/admin/knowledge/{id}/classification", s.adminHandler(adminKnowledgePublishScope, s.handleCorrectClassification))
 	s.Mux.HandleFunc("POST /api/admin/conflicts/{id}/resolve", s.adminHandler(adminKnowledgeApproveScope, s.handleResolveConflict))
+	s.Mux.HandleFunc("POST /api/admin/knowledge/{id}/conflict/recheck", s.adminHandler(adminKnowledgePublishScope, s.handleRecheckKnowledgeConflicts))
 	s.Mux.HandleFunc("POST /api/review/tickets/{id}/reject", s.adminHandler(adminKnowledgeApproveScope, s.handleDecideTicket))
 	s.Mux.HandleFunc("POST /api/events/turn-concluded", s.authHandler(s.handleTurnEvent))
 	s.Mux.HandleFunc("POST /api/search/feedback", s.authHandler(s.handleSearchFeedback))

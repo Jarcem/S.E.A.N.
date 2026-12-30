@@ -87,6 +87,12 @@ type Knowledge struct {
 	Owner            string  `json:"owner,omitempty"`
 	SourceSessionID  string  `json:"source_session_id,omitempty"`
 	ObservationUntil *string `json:"observation_until,omitempty"`
+	AuthorityLevel   int     `json:"authority_level"`
+	AuthorityReason  string  `json:"authority_reason"`
+	ClaimKey         string  `json:"claim_key"`
+	ClaimValue       string  `json:"claim_value"`
+	ConflictState    string  `json:"conflict_state"`
+	SupersededBy     string  `json:"superseded_by"`
 	CreatedAt        string  `json:"created_at"`
 	UpdatedAt        string  `json:"updated_at"`
 }

@@ -338,6 +338,9 @@ func (s *Service) ProcessImportJob(ctx context.Context, jobID string) error {
 			summary = group.pieces[0].text
 		}
 		k := domain.Knowledge{ID: kID, NodeID: kID, Title: truncateRunes(title, 200), Summary: truncateRunes(summary, 1200), ProjectID: doc.ProjectID, KnowledgeDomain: doc.KnowledgeDomain, ACLPolicyID: doc.ACLPolicyID, Status: "active", Confidence: 0.8, SourceType: "rag", SourceDocumentID: doc.ID, Version: 1, CreatedAt: now, UpdatedAt: now}
+		// Import stays a trusted direct path (no conflict/dedupe gate), but the
+		// evaluated R-03 authority level/reason is persisted for later review.
+		k.AuthorityLevel, k.AuthorityReason = s.evaluateAuthority(ctx, k)
 		if k.Confidence < s.MVP.ConfidencePublish {
 			k.Confidence = s.MVP.ConfidencePublish
 		}

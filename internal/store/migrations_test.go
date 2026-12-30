@@ -106,12 +106,21 @@ func TestMigrateAddsObservationColumnToLegacySQLite(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("observation_until not added: ok=%v err=%v", ok, err)
 	}
+	for _, col := range []string{"authority_level", "authority_reason", "claim_key", "claim_value", "conflict_state", "superseded_by"} {
+		ok, err := st.hasColumn(ctx, "knowledge", col)
+		if err != nil || !ok {
+			t.Fatalf("R-03 column %s not added: ok=%v err=%v", col, ok, err)
+		}
+	}
 	all, err := st.ListAllKnowledge(ctx)
 	if err != nil {
 		t.Fatalf("list after migration: %v", err)
 	}
 	if len(all) != 1 || all[0].ID != "k_legacy" || all[0].ObservationUntil != nil {
 		t.Fatalf("legacy row not preserved: %+v", all)
+	}
+	if all[0].AuthorityLevel != 0 || all[0].AuthorityReason != "" || all[0].ClaimKey != "" || all[0].ClaimValue != "" || all[0].ConflictState != "none" || all[0].SupersededBy != "" {
+		t.Fatalf("legacy row R-03 defaults wrong: %+v", all[0])
 	}
 	v, err := st.SchemaVersion(ctx)
 	if err != nil || v != "4" {

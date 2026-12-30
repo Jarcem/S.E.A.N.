@@ -41,7 +41,7 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 		// near-duplicate candidate is recorded as a duplicate bad outcome and
 		// held provisional with a review ticket instead of being auto-published.
 		if sessionID != "" {
-			if dup, derr := s.findNearDuplicate(ctx, k.ProjectID, k.KnowledgeDomain, k.ACLPolicyID, k.Summary, vec64, k.ID); derr == nil && dup != nil {
+			if dup, derr := s.findNearDuplicate(ctx, k.ProjectID, k.KnowledgeDomain, k.ACLPolicyID, k.Summary, vec64, k.ClaimKey, k.ClaimValue, k.ID); derr == nil && dup != nil {
 				s.recordSessionBreakerOutcome(ctx, sessionID, breakerEventDuplicate, actor, fmt.Sprintf("promotion knowledge=%s duplicate_of=%s", k.ID, dup.ID))
 				if _, err := s.St.PromoteKnowledge(ctx, k.ID, "provisional"); err != nil {
 					return promoted, err
@@ -94,6 +94,14 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 			_ = s.audit(ctx, actor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("open_conflicts=%d", openCount))
 			s.recordSessionBreakerOutcome(ctx, sessionID, breakerEventOpenConflict, actor, fmt.Sprintf("promotion knowledge=%s open_conflicts=%d", k.ID, openCount))
 			continue
+		}
+		// Conflict auto-resolution may have merged content onto the candidate:
+		// reload before promoting/indexing/publishing.
+		if fresh, gerr := s.St.GetKnowledge(ctx, k.ID); gerr == nil {
+			k = fresh
+		}
+		if freshChunks, gerr := s.St.GetKnowledgeChunks(ctx, k.ID); gerr == nil && len(freshChunks) > 0 {
+			chunks = freshChunks
 		}
 		if _, err := s.St.PromoteKnowledge(ctx, k.ID, "active"); err != nil {
 			return promoted, err

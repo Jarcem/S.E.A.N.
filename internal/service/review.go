@@ -78,6 +78,7 @@ func (s *Service) CorrectKnowledge(ctx context.Context, knowledgeID, title, summ
 	// Re-embed and commit knowledge + version + chunk 0 atomically. Chunk 0 is
 	// prepared (including the embedding) before the transaction, so an empty
 	// vector aborts the edit without persisting anything.
+	s.refreshAuthority(ctx, &k)
 	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
 	if err != nil {
 		return domain.Knowledge{}, err
@@ -167,6 +168,14 @@ func (s *Service) decideKnowledge(ctx context.Context, knowledgeID, ticketID, de
 			_ = s.audit(ctx, actor, "knowledge_conflict", "knowledge", k.ID, k.ACLPolicyID, "allow", fmt.Sprintf("approve held: open_conflicts=%d", openCount))
 			return nil
 		}
+	}
+	// Conflict auto-resolution may have merged content onto the candidate:
+	// reload the persisted row/chunk so index and Wiki use the merged summary.
+	if fresh, gerr := s.St.GetKnowledge(ctx, knowledgeID); gerr == nil {
+		k = fresh
+	}
+	if freshChunks, gerr := s.St.GetKnowledgeChunks(ctx, knowledgeID); gerr == nil && len(freshChunks) > 0 {
+		chunks = freshChunks
 	}
 	if _, err := s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "active"); err != nil {
 		return err

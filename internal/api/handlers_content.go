@@ -234,10 +234,18 @@ func (s *Server) handleListKnowledge(w http.ResponseWriter, r *http.Request, p a
 	}
 	allowed := s.allowedACLIDs(p)
 	out := make([]domain.Knowledge, 0, len(all))
+	// Historical admin view: include_expired=true explicitly includes expired
+	// rows (the long-standing default list already includes them, so an absent
+	// param keeps existing behavior; include_expired=false filters them out).
+	includeExpired := r.URL.Query().Get("include_expired")
 	for _, k := range all {
-		if containsString(allowed, k.ACLPolicyID) && k.Status != "deleted" {
-			out = append(out, k)
+		if !containsString(allowed, k.ACLPolicyID) || k.Status == "deleted" {
+			continue
 		}
+		if includeExpired == "false" && k.Status == "expired" {
+			continue
+		}
+		out = append(out, k)
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {

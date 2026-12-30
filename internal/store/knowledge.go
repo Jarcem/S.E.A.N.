@@ -15,17 +15,42 @@ import (
 	"github.com/Jarcem/SEAN/internal/domain"
 )
 
-const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at,owner,source_session_id,observation_until"
+const knowledgeCols = "id,node_id,title,summary,project_id,knowledge_domain,post_id,acl_policy_id,status,confidence,source_type,source_document_id,valid_from,valid_to,version,created_at,updated_at,owner,source_session_id,observation_until,authority_level,authority_reason,claim_key,claim_value,conflict_state,superseded_by"
 const chunkCols = "id,knowledge_id,chunk_index,content,content_hash,embedding,acl_policy_id,page_no,source_doc_id"
 const evidenceCols = "id,knowledge_id,chunk_id,evidence_type,ref_path,page_no,quote,source_document_id,content_hash,verification,verified_at"
 
 func scanKnowledge(sc rowScanner) (domain.Knowledge, error) {
 	var k domain.Knowledge
 	var vf, vt, obs sql.NullString
-	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &obs)
+	err := sc.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &obs, &k.AuthorityLevel, &k.AuthorityReason, &k.ClaimKey, &k.ClaimValue, &k.ConflictState, &k.SupersededBy)
 	k.ValidFrom, k.ValidTo = nullStr(vf), nullStr(vt)
 	k.ObservationUntil = nullStr(obs)
 	return k, err
+}
+
+// ListConflictCandidates returns the R-03 conflict candidate pool for one
+// knowledge item: same ACL and same knowledge_domain, covering active,
+// provisional and observed knowledge, excluding the item itself. Candidates in
+// the same project are ordered first so conflict review prefers same-project
+// facts before cross-project ones.
+func (s *Store) ListConflictCandidates(ctx context.Context, aclID, domainName, projectID, excludeID string, limit int) ([]domain.Knowledge, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	rows, err := s.query(ctx, "SELECT "+knowledgeCols+" FROM knowledge WHERE acl_policy_id = ? AND knowledge_domain = ? AND status IN ('active','provisional','observed') AND id <> ? ORDER BY CASE WHEN project_id = ? THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT ?", aclID, domainName, excludeID, projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Knowledge{}
+	for rows.Next() {
+		k, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }
 
 func decodeEmbedding(b []byte) []float32 {
@@ -282,7 +307,7 @@ func (s *Store) ListSearchableChunks(ctx context.Context, aclIDs []string, proje
 		_ = scopes
 		var vf, vt, obs sql.NullString
 		var emb []byte
-		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &obs, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
+		err := rows.Scan(&k.ID, &k.NodeID, &k.Title, &k.Summary, &k.ProjectID, &k.KnowledgeDomain, &k.PostID, &k.ACLPolicyID, &k.Status, &k.Confidence, &k.SourceType, &k.SourceDocumentID, &vf, &vt, &k.Version, &k.CreatedAt, &k.UpdatedAt, &k.Owner, &k.SourceSessionID, &obs, &k.AuthorityLevel, &k.AuthorityReason, &k.ClaimKey, &k.ClaimValue, &k.ConflictState, &k.SupersededBy, &c.ID, &c.KnowledgeID, &c.ChunkIndex, &c.Content, &c.ContentHash, &emb, &c.ACLPolicyID, &c.PageNo, &c.SourceDocID)
 		if err != nil {
 			return nil, err
 		}
@@ -331,7 +356,10 @@ func (s *Store) SaveKnowledgeBundle(ctx context.Context, k domain.Knowledge, chu
 		}
 	}()
 	q := s.q
-	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt, k.Owner, k.SourceSessionID, k.ObservationUntil)
+	if k.ConflictState == "" {
+		k.ConflictState = "none"
+	}
+	_, err = tx.ExecContext(ctx, q("INSERT INTO knowledge("+knowledgeCols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), k.ID, k.NodeID, k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.PostID, k.ACLPolicyID, k.Status, k.Confidence, k.SourceType, k.SourceDocumentID, k.ValidFrom, k.ValidTo, k.Version, k.CreatedAt, k.UpdatedAt, k.Owner, k.SourceSessionID, k.ObservationUntil, k.AuthorityLevel, k.AuthorityReason, k.ClaimKey, k.ClaimValue, k.ConflictState, k.SupersededBy)
 	if err != nil {
 		return fmt.Errorf("insert knowledge: %w", err)
 	}
@@ -390,8 +418,11 @@ func (s *Store) UpdateKnowledgeWithChunk(ctx context.Context, k domain.Knowledge
 			_ = tx.Rollback()
 		}
 	}()
-	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, project_id=?, knowledge_domain=?, valid_to=?, confidence=?, status=?, version=?, updated_at=? WHERE id=?"),
-		k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.ValidTo, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.ID)
+	if k.ConflictState == "" {
+		k.ConflictState = "none"
+	}
+	res, err := tx.ExecContext(ctx, s.q("UPDATE knowledge SET title=?, summary=?, project_id=?, knowledge_domain=?, valid_to=?, confidence=?, status=?, version=?, updated_at=?, authority_level=?, authority_reason=?, claim_key=?, claim_value=?, conflict_state=?, superseded_by=? WHERE id=?"),
+		k.Title, k.Summary, k.ProjectID, k.KnowledgeDomain, k.ValidTo, k.Confidence, k.Status, k.Version, k.UpdatedAt, k.AuthorityLevel, k.AuthorityReason, k.ClaimKey, k.ClaimValue, k.ConflictState, k.SupersededBy, k.ID)
 	if err != nil {
 		return fmt.Errorf("update knowledge: %w", err)
 	}
@@ -454,6 +485,42 @@ func (s *Store) UpdateKnowledgeChunk(ctx context.Context, c domain.KnowledgeChun
 		return ErrNotFound
 	}
 	return nil
+}
+
+// InsertKnowledgeChunk appends one knowledge chunk. It is used when a merge
+// rebuilds the first chunk of a knowledge item that previously had no chunk row.
+func (s *Store) InsertKnowledgeChunk(ctx context.Context, c domain.KnowledgeChunk) error {
+	_, err := s.exec(ctx, "INSERT INTO knowledge_chunk("+chunkCols+") VALUES(?,?,?,?,?,?,?,?,?)",
+		c.ID, c.KnowledgeID, c.ChunkIndex, c.Content, c.ContentHash, encodeEmbedding(c.Embedding), c.ACLPolicyID, c.PageNo, c.SourceDocID)
+	return err
+}
+
+// UpdateKnowledgeAuthority persists the evaluated authority level/reason for
+// one knowledge item without touching its content or lifecycle status.
+func (s *Store) UpdateKnowledgeAuthority(ctx context.Context, id string, level int, reason string) (bool, error) {
+	res, err := s.exec(ctx, "UPDATE knowledge SET authority_level=?, authority_reason=?, updated_at=? WHERE id=?", level, reason, domain.Now(), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// SetKnowledgeConflictState updates only the R-03 conflict state
+// (none/open/resolved) of one knowledge item.
+func (s *Store) SetKnowledgeConflictState(ctx context.Context, id, state string) error {
+	if state == "" {
+		state = "none"
+	}
+	_, err := s.exec(ctx, "UPDATE knowledge SET conflict_state=?, updated_at=? WHERE id=?", state, domain.Now(), id)
+	return err
+}
+
+// SupersedeKnowledge marks other as superseded by the surviving knowledge item,
+// records the conflict state as resolved and preserves the row for history.
+func (s *Store) SupersedeKnowledge(ctx context.Context, id, supersededBy string) error {
+	_, err := s.exec(ctx, "UPDATE knowledge SET status='superseded', superseded_by=?, conflict_state='resolved', updated_at=? WHERE id=?", supersededBy, domain.Now(), id)
+	return err
 }
 
 func (s *Store) GetEvidenceForKnowledge(ctx context.Context, knowledgeID string) ([]domain.Evidence, error) {

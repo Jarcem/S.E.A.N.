@@ -125,6 +125,7 @@ func (s *Service) EditKnowledge(ctx context.Context, id string, in EditKnowledge
 	}
 	// Embed and prepare chunk 0 before the DB transaction so an empty vector
 	// aborts the edit without changing knowledge, version or chunk rows.
+	s.refreshAuthority(ctx, &k)
 	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
 	if err != nil {
 		return domain.Knowledge{}, err
@@ -178,6 +179,7 @@ func (s *Service) EditWikiContent(ctx context.Context, nodeID, title, summary, a
 	}
 	// Embed and commit the DB edit before touching git/wiki state: a failed or
 	// empty embedding or a rolled-back chunk update must not leave a wiki commit.
+	s.refreshAuthority(ctx, &k)
 	chunk, err := s.persistKnowledgeEdit(ctx, k, chunks, actor)
 	if err != nil {
 		return domain.Knowledge{}, "", err

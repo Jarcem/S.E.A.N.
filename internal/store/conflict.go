@@ -64,10 +64,50 @@ func (s *Store) UpdateKnowledgeConflict(ctx context.Context, c domain.KnowledgeC
 	return err
 }
 
-// ListOpenConflictKnowledgeIDs returns distinct knowledge ids that currently have
-// at least one open conflict (used to flag search results).
+// ListOpenConflictsForKnowledge returns the open conflicts involving one
+// knowledge item on either side. Soft-deleted/unknown ids simply return none.
+func (s *Store) ListOpenConflictsForKnowledge(ctx context.Context, knowledgeID string) ([]domain.KnowledgeConflict, error) {
+	rows, err := s.query(ctx, "SELECT "+conflictCols+" FROM knowledge_conflict WHERE status = ? AND (knowledge_id = ? OR other_knowledge_id = ?) ORDER BY created_at, id", "open", knowledgeID, knowledgeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.KnowledgeConflict{}
+	for rows.Next() {
+		c, err := scanConflict(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ListOpenConflictKnowledgeIDs returns distinct candidate knowledge ids that
+// currently have at least one open conflict (used to flag search results).
 func (s *Store) ListOpenConflictKnowledgeIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.query(ctx, "SELECT DISTINCT knowledge_id FROM knowledge_conflict WHERE status = ?", "open")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ListOpenConflictKnowledgeIDsBothSides returns distinct knowledge ids that
+// currently have an open conflict on either side of the pair. Search uses this
+// so both the new candidate and the existing item are flagged conflict_open
+// and conflicting facts are never silently hidden.
+func (s *Store) ListOpenConflictKnowledgeIDsBothSides(ctx context.Context) ([]string, error) {
+	rows, err := s.query(ctx, "SELECT DISTINCT id FROM (SELECT knowledge_id AS id FROM knowledge_conflict WHERE status = ? UNION SELECT other_knowledge_id AS id FROM knowledge_conflict WHERE status = ?)", "open", "open")
 	if err != nil {
 		return nil, err
 	}

@@ -83,7 +83,13 @@ CREATE TABLE IF NOT EXISTS knowledge (
   updated_at TEXT NOT NULL,
   owner TEXT NOT NULL DEFAULT '',
   source_session_id TEXT NOT NULL DEFAULT '',
-  observation_until TEXT
+  observation_until TEXT,
+  authority_level INTEGER NOT NULL DEFAULT 0,
+  authority_reason TEXT NOT NULL DEFAULT '',
+  claim_key TEXT NOT NULL DEFAULT '',
+  claim_value TEXT NOT NULL DEFAULT '',
+  conflict_state TEXT NOT NULL DEFAULT 'none',
+  superseded_by TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS knowledge_version (

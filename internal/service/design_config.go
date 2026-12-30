@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -69,13 +70,36 @@ func (c GovernanceConfig) Validate() error {
 			return fmt.Errorf("authority_rules[%d] must be an object", i)
 		}
 		if raw, ok := rule["level"]; ok {
-			lv, ok := raw.(float64)
+			lv, ok := authorityRuleLevel(raw)
 			if !ok || lv < 0 || lv > 5 || lv != math.Trunc(lv) {
 				return fmt.Errorf("authority_rules[%d].level must be an integer in [0,5]", i)
 			}
 		}
 	}
 	return nil
+}
+
+// authorityRuleLevel parses an authority_rules level from JSON-decoded
+// float64 or from in-process Go literals (int/int64/json.Number/string). It
+// keeps validation tolerant of callers that build rules without a JSON round
+// trip while rejecting non-integer or out-of-range values.
+func authorityRuleLevel(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		return v, true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return 0, false
+		}
+		return float64(n), true
+	default:
+		return 0, false
+	}
 }
 
 // DistillConsistencyConfig is the R-09 session consistency / gap / retry config.

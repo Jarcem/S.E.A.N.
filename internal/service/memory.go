@@ -20,7 +20,7 @@ import (
 // project/domain whose first chunk embedding is near-identical to the proposal,
 // or nil when no duplicate is found. The threshold comes from the R-03 governance
 // config (dedup_threshold).
-func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, aclID, summary string, vec []float64, excludeIDs ...string) (*domain.Knowledge, error) {
+func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, aclID, summary string, vec []float64, claimKey, claimValue string, excludeIDs ...string) (*domain.Knowledge, error) {
 	gcfg, err := s.LoadGovernanceConfig(ctx)
 	if err != nil {
 		gcfg = DefaultGovernanceConfig()
@@ -38,6 +38,14 @@ func (s *Service) findNearDuplicate(ctx context.Context, projectID, domainName, 
 		k := &all[i]
 		if excluded[k.ID] {
 			continue
+		}
+		// Structured claims with the same key but a conflicting value are not
+		// duplicates: they must reach conflict detection so the contradiction is
+		// recorded (and resolved) instead of being swallowed as a dedup hit.
+		if strings.TrimSpace(claimKey) != "" {
+			if hit, contradiction := claimsConflict(claimKey, claimValue, k.ClaimKey, k.ClaimValue); hit && contradiction {
+				continue
+			}
 		}
 		chunks, err := s.St.GetKnowledgeChunks(ctx, k.ID)
 		if err != nil || len(chunks) == 0 {
@@ -719,7 +727,8 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		vt := time.Now().UTC().Add(time.Duration(s.MVP.HybridDefaultValidDays) * 24 * time.Hour).Format(time.RFC3339Nano)
 		validToPtr = &vt
 	}
-	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, Owner: owner, SourceSessionID: tc.SessionID, ValidTo: validToPtr, CreatedAt: now, UpdatedAt: now}
+	k := domain.Knowledge{ID: kID, NodeID: kID, Title: title, Summary: summary, ProjectID: projectID, KnowledgeDomain: knDomain, PostID: tc.PostID, ACLPolicyID: key.ACLPolicyID, Status: "provisional", Confidence: confidence, SourceType: "hybrid", Version: 1, Owner: owner, SourceSessionID: tc.SessionID, ValidTo: validToPtr, ConflictState: "none", CreatedAt: now, UpdatedAt: now}
+	k.AuthorityLevel, k.AuthorityReason = s.evaluateAuthority(ctx, k)
 	ref := fmt.Sprintf("session:%s#turn-%d", tc.SessionID, tc.TurnSeq)
 	if len(turns) > 1 {
 		ref = fmt.Sprintf("session:%s#turn-%d..%d", tc.SessionID, turns[0].TurnSeq, turns[len(turns)-1].TurnSeq)
@@ -737,7 +746,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		return fail(errors.New("embedding returned an empty vector"))
 	}
 	// R-03: semantic dedup on the distillation path (same scope, cosine threshold).
-	if dup, err := s.findNearDuplicate(ctx, projectID, knDomain, key.ACLPolicyID, k.Summary, vec64); err == nil && dup != nil {
+	if dup, err := s.findNearDuplicate(ctx, projectID, knDomain, key.ACLPolicyID, k.Summary, vec64, "", ""); err == nil && dup != nil {
 		s.recordSessionBreakerOutcome(ctx, task.SessionID, breakerEventDuplicate, distillActor, fmt.Sprintf("task=%s duplicate_of=%s turns=%d..%d", task.ID, dup.ID, firstSeq, lastSeq))
 		_ = s.St.SetSessionState(ctx, task.SessionID, lastSeq)
 		task.Status = "done"
@@ -809,9 +818,20 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			s.recordSessionBreakerOutcome(ctx, task.SessionID, breakerEventOpenConflict, distillActor, fmt.Sprintf("task=%s knowledge=%s open_conflicts=%d", task.ID, k.ID, openCount))
 		}
 	}
+	// Conflict auto-resolution may have merged content onto this candidate.
+	// Reload the persisted row/chunk before indexing/publishing.
+	publishChunks := []domain.KnowledgeChunk{ch}
+	if k.Status == "active" {
+		if fresh, gerr := s.St.GetKnowledge(ctx, k.ID); gerr == nil {
+			k = fresh
+		}
+		if freshChunks, gerr := s.St.GetKnowledgeChunks(ctx, k.ID); gerr == nil && len(freshChunks) > 0 {
+			publishChunks = freshChunks
+		}
+	}
 	switch k.Status {
 	case "active":
-		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
+		if err := s.indexKnowledge(ctx, k, publishChunks); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return fail(err)
 		}
@@ -829,7 +849,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 		// ticketed for review.
 	}
 	if k.Status == "active" {
-		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
+		_ = s.connectKnowledge(ctx, k, publishChunks)
 		if err := s.publishWiki(ctx, k); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return fail(err)
@@ -984,6 +1004,10 @@ type ProposeInput struct {
 	SourceType     string            `json:"source_type"`
 	Evidence       []ProposeEvidence `json:"evidence,omitempty"`
 	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	// R-03 structured fact: same non-empty claim_key with a different
+	// normalized claim_value against existing knowledge is a rule contradiction.
+	ClaimKey   string `json:"claim_key,omitempty"`
+	ClaimValue string `json:"claim_value,omitempty"`
 }
 
 type ProposeEvidence struct {
@@ -1016,6 +1040,8 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	in.Title = strings.TrimSpace(in.Title)
 	in.Summary = strings.TrimSpace(in.Summary)
 	in.SessionID = strings.TrimSpace(in.SessionID)
+	in.ClaimKey = strings.TrimSpace(in.ClaimKey)
+	in.ClaimValue = strings.TrimSpace(in.ClaimValue)
 	proposeActor := "key:" + apiKeyID
 	if in.Title == "" {
 		return ProposeResult{}, errors.New("title is required")
@@ -1053,7 +1079,8 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	}
 	now := domain.Now()
 	id := domain.NewID("k")
-	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, SourceSessionID: in.SessionID, Version: 1, Owner: "key:" + apiKeyID, CreatedAt: now, UpdatedAt: now}
+	k := domain.Knowledge{ID: id, NodeID: id, Title: truncateRunes(in.Title, 200), Summary: truncateRunes(in.Summary, 8000), ProjectID: in.ProjectID, KnowledgeDomain: in.KnowledgeDomain, PostID: in.PostID, ACLPolicyID: aclPolicyID, Status: "provisional", Confidence: in.Confidence, SourceType: in.SourceType, SourceSessionID: in.SessionID, Version: 1, Owner: "key:" + apiKeyID, ClaimKey: in.ClaimKey, ClaimValue: in.ClaimValue, ConflictState: "none", CreatedAt: now, UpdatedAt: now}
+	k.AuthorityLevel, k.AuthorityReason = s.evaluateAuthority(ctx, k)
 	evs := make([]domain.Evidence, 0, len(in.Evidence))
 	// Only caller-supplied evidence is persisted. Never fabricate a "manual"
 	// evidence row from the summary: a proposal without evidence must fail the
@@ -1089,7 +1116,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 	if len(vec64) == 0 {
 		return ProposeResult{}, errors.New("embedding returned an empty vector")
 	}
-	if dup, err := s.findNearDuplicate(ctx, in.ProjectID, in.KnowledgeDomain, aclPolicyID, k.Summary, vec64); err == nil && dup != nil {
+	if dup, err := s.findNearDuplicate(ctx, in.ProjectID, in.KnowledgeDomain, aclPolicyID, k.Summary, vec64, k.ClaimKey, k.ClaimValue); err == nil && dup != nil {
 		s.recordSessionBreakerOutcome(ctx, in.SessionID, breakerEventDuplicate, proposeActor, fmt.Sprintf("proposal duplicate_of=%s", dup.ID))
 		return ProposeResult{KnowledgeID: dup.ID, Status: dup.Status, Next: "duplicate"}, nil
 	}
@@ -1142,8 +1169,20 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 			return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: "provisional", Next: "conflict"}, nil
 		}
 	}
+	// Conflict auto-resolution may have merged content onto this candidate.
+	// Reload the persisted row/chunk before indexing/publishing so the index and
+	// Wiki reflect the merged summary (and rebuilt chunk 0), not the stale local copy.
+	publishChunks := []domain.KnowledgeChunk{ch}
 	if k.Status == "active" {
-		if err := s.indexKnowledge(ctx, k, []domain.KnowledgeChunk{ch}); err != nil {
+		if fresh, gerr := s.St.GetKnowledge(ctx, k.ID); gerr == nil {
+			k = fresh
+		}
+		if freshChunks, gerr := s.St.GetKnowledgeChunks(ctx, k.ID); gerr == nil && len(freshChunks) > 0 {
+			publishChunks = freshChunks
+		}
+	}
+	if k.Status == "active" {
+		if err := s.indexKnowledge(ctx, k, publishChunks); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err
 		}
@@ -1158,7 +1197,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 		}
 	}
 	if k.Status == "active" {
-		_ = s.connectKnowledge(ctx, k, []domain.KnowledgeChunk{ch})
+		_ = s.connectKnowledge(ctx, k, publishChunks)
 		if err := s.publishWiki(ctx, k); err != nil {
 			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err

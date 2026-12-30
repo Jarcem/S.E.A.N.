@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Jarcem/SEAN/internal/version"
 )
@@ -226,5 +227,27 @@ func TestRunUpdateCheckUsesPersistedConfig(t *testing.T) {
 	}
 	if !res.UpdateAvailable || res.LatestVersion != "9.9.9" {
 		t.Fatalf("result = %+v", res)
+	}
+}
+
+// TestSaveUpdateCheckConfigSignalsWake verifies that the background checker is
+// notified whenever the persisted config changes, so enabled/disabled and
+// interval changes take effect without waiting for the previous timer or a
+// restart.
+func TestSaveUpdateCheckConfigSignalsWake(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := testService(t)
+	// Drain any startup signal.
+	select {
+	case <-s.UpdateCheckConfigChanged():
+	default:
+	}
+	if _, err := s.SaveUpdateCheckConfig(ctx, UpdateCheckConfig{Enabled: false, IntervalMinutes: 15}, "admin"); err != nil {
+		t.Fatalf("SaveUpdateCheckConfig: %v", err)
+	}
+	select {
+	case <-s.UpdateCheckConfigChanged():
+	case <-time.After(time.Second):
+		t.Fatal("saving update-check config did not signal the background checker")
 	}
 }

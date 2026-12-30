@@ -162,7 +162,23 @@ func (s *Service) SaveUpdateCheckConfig(ctx context.Context, cfg UpdateCheckConf
 	cfg.TokenSet = token != ""
 	_ = s.audit(ctx, actor, "config_change", "update_check_config", "default", "", "allow",
 		fmt.Sprintf("enabled=%t interval_minutes=%d release_api_url=%s token_set=%t", cfg.Enabled, cfg.IntervalMinutes, cfg.ReleaseAPIURL, cfg.TokenSet))
+	// Wake the periodic checker so a changed interval/enabled flag is applied
+	// immediately instead of waiting for the previous timer to expire.
+	if s.updateCheckWake != nil {
+		select {
+		case s.updateCheckWake <- struct{}{}:
+		default:
+		}
+	}
 	return cfg, nil
+}
+
+// UpdateCheckConfigChanged returns a channel that receives a signal whenever
+// the persisted update-check configuration is saved. The channel is buffered
+// (size 1) and coalesces bursts, so callers should reload the config after
+// receiving a signal.
+func (s *Service) UpdateCheckConfigChanged() <-chan struct{} {
+	return s.updateCheckWake
 }
 
 // RunUpdateCheck fetches the latest published GitHub Release, stores the

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Jarcem/SEAN/internal/backend"
 	"github.com/Jarcem/SEAN/internal/domain"
@@ -294,6 +295,18 @@ func installWikiTestPlan(t *testing.T, s *Service, domainName string, mutate fun
 	}
 	if _, err := s.SaveWikiMaintenancePlan(context.Background(), plan, "admin"); err != nil {
 		t.Fatalf("save wiki plan: %v", err)
+	}
+}
+
+// agePendingWikiChanges moves pending wiki_change_event rows behind the
+// configured merge window so tests that exercise the maintenance run itself do
+// not have to sleep for the default 60 seconds. The dynamic merge-window
+// gating itself is covered by dedicated tests.
+func agePendingWikiChanges(t *testing.T, st *store.Store) {
+	t.Helper()
+	cutoff := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano)
+	if _, err := st.DB.ExecContext(context.Background(), "UPDATE wiki_change_event SET created_at = ? WHERE consumed_at = ''", cutoff); err != nil {
+		t.Fatalf("age pending wiki changes: %v", err)
 	}
 }
 
@@ -1668,6 +1681,7 @@ func TestRunWikiMaintenanceLLMAutoSelectsAndPublishesAllPatchTypes(t *testing.T)
 	writeWikiPage(t, s, updateK.NodeID, "# Maintenance update\n\nold update page\n")
 	record(updateK.ID)
 
+	agePendingWikiChanges(t, st)
 	n, err := s.RunWikiMaintenance(ctx)
 	if err != nil {
 		t.Fatalf("RunWikiMaintenance: %v", err)
@@ -1766,6 +1780,7 @@ func TestRunWikiMaintenanceHoldsDeterministicFallbacksForReview(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	agePendingWikiChanges(t, st)
 	n, err := s.RunWikiMaintenance(ctx)
 	if err != nil {
 		t.Fatalf("RunWikiMaintenance: %v", err)
@@ -1809,6 +1824,7 @@ func TestRunWikiMaintenanceHoldsDeterministicFallbacksForReview(t *testing.T) {
 		t.Fatalf("held drafts indexed content: %+v", indexed)
 	}
 	// A second run without new events must not publish the held Create node.
+	agePendingWikiChanges(t, st)
 	if _, err := s.RunWikiMaintenance(ctx); err != nil {
 		t.Fatalf("second RunWikiMaintenance: %v", err)
 	}
@@ -1841,6 +1857,7 @@ func TestRunWikiMaintenanceRespectsAutoPublishFalse(t *testing.T) {
 	if err := s.RecordWikiChange(ctx, k.ID, "update", "proj", "delivery"); err != nil {
 		t.Fatal(err)
 	}
+	agePendingWikiChanges(t, st)
 	if _, err := s.RunWikiMaintenance(ctx); err != nil {
 		t.Fatal(err)
 	}

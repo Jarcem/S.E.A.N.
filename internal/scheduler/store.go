@@ -275,6 +275,31 @@ func (s *Store) CountByStatus(ctx context.Context, status Status) (int64, error)
 	return n, err
 }
 
+// ReschedulePendingByType moves every pending job of jobType to nextRunAt.
+// Long-running periodic jobs are kept as a single pending row; configuration
+// changes (for example backup_interval_hours or alert_eval_seconds) call this
+// so a newly saved interval applies without waiting for the old schedule or a
+// process restart. Running/done/failed rows are never touched.
+func (s *Store) ReschedulePendingByType(ctx context.Context, jobType string, nextRunAt time.Time) (int, error) {
+	if strings.TrimSpace(jobType) == "" {
+		return 0, errors.New("scheduler: job type is required")
+	}
+	if nextRunAt.IsZero() {
+		return 0, errors.New("scheduler: nextRunAt is required")
+	}
+	now := time.Now().UTC()
+	res, err := s.exec(ctx, "UPDATE scheduler_job SET next_run_at=?, updated_at=? WHERE job_type=? AND status='pending'",
+		formatTime(nextRunAt), formatTime(now), jobType)
+	if err != nil {
+		return 0, fmt.Errorf("scheduler: reschedule %s: %w", jobType, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("scheduler: reschedule %s rows: %w", jobType, err)
+	}
+	return int(n), nil
+}
+
 // Reschedule returns a running job to pending with a new next_run_at and
 // lastErr. ok is false when the job is not running.
 func (s *Store) Reschedule(ctx context.Context, id string, nextRunAt time.Time, lastErr string) (bool, error) {

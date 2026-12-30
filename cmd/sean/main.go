@@ -257,15 +257,8 @@ func run() error {
 		return enqueueWikiReconcile()
 	})
 	_ = enqueueWikiReconcile()
-	ops, _ := svc.LoadOperationsConfig(ctx)
-	backupInterval := time.Duration(ops.BackupIntervalHours) * time.Hour
-	if v := os.Getenv("SEAN_BACKUP_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			backupInterval = d
-		}
-	}
 	enqueueBackup := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "backup", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(backupInterval)})
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "backup", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(svc.EffectiveBackupInterval(ctx))})
 	}
 	exec.Register("backup", func(ctx context.Context, payload json.RawMessage) error {
 		if _, err := svc.RunScheduledBackup(ctx); err != nil {
@@ -274,14 +267,8 @@ func run() error {
 		return enqueueBackup()
 	})
 	_ = enqueueBackup()
-	alertInterval := time.Duration(ops.AlertEvalSeconds) * time.Second
-	if v := os.Getenv("SEAN_ALERT_EVAL_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			alertInterval = d
-		}
-	}
 	enqueueAlert := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "alert_eval", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(alertInterval)})
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "alert_eval", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(svc.EffectiveAlertInterval(ctx))})
 	}
 	exec.Register("alert_eval", func(ctx context.Context, payload json.RawMessage) error {
 		if err := svc.RunAlertEvaluation(ctx, "system"); err != nil {
@@ -290,14 +277,8 @@ func run() error {
 		return enqueueAlert()
 	})
 	_ = enqueueAlert()
-	wikiMaintenanceInterval := time.Hour
-	if v := os.Getenv("SEAN_WIKI_MAINTENANCE_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			wikiMaintenanceInterval = d
-		}
-	}
 	enqueueWikiMaintenance := func() error {
-		return jobs.Enqueue(ctx, &scheduler.Job{Type: "wiki_maintenance", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(wikiMaintenanceInterval)})
+		return jobs.Enqueue(ctx, &scheduler.Job{Type: "wiki_maintenance", Payload: json.RawMessage("null"), Status: scheduler.StatusPending, NextRunAt: time.Now().Add(svc.WikiMaintenancePollInterval(ctx))})
 	}
 	exec.Register("wiki_maintenance", func(ctx context.Context, payload json.RawMessage) error {
 		if _, err := svc.RunWikiMaintenance(ctx); err != nil {
@@ -412,6 +393,7 @@ func run() error {
 func startUpdateChecker(ctx context.Context, svc *service.Service) {
 	go func() {
 		disabledLogged := false
+		runNow := true
 		for {
 			if ctx.Err() != nil {
 				return
@@ -429,19 +411,29 @@ func startUpdateChecker(ctx context.Context, svc *service.Service) {
 				select {
 				case <-ctx.Done():
 					return
+				case <-svc.UpdateCheckConfigChanged():
+					// Config was saved; the API handler already triggered an
+					// immediate check when enabling, so just retire the old
+					// timer and reload the config.
+					runNow = false
+					continue
 				case <-time.After(30 * time.Second):
+					runNow = true
 					continue
 				}
 			}
 			disabledLogged = false
-			res, err := svc.RunUpdateCheck(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			if err != nil {
-				log.Printf("sean update check failed: %v", err)
-			} else if res.UpdateAvailable {
-				log.Printf("sean update available: current %s, latest %s (%s)", res.CurrentVersion, res.LatestVersion, res.LatestURL)
+			if runNow {
+				res, err := svc.RunUpdateCheck(ctx)
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					log.Printf("sean update check failed: %v", err)
+				} else if res.UpdateAvailable {
+					log.Printf("sean update available: current %s, latest %s (%s)", res.CurrentVersion, res.LatestVersion, res.LatestURL)
+				}
+				runNow = false
 			}
 			wait := time.Duration(cfg.IntervalMinutes) * time.Minute
 			if wait <= 0 {
@@ -453,6 +445,12 @@ func startUpdateChecker(ctx context.Context, svc *service.Service) {
 				timer.Stop()
 				return
 			case <-timer.C:
+				runNow = true
+			case <-svc.UpdateCheckConfigChanged():
+				// Re-arm the timer with the newly saved interval. The API
+				// save path already triggers the immediate check.
+				timer.Stop()
+				runNow = false
 			}
 		}
 	}()

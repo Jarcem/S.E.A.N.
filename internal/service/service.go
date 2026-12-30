@@ -45,6 +45,10 @@ type Service struct {
 	llmCache    *llmResponseCache
 	llmCacheTTL time.Duration
 	Metrics     metrics.Collector
+	// updateCheckWake wakes the background release checker when the persisted
+	// update-check config changes, so enabled/disabled and interval changes are
+	// applied without waiting for the old timer or a restart.
+	updateCheckWake chan struct{}
 }
 
 // ImportJobPayload is the scheduler payload for a source-import job.
@@ -90,7 +94,7 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 	if d := emb.Dimensions(); d > 0 {
 		cfg.EmbeddingDim = d
 	}
-	s := &Service{St: st, Cfg: cfg, Embedder: emb}
+	s := &Service{St: st, Cfg: cfg, Embedder: emb, updateCheckWake: make(chan struct{}, 1)}
 	if cfg.LLMAPIURL != "" {
 		s.LLM = llm.NewClient(llm.Config{APIBase: cfg.LLMAPIURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel})
 	}

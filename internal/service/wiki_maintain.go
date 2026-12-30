@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Jarcem/SEAN/internal/domain"
 	"github.com/Jarcem/SEAN/internal/store"
@@ -28,9 +30,15 @@ func (s *Service) reconcileWikiExcept(ctx context.Context, skip map[string]bool)
 	if err != nil {
 		return 0, err
 	}
+	plans, _ := s.LoadWikiMaintenancePlans(ctx)
 	n := 0
 	for _, k := range all {
 		if k.Status != "active" {
+			continue
+		}
+		// A saved plan with enabled=false disables automated Wiki maintenance
+		// for its domain, including the reconciliation baseline.
+		if p := findWikiPlan(plans, k.KnowledgeDomain); p != nil && !p.Enabled {
 			continue
 		}
 		if skip != nil && skip[k.ID] {
@@ -87,11 +95,12 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 	if err != nil {
 		plans = []WikiMaintenancePlanConfig{}
 	}
+	now := time.Now().UTC()
+	lastRuns := s.loadWikiPlanLastRuns(ctx)
+	touchedDomains := map[string]bool{}
+	cursorID := ""
 	runID := domain.NewID("wrun")
 	_ = s.St.SetSetting(ctx, "wiki_maintenance_last_run_at", domain.Now())
-	if len(events) > 0 {
-		_ = s.St.SetSetting(ctx, "wiki_maintenance_cursor", events[len(events)-1].ID)
-	}
 	_ = s.audit(ctx, "system", "wiki_run_start", "wiki_run", runID, "", "allow", fmt.Sprintf("events=%d", len(events)))
 	n := 0
 	tokens := 0
@@ -104,6 +113,7 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 			if errors.Is(gerr, store.ErrNotFound) {
 				// Source knowledge no longer exists: drain the stale event.
 				_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+				cursorID = e.ID
 				continue
 			}
 			if firstErr == nil {
@@ -113,16 +123,32 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 		}
 		if seen[k.ID] {
 			_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
-			continue
-		}
-		seen[k.ID] = true
-		if !wikiMaintenanceEligibleStatus(k.Status) {
-			_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+			cursorID = e.ID
+			touchedDomains[k.KnowledgeDomain] = true
 			continue
 		}
 		plan := s.defaultWikiPlanForDomain(k.KnowledgeDomain)
 		if p := findWikiPlan(plans, k.KnowledgeDomain); p != nil {
 			plan = *p
+		}
+		// Dynamic plan controls (R-05/Wiki-M config): disabled domains and
+		// events still inside the merge window stay pending; a domain whose
+		// per-plan interval has not elapsed also waits for a later run.
+		if !plan.Enabled {
+			continue
+		}
+		if !wikiPlanEventReady(e.CreatedAt, plan.MergeWindowSeconds, now) {
+			continue
+		}
+		if !wikiPlanIntervalDue(lastRuns, k.KnowledgeDomain, plan.IntervalMinutes, now) {
+			continue
+		}
+		seen[k.ID] = true
+		if !wikiMaintenanceEligibleStatus(k.Status) {
+			_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+			cursorID = e.ID
+			touchedDomains[k.KnowledgeDomain] = true
+			continue
 		}
 		d, usage, gerr := s.generateWikiPatch(ctx, k.ID, "", "system", runID)
 		tokens += usage.TotalTokens
@@ -130,6 +156,8 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 			if errors.Is(gerr, ErrWikiPatchNoChange) {
 				// Deterministic rewrite equals the current page: no-op, drain.
 				_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+				cursorID = e.ID
+				touchedDomains[k.KnowledgeDomain] = true
 				continue
 			}
 			// Leave the event pending so a later run can retry; do not advance
@@ -141,6 +169,8 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 			continue
 		}
 		_ = s.St.MarkWikiChangeConsumed(ctx, e.ID, runID)
+		cursorID = e.ID
+		touchedDomains[k.KnowledgeDomain] = true
 		n++
 		if d.Status != "published" {
 			// Leave the page for review: the reconciliation baseline must not
@@ -155,6 +185,17 @@ func (s *Service) RunWikiMaintenance(ctx context.Context) (int, error) {
 				_ = s.audit(ctx, "system", "wiki_patch_apply_error", "wiki_draft", d.ID, k.ACLPolicyID, "deny", aerr.Error())
 			}
 		}
+	}
+	for d := range touchedDomains {
+		lastRuns[d] = now.Format(time.RFC3339Nano)
+	}
+	if len(touchedDomains) > 0 {
+		if raw, jerr := json.Marshal(lastRuns); jerr == nil {
+			_ = s.St.SetSetting(ctx, wikiPlanLastRunSetting, string(raw))
+		}
+	}
+	if cursorID != "" {
+		_ = s.St.SetSetting(ctx, "wiki_maintenance_cursor", cursorID)
 	}
 	if tokens > 0 {
 		_ = s.St.SetSetting(ctx, "wiki_maintenance_last_llm_tokens", fmt.Sprint(tokens))
@@ -190,4 +231,53 @@ func findWikiPlan(plans []WikiMaintenancePlanConfig, domainName string) *WikiMai
 		}
 	}
 	return nil
+}
+
+const wikiPlanLastRunSetting = "wiki_maintenance_plan_last_run"
+
+// loadWikiPlanLastRuns returns the per-domain last successful maintenance run
+// timestamps. It carries the dynamic interval_minutes state across runs; a
+// missing/invalid entry is treated as "due now".
+func (s *Service) loadWikiPlanLastRuns(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	raw, ok, err := s.St.GetSetting(ctx, wikiPlanLastRunSetting)
+	if err == nil && ok && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	if out == nil {
+		out = map[string]string{}
+	}
+	return out
+}
+
+// wikiPlanIntervalDue reports whether a domain is due for maintenance under
+// its configured interval_minutes. Intervals are evaluated against the last
+// successful run recorded by RunWikiMaintenance; no prior run means due now.
+func wikiPlanIntervalDue(lastRuns map[string]string, domain string, intervalMinutes int, now time.Time) bool {
+	if intervalMinutes <= 0 {
+		return true
+	}
+	raw := lastRuns[domain]
+	if raw == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return true
+	}
+	return !now.Before(t.Add(time.Duration(intervalMinutes) * time.Minute))
+}
+
+// wikiPlanEventReady reports whether an event has passed the plan's merge
+// window. Events younger than merge_window_seconds stay pending so a burst of
+// edits can be coalesced by a later run.
+func wikiPlanEventReady(createdAt string, mergeWindowSeconds int, now time.Time) bool {
+	if mergeWindowSeconds <= 0 {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, createdAt)
+	if err != nil {
+		return true
+	}
+	return !now.Before(t.Add(time.Duration(mergeWindowSeconds) * time.Second))
 }

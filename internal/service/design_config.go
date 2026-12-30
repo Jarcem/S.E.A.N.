@@ -371,6 +371,8 @@ func (s *Service) SaveOperationsConfig(ctx context.Context, cfg OperationsConfig
 		return cfg, err
 	}
 	_ = s.audit(ctx, actor, "config_change", "operations_config", "default", "", "allow", fmt.Sprintf("backup_interval_hours=%d backup_keep=%d log_retention_days=%d audit_retention_days=%d", cfg.BackupIntervalHours, cfg.BackupKeep, cfg.LogRetentionDays, cfg.AuditRetentionDays))
+	// Apply changed backup/alert cadences immediately to already-queued jobs.
+	_ = s.RescheduleOperationsJobs(ctx)
 	return cfg, nil
 }
 
@@ -419,6 +421,7 @@ func (s *Service) SaveWikiMaintenancePlan(ctx context.Context, plan WikiMaintena
 		return nil, err
 	}
 	_ = s.audit(ctx, actor, "config_change", "wiki_maintenance_plan", plan.KnowledgeDomain, "", "allow", fmt.Sprintf("enabled=%t interval_minutes=%d merge_window_seconds=%d llm_enabled=%t", plan.Enabled, plan.IntervalMinutes, plan.MergeWindowSeconds, plan.LLMEnabled))
+	_ = s.RescheduleWikiMaintenance(ctx)
 	return plans, nil
 }
 
@@ -442,5 +445,6 @@ func (s *Service) DeleteWikiMaintenancePlan(ctx context.Context, domain, actor s
 		return nil, err
 	}
 	_ = s.audit(ctx, actor, "config_change", "wiki_maintenance_plan", domain, "", "allow", "deleted")
+	_ = s.RescheduleWikiMaintenance(ctx)
 	return out, nil
 }

@@ -1,5 +1,17 @@
 # Changelog / 变更日志
 
+## Unreleased — 2026-12-30 · M1.1-A governance, security and rollback closure / M1.1-A 治理、安全与回滚收口
+
+> 本轮按 2026-12-30 Owner 修订的 M1.1-A 口径实现；未发布新版本，未改 `schema_migrations` 版本（新表随 `schema.sql` 幂等创建，旧库新列由启动迁移补齐）。R-07 真实评测口径暂缓；OSS 归档仅预留接口与配置，不真实对接。
+> This implements the 2026-12-30 M1.1-A revision; no new release is cut and `schema_migrations` stays at v4 (new tables are created idempotently by `schema.sql`, new columns are added by startup migrations). R-07 remains deferred; OSS archival is reserved (interface/config only, no real OSS connection).
+
+- **R-02 error-citation data path / 错误引用率数据通路** — new `error_citation_review` table, `POST/GET /api/admin/error-citation/reviews` (JSON or `format=jsonl` for `sean-eval review-report`), adopted-only validation, server-derived arm/activation-only, no self-review; `monitor.feedback.error_citation` and `by_activation_enabled`; monitor UI shows per-arm metrics, error-citation rates and a manual review form.
+- **R-03 governance / 治理最小集** — persisted `authority_level/authority_reason/claim_key/claim_value/conflict_state/superseded_by`; expanded `authority_rules`; conflict candidates across the same ACL + knowledge domain with same-project priority; rule-based `claim_key/claim_value` normalization (numbers/units/dates/negations) without requiring embeddings; `merge_content` for LLM/human resolution; `include_expired` admin list flag; `POST /api/admin/knowledge/{id}/conflict/recheck`; conflict states and `superseded_by` updated on resolution. Document import remains a trusted direct path.
+- **R-04 safe defaults and rollback / 安全默认与回滚** — default observation window remains 1h; `knowledge_version_chunk` snapshots all chunks per version; `POST /api/admin/knowledge/{id}/rollback` and `GET /api/admin/knowledge/{id}/versions`; restores chunks/title/summary/status, trims newer versions, syncs index and LLM-Wiki, writes `knowledge_version_rollback` audit; WebUI version history with rollback; legacy versions fall back to summary rebuild.
+- **R-05 retention and erasure / 保留与擦除** — complete knowledge erase cleans version snapshots, Wiki read models/drafts/change events, classification, both sides of conflicts, feedback, activation graph, search/hint payloads, Wiki page and unreferenced source document/file; `DELETE /api/admin/sessions/{session_id}` erases session knowledge and artifacts; `archive_config` + `GET/POST /api/config/archive` + admin UI reserve OSS archival (`local` default works; `oss` stub returns an explicit error and never performs network I/O or deletes audit rows). Retention audit archiving now goes through the archiver.
+- **R-06 input boundaries / 输入边界** — per-API-key token bucket (QPS/burst) and max concurrency across HTTP and MCP; per-IP admin limiter; per-IP login failure lockout; trust-proxy-aware `X-Forwarded-For`/`X-Real-IP`; `Secure` session cookies over TLS or explicit flag; per-request upload cap; SSRF download pins validated public IPs at dial time with redirect revalidation.
+- **Permissions / 权限** — independent `feedback` Casbin action (`rd-agent`/`reviewer`/`web-user` on `knowledge/*`, admin wildcard, not `maintenance-bot`); `search_feedback` scope mapping with backward-compatible `search`/`knowledge:search`; MCP and HTTP checks use `feedback`, audit remains `search_feedback`.
+
 ## v1.1.2 — 2026-12-29 · WebUI update-notice link fix and documentation sync / WebUI 更新提示链接修复与文档同步
 
 > 本版本是 v1.1.1 之后的补丁版本，修复监控页更新提示的 Release 链接，并同步 DSH 插件安装说明与公开文档；发布说明见 `RELEASE_NOTES_v1.1.2.md`。

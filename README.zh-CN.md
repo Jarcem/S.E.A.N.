@@ -438,7 +438,7 @@ POST /api/events/turn-concluded
 - **SNN 激活层** — 全局 α、最大跳数、阈值、边权归一化、图节点 / 边数与自强化保护。
 - **质量门与预算** — 熔断器状态、按 session 的自动发布断路器状态（打开 / 跟踪的 session 与阈值）、每日 LLM 提炼次数 / token 使用情况及已配置的项目 / 知识域限额。
 - **治理概览** — LLM-Wiki 节点数、待复核、观察期到期、API Key 状态、今日剩余提炼次数。
-- **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；卡片内附口径说明。
+- **检索采纳与噪声** — 近 30 天反馈覆盖率、采纳率、激活浮出项噪声率、明确拒绝率与任务结果分布；另含按 `activation_enabled` 的 on/off 分组与人工错误引用率（`error_citation_rate`）；卡片内附口径说明。
 - **AUC 使用率与 Wiki-Hint** — 近 30 天 `search_task_coverage`、`search_calls_per_turn`、`feedback_coverage_rate`、`session_id_coverage`，以及 `wiki_hint_turn_coverage`、`hint_exposure_count`、`hint_to_search_rate`、`hint_to_adoption_rate`、`knowledge_utilization_rate`；空分母显示 `—`，并标注 hint 不等于检索、归因为近似。
 - **索引对账、激活 traces、近期审计** — 最近对账时间、trace 元数据（路径 / 耗时 / 权重版本）与审计时间线。
 
@@ -458,15 +458,20 @@ POST /api/events/turn-concluded
 
 **权限与审计**：`search_feedback`（MCP）与 `POST /api/search/feedback` 需要 `knowledge/*` 上的独立 `feedback` 动作；预置角色 `rd-agent`、`reviewer`、`web-user` 被授予，`admin` 由通配规则覆盖，`maintenance-bot` 不授予。scopes 可使用 `feedback`、`knowledge:feedback`、`search_feedback` 或 `knowledge:*`。为兼容既有 Key，scopes 含 `search` 或 `knowledge:search` 仍可调用 `search_feedback`（HTTP 与 MCP 均适用，含绑定 ACL 检索），而 `feedback` 不会授予 `search_knowledge`，其它工具行为不变。审计动作保持 `search_feedback`。
 
+**按 `activation_enabled` 分组（SNN A/B）**：`monitor.feedback.by_activation_enabled` 给出 `on`/`off` 两臂的检索数、已反馈检索、返回项、采纳/拒绝/未采纳、采纳率、噪声率、activation-only 曝光率与任务结果分布。在线实验（`GET/POST /api/config/experiment`）开启时由服务端按 `session_id`（无 session 时为 `api_key_id + UTC 日期`）hash 分配实验臂，调用方不能自选；`experiment_id/experiment_arm/assignment_source` 随 `search_event` 落库。
+
+**人工错误引用复核（`error_citation_rate`）**：`POST /api/admin/error-citation/reviews` 记录人工复核（仅 `verdict=adopted` 的返回项；`reviewer` 不能等于反馈提交者；`arm`/`activation_only` 由服务端派生；同一 `search_id+knowledge_id+reviewer` 可更新）。`GET /api/admin/error-citation/reviews` 列出或 `format=jsonl` 导出给离线 `sean-eval review-report`；监控页「检索采纳与噪声」卡展示总体与 on/off 错误引用率，并可录入复核。口径：同一被复核 adopted 项只要有一条非 `correct` 判定即计为错误；无分母时显示 `—`；样本不足仅作参考，不能用 `rejection_rate` 代替。
+
 ### 配置卡片
 
 - **模型配置** — Embedding / LLM 的 API Base、Key、模型与向量维度。持久化在 `model_config`；Key 只写不回显（仅显示掩码）；保存后若与当前生效配置不同，服务会自动无感重启生效（无需手动重启；Embedding 模型 / 维度变更还需重建索引）。
 - **存储配置** — 业务数据库后端（SQLite / PostgreSQL）、SQLite 路径、PostgreSQL DSN、检索引擎（LanceDB / Embedded）与 LanceDB 路径。持久化在 `<SEAN_DATA_DIR>/storage_config.json`，在打开数据库前读取；保存后服务会自动无感重启生效（无需手动重启）。**切换数据库后端不会自动迁移已有数据**，且新库中不存在旧会话对应 Key 时会话失效需重新登录；切换检索引擎或 LanceDB 路径后需重建索引。
 - **MVP / 激活配置** — 权重、阈值、窗口、每日提炼次数、全部 LLM 调用 token 上限、每日 LLM 调用次数上限、可选的项目 / 知识域提炼次数与 token 上限、LLM 响应缓存 TTL（`llm_cache_ttl_seconds`）、`reusable_min_confidence`（可复用性闸门，并作为未配置 Wiki 计划知识域的默认置信度下限；显式 0 表示不设下限）、按 session 的自动发布断路器（开关、坏事件阈值、窗口、冷却）与 SNN 参数；保存后即时生效并记版本与审计。
-- **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数。
+- **知识治理（R-03）** — 去重阈值、冲突相似度、低置信度参数、LLM 冲突裁决及其最低置信度、过期复核天数、`authority_rules`（支持 `source_type`/`source_document_id`/`knowledge_domain`/`project_id`/`owner` 匹配）与治理 API；知识提交支持可选 `claim_key`/`claim_value` 结构化事实。
 - **蒸馏一致性（R-09）** — 缺号策略（默认 `wait`，以软重试等待回补；`skip` 可显式选择以立即跳过并审计）、等待超时、每 session 租约分钟数、蒸馏最大重试次数。
 - **归属重规划（Taxonomy）** — LLM 重规划开关与最低置信度、是否允许新项目/新知识域、人工锁定、SNN 关联性开关与权重（`snn_relatedness_weight` 默认 0.37）。
 - **可观测与运维（R-12）** — 备份间隔/保留、运行事件日志保留（`log_retention_days`）、审计保留（`audit_retention_days`）、告警评估间隔与 webhook；执行备份、激活权重导入导出。完整矩阵见[数据保留](#数据保留)。
+- **归档（OSS 预留）** — 管理端「归档（OSS 预留）」表单编辑 `local`/`oss`、endpoint、bucket、region、prefix、Access Key ID 与只写 Secret；`local` 写本地 `audit-archive`；`oss` 仅保存配置并预留接口，当前版本不发起网络请求、不真实上传；`oss` 模式下审计归档会明确失败且不删除审计行。
 - **Wiki 维护计划（Wiki-M）** — 维护间隔、合并窗口、风险策略与计划/草稿区。已保存的知识域计划以其 `risk_policy.min_confidence` 为准；未保存计划的知识域回退到 MVP `reusable_min_confidence`（默认 0.7）。
 - **SNN-V 学习与图谱** — 反馈学习配置通过 `GET/POST /api/config/activation-feedback` 持久化（默认关闭）；图健康与 A/B 前置检查见 `GET /api/admin/activation/graph-health`；人工关联边见知识 `links` API。
 - **SNN 反馈学习（V3）** — 管理端表单编辑启用、窗口天数、初始权重/上限、正负向参数、最少/最多 adopted 与同会话去重天数；保存写审计，下一次激活维护生效。
@@ -662,12 +667,14 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/sources/import` | 上传文件（`multipart files`）或登记 `source_url` |
 | GET | `/api/sources/imports/{id}` | 导入任务状态 |
 | POST | `/api/sources/{id}/reindex` | 重新入队导入 / 索引 |
-| GET | `/api/knowledge` | 列出调用者可见的知识 |
+| GET | `/api/knowledge` | 列出调用者可见的知识（默认包含过期行；`include_expired=false` 排除，`true` 显式包含） |
 | GET | `/api/knowledge/{id}` | 知识详情，含分块与证据 |
 | POST | `/api/knowledge` | 提交知识候选 |
 | POST | `/api/knowledge/{id}` | 纠错知识（管理员；生成新版本） |
 | GET | `/api/admin/knowledge/{id}/versions` | 列出知识版本链（管理员只读） |
 | POST | `/api/admin/knowledge/{id}/rollback` | 回滚知识到指定版本（`{"version": N}`；恢复标题/摘要/状态/分块并同步索引与 Wiki；写审计） |
+| POST | `/api/admin/knowledge/{id}/conflict/recheck` | 重跑冲突检测；未决冲突会把候选降为 `provisional` 并移出索引（管理员发布权限） |
+| DELETE | `/api/admin/sessions/{session_id}` | 擦除整个会话：按 `source_session_id` 删除知识及其 Wiki/源文件残留，并删除会话工件（管理员维护权限；幂等、写审计） |
 | GET | `/api/config/mvp` | 由 seed 生成的 MVP 参数：权重、阈值、窗口、配额 |
 | POST | `/api/config/mvp` | 更新 MVP 参数（管理员；版本递增并审计） |
 | GET | `/api/config/activation` | 查询指定 scope 的激活配置 |
@@ -682,6 +689,7 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | POST | `/api/config/models` | 更新 Embedding / LLM 提供方配置（管理员；需重启） |
 | GET | `/api/config/storage` | 已保存的存储配置：数据库后端、路径、检索引擎（DSN 掩码） |
 | POST | `/api/config/storage` | 更新存储配置（管理员；需重启；不自动迁移数据） |
+| GET/POST | `/api/config/archive` | 归档配置：`local` 本地归档（默认）或 `oss` 预留（不真实上传）；OSS 密钥只写、不回显 |
 | GET | `/api/audit` | 只追加审计日志 |
 | GET | `/api/review/tickets` | 人工复核工单 |
 | POST | `/api/review/tickets/{id}/approve` | 通过复核工单 |
@@ -690,7 +698,9 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET/POST | `/api/admin/activation/graph-health` | SNN-V2 图健康、边/度数统计与 A/B 前置检查 |
 | POST/GET | `/api/admin/knowledge/{id}/links` | 添加 / 列出人工关联边（同 ACL；管理员发布权限） |
 | DELETE | `/api/admin/knowledge/{id}/links/{target}` | 移除人工关联边 |
-| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `usage`、`distill_budget`、`update` 更新检查状态） |
+| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `feedback.error_citation`、`feedback.by_activation_enabled`、`usage`、`distill_budget`、`update` 更新检查状态） |
+| POST | `/api/admin/error-citation/reviews` | 提交/更新人工错误引用复核（仅 adopted 项；不能自复核；管理员 approve） |
+| GET | `/api/admin/error-citation/reviews` | 列出/导出人工复核（`format=jsonl` 可直接交给 `sean-eval review-report`） |
 | GET | `/api/admin/experiments/report` | SNN-V4 在线实验 A/B 报告（`experiment_id`、`days`） |
 | GET | `/api/admin/wiki` | 列出当前 LLM-Wiki 节点（元数据与摘要） |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki 节点详情：当前或历史正文（`?commit=`）、版本历史、关联知识/证据 |
@@ -777,13 +787,15 @@ Embedding 与 LLM 提供方设置也可在管理控制台（**配置 → 模型�
 
 | 数据 | 表 | 默认 | 规则 / 配置 |
 | ---- | -- | ---- | ----------- |
-| 审计日志 | `audit_log` | 90 天 | 超过 `audit_retention_days` 的行先归档到 `<SEAN_DATA_DIR>/audit-archive/audit-<UTC 时间戳>.ndjson`，再删除。 |
+| 审计日志 | `audit_log` | 90 天 | 超过 `audit_retention_days` 的行先经归档器归档（`local` 默认写 `<SEAN_DATA_DIR>/audit-archive/audit-<UTC 时间戳>.ndjson`；`oss` 预留会明确失败且不删除审计行），确认归档成功后再删除。 |
 | 运行事件日志 | `search_event`、`search_feedback`、`wiki_hint_event` | 30 天 | 超过 `log_retention_days` 的行删除；先删 `search_feedback` 再删其父 `search_event`，父检索过期时其反馈一并清理。 |
 | 激活 trace | `activation_trace` | 固定 7 天 | 写入 trace 时机会式清理，并由激活维护任务清理；不受 `log_retention_days` 控制。 |
 | 轮次结论 | `turn_conclusion` | 保留 | 摘要/元数据保留；原始内容在蒸馏成功后清空（`ClearTurnConclusionContent`），不按时间删除。 |
-| 知识谱系 | `knowledge`、`knowledge_version`、`knowledge_chunk`、`evidence`、Wiki 历史 | 直到显式删除 | 保留清理不会删除知识谱系；仅显式 `DeleteKnowledge`（管理端删除）会移除条目及派生数据。 |
+| 知识谱系 | `knowledge`、`knowledge_version`、`knowledge_version_chunk`、`knowledge_chunk`、`evidence`、Wiki 历史 | 直到显式删除 | 保留清理不会删除知识谱系；显式 `DeleteKnowledge`（管理端删除）会清理版本/分块快照/证据/激活图/冲突/分类/Wiki 读模型与草稿、相关反馈、Wiki 页面与无引用的源文件；`DELETE /api/admin/sessions/{session_id}` 按会话擦除知识与会话工件。 |
 | 决策单 | `decision_ticket` | 直到知识被删除 | 到期任务为 `valid_to` 落在 `expiry_review_days`（默认 7；`0` 关闭）内的 active/provisional 条目各生成一张 open 的 `expiry_review` 复核单；已有 open 工单的条目不重复生成。超过 `valid_to` 的条目转为 `expired`。 |
 | 备份 | `<SEAN_DATA_DIR>/backups` | `backup_keep` 份快照 | `backup_interval_hours` / `backup_keep` 由备份任务与清理逻辑负责；保留清理不会触碰备份文件。 |
+
+除按龄清理外，显式擦除入口：`DELETE /api/admin/knowledge/{id}`（管理员发布权限）执行完整知识擦除；`DELETE /api/admin/sessions/{session_id}`（管理员维护权限）擦除会话知识与会话工件；二者均写审计。
 
 ### Python Worker
 
@@ -929,6 +941,7 @@ SEAN/
 - SNN-V 评测工具、在线 A/B 报告与 AUC 使用率/Wiki-Hint 指标已实现；`hint_id` 精确归因已补。SNN relatedness 权重默认 0.37。
 - LLM 提炼与语义 Embedding 是可选能力；确定性提取与哈希嵌入只是开发回退。
 - PostgreSQL 共用同一套可移植 schema（含 `BLOB → BYTEA` 方言改写），已有 PG CI 与集成测试（`POSTGRES_DSN`）；`sean-migrate` 可将现有 SQLite 数据迁移到 PostgreSQL。
+- OSS 归档仅预留配置与接口，当前版本未真实对接 OSS，不会发起 OSS 网络请求；`oss` 模式下审计归档会明确失败且保留审计行。
 - R-08 已统一 LLM 预算记账（蒸馏、冲突裁决、Wiki-M、taxonomy；失败/重试按用量或估算计入、缓存命中不计 provider token），并支持每日调用上限与项目/知识域 token 上限；会话断路器覆盖蒸馏、`propose_knowledge` 与观察期晋升（有 session 时）。预算计数在多实例部署下非严格原子。R-09 默认缺号策略为 `wait`，`skip` 仍可显式选择。R-11 在未传 `session_id` 时 fail-safe 仅返回 active 知识并标记 `degraded`。Wiki-M 已支持七类 Patch（Create/Update/Link/Correct/Conflict/Expire/Merge）、影响面分析、乐观锁与回滚；完整 run 级 API/Web 运维视图仍为简化实现。动态 `role_binding` 已接入运行时；HTTP `propose_knowledge` 仍只写入 Key 自身 ACL。R-05/R-12 的备份恢复演练与 PostgreSQL 端到端实测仍暂缓。
 
 <br/>

@@ -438,7 +438,7 @@ The monitor is a 12-column dashboard refreshed every 15 seconds:
 - **SNN activation** — global α, max hops, threshold, edge scale, graph nodes / edges and self-reinforcement guard.
 - **Quality gate and budget** — circuit-breaker rate, per-session auto-publish breaker status (open/tracked sessions, thresholds), daily LLM distillation count/token usage and configured per-project/per-domain limits.
 - **Governance** — LLM-Wiki node count, open reviews, observation due, API key status, remaining distillations.
-- **Adoption and noise** — last-30-day search feedback coverage, adoption rate, activation-only noise rate, rejection rate and task outcomes, with the definitions shown in the card.
+- **Adoption and noise** — last-30-day search feedback coverage, adoption rate, activation-only noise rate, rejection rate and task outcomes, plus on/off groups by `activation_enabled` and the human error-citation rate (`error_citation_rate`); definitions are shown in the card.
 - **AUC usage and Wiki-Hint** — last-30-day `search_task_coverage`, `search_calls_per_turn`, `feedback_coverage_rate`, `session_id_coverage`, plus `wiki_hint_turn_coverage`, `hint_exposure_count`, `hint_to_search_rate`, `hint_to_adoption_rate` and `knowledge_utilization_rate`; empty denominators render as `—` and the card notes that a hint is not a search and attribution is approximate.
 - **Reconciliation, activation traces, recent audit** — last index reconcile, recent trace metadata (path, duration, weight version), audit timeline.
 
@@ -458,15 +458,20 @@ Every `search_knowledge` response returns a `search_id` and marks each item with
 
 **Permission and audit**: `search_feedback` (MCP) and `POST /api/search/feedback` require the independent `feedback` action on `knowledge/*`; the preset roles `rd-agent`, `reviewer` and `web-user` grant it, `admin` covers it via wildcard, and `maintenance-bot` does not. Scopes can use `feedback`, `knowledge:feedback`, `search_feedback` or `knowledge:*`. For compatibility, existing keys scoped to `search` or `knowledge:search` can still call `search_feedback` (both for HTTP and MCP, including bound-ACL searches), while `feedback` never grants `search_knowledge` and no non-feedback tool behavior changes. The stored audit action remains `search_feedback`.
 
+**`activation_enabled` grouping (SNN A/B)**: `monitor.feedback.by_activation_enabled` reports searches, searches with feedback, returned items, adopted/rejected/unused, adoption rate, noise rate, activation-only exposure rate and task outcomes for the `on`/`off` arms. When an online experiment (`GET/POST /api/config/experiment`) is active, the server assigns the arm by hashing `session_id` (or `api_key_id + UTC date` without a session); callers cannot self-select, and `experiment_id/experiment_arm/assignment_source` are stored with `search_event`.
+
+**Human error-citation review (`error_citation_rate`)**: `POST /api/admin/error-citation/reviews` records a human verdict (only `verdict=adopted` returned items; the reviewer must not be the feedback submitter; `arm`/`activation_only` are derived server-side; the same `search_id+knowledge_id+reviewer` can be updated). `GET /api/admin/error-citation/reviews` lists reviews or exports `format=jsonl` for the offline `sean-eval review-report`; the **Adoption and noise** card shows overall and on/off error-citation rates and lets admins submit reviews. A reviewed adopted item counts as an error if any review verdict is not `correct`; an empty denominator renders `—`; small samples are informational, and `rejection_rate` is not a substitute.
+
 ### Configuration cards
 
 - **Model providers** — Embedding / LLM API base, key, model and embedding dimension. Persisted in `model_config`; keys are write-only with masked hints; when the saved config differs from the active process it triggers a seamless automatic restart (no manual restart; embedding model/dimension changes also need a re-index).
 - **Storage** — business DB backend (SQLite / PostgreSQL), SQLite path, PostgreSQL DSN, search backend (LanceDB / Embedded) and LanceDB path. Persisted in `<SEAN_DATA_DIR>/storage_config.json` and read before the database is opened; when changed it triggers a seamless automatic restart (no manual restart). Switching the database backend does **not** migrate existing data, and sessions whose keys are absent in the new database are dropped (log in again); changing the search backend or LanceDB path requires a re-index.
 - **MVP / activation** — weights, thresholds, windows, daily distillation count, all-LLM token budget, daily LLM call limit, optional per-project/per-domain count and token limits, LLM response cache TTL (`llm_cache_ttl_seconds`), `reusable_min_confidence` (reusability gate and fallback Wiki-M confidence floor; explicit 0 disables the floor), the per-session auto-publish breaker (enabled, bad-event threshold, window, cooldown) and SNN settings; saved changes take effect immediately, are versioned and audited.
-- **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window.
+- **Knowledge governance (R-03)** — dedupe threshold, conflict similarity, low-confidence settings, LLM conflict resolution and its minimum confidence, expiry review window, `authority_rules` (matching `source_type`/`source_document_id`/`knowledge_domain`/`project_id`/`owner`) and governance APIs; knowledge submission accepts optional structured `claim_key`/`claim_value` fields.
 - **Distillation consistency (R-09)** — gap policy (`wait` default with soft-retry deferral; `skip` explicitly selectable for immediate skip-and-audit), wait timeout, per-session lease minutes, maximum distillation retries.
 - **Taxonomy replan** — LLM replan switch and min confidence, allow-new flags, human override lock, SNN relatedness switch/weight (`snn_relatedness_weight` defaults to 0.37).
 - **Observability and operations (R-12)** — backup interval/keep, operational telemetry retention (`log_retention_days`), audit retention (`audit_retention_days`), alert evaluation interval and webhook; run backup and import/export activation weights. See [Data retention](#data-retention) for the full matrix.
+- **Archive (OSS reserved)** — the "Archive (OSS reserved)" admin form edits `local`/`oss`, endpoint, bucket, region, prefix, Access Key ID and a write-only Secret; `local` writes local `audit-archive`; `oss` only persists config and reserves the interface — this build makes no network request and no real upload; in `oss` mode audit archiving fails explicitly without deleting audit rows.
 - **Wiki maintenance plans (Wiki-M)** — maintenance interval, merge window, risk policy and plan/draft area. A saved domain plan's `risk_policy.min_confidence` is authoritative; domains without a saved plan fall back to the MVP `reusable_min_confidence` (default 0.7).
 - **SNN-V learning and graph** — feedback learning config is persisted through `GET/POST /api/config/activation-feedback` (disabled by default); graph health and the A/B precheck are at `GET /api/admin/activation/graph-health`; manual links use the knowledge `links` API.
 - **SNN feedback learning (V3)** — the admin form edits enabled, window days, initial weight/cap, positive/negative parameters, min/max adopted and session dedupe days; saves are audited and apply on the next activation maintenance run.
@@ -662,12 +667,14 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/sources/import` | Upload files (`multipart files`) or register `source_url` |
 | GET | `/api/sources/imports/{id}` | Import job status |
 | POST | `/api/sources/{id}/reindex` | Enqueue re-import / re-index |
-| GET | `/api/knowledge` | List knowledge visible to the caller |
+| GET | `/api/knowledge` | List knowledge visible to the caller (expired rows are included by default; `include_expired=false` excludes them, `true` explicitly includes them) |
 | GET | `/api/knowledge/{id}` | Knowledge detail with chunks and evidence |
 | POST | `/api/knowledge` | Submit a knowledge candidate |
 | POST | `/api/knowledge/{id}` | Correct a knowledge item (admin; new version) |
 | GET | `/api/admin/knowledge/{id}/versions` | List the recorded knowledge version chain (admin read) |
 | POST | `/api/admin/knowledge/{id}/rollback` | Roll back knowledge to a recorded version (`{"version": N}`; restores title/summary/status/chunks, syncs index + Wiki; audited) |
+| POST | `/api/admin/knowledge/{id}/conflict/recheck` | Re-run conflict detection; open conflicts demote the candidate to `provisional` and remove it from the index (admin publish) |
+| DELETE | `/api/admin/sessions/{session_id}` | Erase an entire session: knowledge with `source_session_id` (plus Wiki/source residuals) and session artifacts (admin maintain; idempotent, audited) |
 | GET | `/api/config/mvp` | Seeded MVP parameters: weights, thresholds, windows, quota |
 | POST | `/api/config/mvp` | Update MVP parameters (admin; versioned + audited) |
 | GET | `/api/config/activation` | Activation settings for a scope |
@@ -682,6 +689,7 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | POST | `/api/config/models` | Update embedding/LLM provider config (admin; restart required) |
 | GET | `/api/config/storage` | Saved storage layout: DB backend, paths, search backend (DSN masked) |
 | POST | `/api/config/storage` | Update storage layout (admin; restart required; no data migration) |
+| GET/POST | `/api/config/archive` | Archive config: `local` local archive (default) or reserved `oss` (no real upload); OSS secret write-only, never returned |
 | GET | `/api/audit` | Append-only audit log |
 | GET | `/api/review/tickets` | Human-review decision tickets |
 | POST | `/api/review/tickets/{id}/approve` | Approve a review ticket |
@@ -690,7 +698,9 @@ Admin endpoints (`/api/admin/*`, review decisions, audit, configuration writes) 
 | GET/POST | `/api/admin/activation/graph-health` | SNN-V2 graph health, edge/degree stats and A/B precheck |
 | POST/GET | `/api/admin/knowledge/{id}/links` | Add / list manual links (same ACL; admin publish permission) |
 | DELETE | `/api/admin/knowledge/{id}/links/{target}` | Remove a manual link |
-| GET | `/api/admin/monitor` | Aggregated runtime monitoring overview (includes `usage`, `distill_budget` and `update` check status) |
+| GET | `/api/admin/monitor` | Aggregated runtime monitoring overview (includes `feedback.error_citation`, `feedback.by_activation_enabled`, `usage`, `distill_budget` and `update` check status) |
+| POST | `/api/admin/error-citation/reviews` | Submit/update a human error-citation review (adopted items only; no self-review; admin approve) |
+| GET | `/api/admin/error-citation/reviews` | List/export human reviews (`format=jsonl` feeds `sean-eval review-report` directly) |
 | GET | `/api/admin/experiments/report` | SNN-V4 online experiment A/B report (`experiment_id`, `days`) |
 | GET | `/api/admin/wiki` | List current LLM-Wiki nodes with metadata and an excerpt |
 | GET | `/api/admin/wiki/{id}` | LLM-Wiki node detail: current or historical content (`?commit=`), version history, linked knowledge/evidence |
@@ -777,13 +787,15 @@ The scheduled `retention` job (`SEAN_RETENTION_INTERVAL`, default `24h`) is the 
 
 | Data | Table(s) | Default | Rule / control |
 | ---- | -------- | ------- | -------------- |
-| Audit trail | `audit_log` | 90 days | Rows older than `audit_retention_days` are archived to `<SEAN_DATA_DIR>/audit-archive/audit-<UTC timestamp>.ndjson` and then deleted. |
+| Audit trail | `audit_log` | 90 days | Rows older than `audit_retention_days` are archived through the archiver (`local` writes `<SEAN_DATA_DIR>/audit-archive/audit-<UTC timestamp>.ndjson`; reserved `oss` fails explicitly and keeps audit rows) and deleted only after archiving succeeds. |
 | Operational telemetry | `search_event`, `search_feedback`, `wiki_hint_event` | 30 days | Rows older than `log_retention_days` are deleted; `search_feedback` is deleted before its parent `search_event`, including feedback attached to an expired search. |
 | Activation traces | `activation_trace` | 7 days (fixed) | Pruned opportunistically on trace write and by activation maintenance; not controlled by `log_retention_days`. |
 | Turn conclusions | `turn_conclusion` | Kept | Digests/metadata stay; raw content is cleared after successful distillation (`ClearTurnConclusionContent`), not by age. |
-| Knowledge lineage | `knowledge`, `knowledge_version`, `knowledge_chunk`, `evidence`, wiki history | Until erased | Never deleted by retention; explicit `DeleteKnowledge` (admin erase) removes the item and derived rows. |
+| Knowledge lineage | `knowledge`, `knowledge_version`, `knowledge_version_chunk`, `knowledge_chunk`, `evidence`, wiki history | Until erased | Never deleted by retention; explicit `DeleteKnowledge` (admin erase) removes the item and derived rows, including version/chunk snapshots, evidence, activation graph, conflicts/classification, Wiki read models/drafts, related feedback, the Wiki page and an unreferenced source file; `DELETE /api/admin/sessions/{session_id}` erases session knowledge and artifacts. |
 | Decision tickets | `decision_ticket` | Until knowledge erase | The expiry job creates one open `expiry_review` ticket per active/provisional item whose `valid_to` is within `expiry_review_days` (default 7; `0` disables); items that already have an open ticket are not duplicated. Items past `valid_to` become `expired`. |
 | Backups | `<SEAN_DATA_DIR>/backups` | `backup_keep` snapshots | `backup_interval_hours` / `backup_keep` are handled by the backup job and pruner; retention never touches backup files. |
+
+Explicit erasure endpoints: `DELETE /api/admin/knowledge/{id}` (admin publish) performs complete knowledge erasure; `DELETE /api/admin/sessions/{session_id}` (admin maintain) erases session knowledge and artifacts; both are audited.
 
 ### Python worker
 

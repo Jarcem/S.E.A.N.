@@ -31,3 +31,16 @@ jobs:
         run: pip install lancedb fastapi uvicorn pyarrow pydantic
       - name: Worker smoke test
         run: python python/tests/smoke_test.py
+
+  config-hotreload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Config hot-reload regression (race)
+        run: |
+          go test -race -count=1 ./internal/api -run 'TestAllConfigGroupsPersistThroughAdminAPI|TestMVPAndExperimentHotReload'
+          go test -race -count=1 ./internal/service -run 'TestSaveOperationsConfigReschedulesPendingJobs|TestWikiPlanSavesRescheduleMaintenanceAndPollInterval|TestWikiPlanDisabledLeavesEventsPendingAndSkipsReconcile|TestWikiPlanMergeWindowDelaysYoungEvents|TestWikiPlanIntervalDelaysNextRunForDomain|TestSaveUpdateCheckConfigSignalsWake'

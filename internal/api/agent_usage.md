@@ -2,6 +2,13 @@
 
 SEAN is a shared-memory service exposed over MCP and HTTP. The contract version stays **v1**: the HTTP entrypoints below implement the existing v1 rules and do not change them. MCP tools: `search_knowledge`, `search_feedback`, `propose_knowledge`.
 
+## Keys
+
+- **Platform admin key (bootstrap/admin)** — `SEAN_BOOTSTRAP_KEY` or `<SEAN_DATA_DIR>/bootstrap_admin_key.txt`; `admin` role. It is for the SEAN administrator and admin console only. Never give it to an Agent platform, MCP config, client hook or local adapter.
+- **Agent platform key** — a role `rd-agent` API key with a target ACL policy and scopes (typically `search, read, propose`). Give it to the Agent platform for MCP/HTTP calls.
+- **Adapter forwarding key** — not a separate key type: it is the same `rd-agent` key type with the target ACL and at least `propose`, used by the local Agent adapter for `POST /api/events/turn-concluded`. Reuse the Agent platform's key or create a dedicated `rd-agent` key with the same ACL. Client hooks do not carry it.
+- All SEAN keys share one string format; identify them by name/owner/role/ACL/scopes in the API Key page, not by the key string. A `turn-concluded` `session_id` binds to the submitting key's ACL policy (not key ID); do not reuse one `session_id` across different ACLs (409).
+
 ## Endpoints
 Agent endpoints use `Authorization: Bearer <AGENT_KEY>` (or `X-API-Key`) and the same role/ACL/scope checks and ACL filtering as MCP. `GET /api/agent/guide` returns the machine-readable contract, tool descriptions, endpoint list and platform snippets (no secrets).
 
@@ -76,6 +83,13 @@ When you produce a durable, reusable conclusion, call `propose_knowledge` (or le
 # SEAN Agent 使用契约 v1（中文）
 
 SEAN 是通过 MCP 与 HTTP 暴露的共享记忆服务。契约版本仍为 **v1**：下面的 HTTP 入口只是实现既有 v1 规则，不改变规则。MCP 工具：`search_knowledge`、`search_feedback`、`propose_knowledge`。
+
+## Key 说明
+
+- **平台管理员 Key（主体 Key / bootstrap / admin）**——`SEAN_BOOTSTRAP_KEY` 或 `<SEAN_DATA_DIR>/bootstrap_admin_key.txt`；`admin` 角色。只供 SEAN 管理员与登录管理台使用，**不要**交给 Agent 平台、MCP 配置、客户端 hook 或本地适配器。
+- **Agent 平台 Key**——角色 `rd-agent` 的 API Key，绑定目标 ACL 与 scopes（常用 `search, read, propose`）；交给 Agent 平台用于 MCP/HTTP 调用。
+- **适配器转发 Key**——不是单独的 Key 类型，而是同一类 `rd-agent` Key（绑定目标 ACL，至少 `propose`），由本地 Agent 适配器用于 `POST /api/events/turn-concluded`。可复用 Agent 平台的 Key，也可单独创建一把同 ACL 的 `rd-agent` Key；客户端 hook 不携带它。
+- SEAN 所有 Key 字符串格式相同；请在 API Key 页按名称/归属人/角色/ACL/scopes 区分，不要靠 Key 字符串判断。`turn-concluded` 的 `session_id` 绑定提交者 Key 的 ACL 策略（不是 Key ID）；同一 `session_id` 不要跨 ACL 复用（会返回 409）。
 
 ## 端点
 Agent 端点使用 `Authorization: Bearer <AGENT_KEY>`（或 `X-API-Key`），角色 / ACL / scope 校验与 ACL 过滤均与 MCP 相同。`GET /api/agent/guide` 返回机器可读的契约、工具说明、端点列表与平台提示片段（不含密钥）。

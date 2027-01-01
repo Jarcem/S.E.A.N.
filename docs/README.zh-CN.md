@@ -34,4 +34,4 @@ SEAN（Spiking Emergence Associative Network）是面向 AI Agent 的开源共�
 
 ---
 
-*最后核对：2026-12-31 · 适用于 v1.4.0*
+*最后核对：2027-01-02 · 适用于 v1.6.0*

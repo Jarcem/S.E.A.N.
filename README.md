@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.5.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.5.0">Release notes &amp; download</a></p>
+<p align="center"><strong>v1.6.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.6.0">Release notes &amp; download</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
 3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall, periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
-v1.5.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+v1.6.0 adds optional local **Agent adapters** for Antigravity and Muse Code on top of a **governed, measurable, self-maintaining memory lifecycle**:
 
 `turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
 
@@ -83,6 +83,12 @@ v1.5.0 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2027-01-02 · v1.6.0: Agent adapters for Antigravity and Muse Code (manual start/stop) (v1.6.0)
+
+- **Agent adapters** — new optional local compatibility adapter services in `integrations/client-adapters/` for Google Antigravity and Meta Muse Code. Antigravity filters `Stop` events and extracts the final reply from its JSONL transcript (with `transcript_full.jsonl` fallback and brief polling); Muse forwards raw `Stop` payloads. Both call the existing `sean_turn_hook.py` collector and `POST /api/events/turn-concluded`; SEAN core, `/mcp`, the database schema (still v6) and the collector are unchanged. Adapters are **stopped by default** and are never started by SEAN boot or auto-restart; an admin starts/stops them from the new **Agent 适配器** sidebar page (compact top status rows and buttons) or the admin API (`GET /api/admin/adapters`, `POST /api/admin/adapters/{name}/start|stop`, `system/*` maintain, audited, loopback-only). Client hooks call the local adapter without a key; the adapter holds an Agent-platform `rd-agent` key (target ACL + at least `propose`). The platform bootstrap/admin key, Agent platform `rd-agent` key and adapter forwarding key (same `rd-agent` type) are clearly distinguished in the UI and docs. No DSH plugin package change (`sean-turn-hook-1.2.0.tgz` remains on v1.2.0).
+- **Docs and recipes** — new [Antigravity / Gemini CLI / Muse Code recipes](docs/integrations/antigravity-gemini-muse-mcp.md) (EN/ZH) with MCP/hook setup, key guidance and untested-version notes; README, `SEAN_AGENT_USAGE.md`, adapter README, `.env.example`, Dockerfile and CHANGELOG updated; Gemini CLI docs corrected (`type: "http"` + `url`, `httpUrl` deprecated, default hook-environment inheritance, folder-trust/scope caveats).
+- **Verification** — 18 adapter tests, 28 collector tests, Go manager/API/Web/config tests and the full Go suite pass; synthetic payloads plus real collector + local mock SEAN E2E covered. **Real Antigravity / Muse Code / Gemini CLI clients were not live-tested in this release**; verify on the installed versions before claiming tested support.
+
 ### 2027-01-01 · v1.5.0: persisted monitor counters and manual reset (v1.5.0)
 
 - **Persisted cumulative counters** — the five runtime-monitor counters (MCP search calls / propose calls / search errors / propose errors and HTTP requests) are written through to the new `metric_counter` table (`schema_migrations` v6, additive) and restored at startup, so they survive restarts; failed writes keep the in-memory value and retry every 5 s, and graceful shutdown / auto-restart flushes pending values. The scalar `/metrics` `_total` series share the same values.
@@ -94,12 +100,6 @@ v1.5.0 turns this intent into a **governed, measurable, self-maintaining memory 
 - **Storage growth remediation** — periodic jobs now run as one fixed row per job type with lease/heartbeat and bounded `scheduler_run` history; `knowledge_index_state` drives dirty-set incremental reconciliation; LanceDB writes use `merge_insert` with single-flight `/maintain` and `/stats`; backups are gzip (`.db.gz`) with count/size pruning and verified restore; an embedding model/dimension change enters a fail-closed rebuild state machine; `sean maintenance` adds `db vacuum`, `db prune-jobs`, `backup restore`, `legacy` and `index rebuild`; storage metrics, alerts, UI and the PostgreSQL index-state fix complete the release. `schema_migrations` moves to v5 (additive).
 - **Admin console layout redesign** — the runtime monitor puts 12 KPIs, 8 quality rings, 6 system rings and 7 system stats on the first screen, with definitions, raw counts and detail tables moved to lower groups (assets & queues / governance & experiments / scheduler & audit; recent runs show 6 by default and expand to all). Configuration is reorganized into five tabs across the same 13 groups and 121 fields, with semantic grouping, card-level search, unsaved-change markers and guards, and a `sessionStorage`-persisted tab. Both pages are responsive down to 390 px with basic keyboard/ARIA accessibility; the embedding banner is a compact two-line bar. Presentation only: no new dependencies, build step, API, permission or audit changes.
 - **Upgrade and compatibility** — stop old instances before the first v5 start (old binaries recreate duplicate periodic chains); old `.db` backups and persisted operations config remain valid; run `sean maintenance index rebuild --reembed` after an embedding model/dimension change; LanceDB is a derived, rebuildable index (C1/C2 remain out of scope); the DSH turn-hook package stays at 1.2.0 on the v1.2.0 release. Linux/Windows targets were cross-compiled and statically verified; macOS arm64/amd64 were smoke-tested natively.
-
-### 2026-12-30 · v1.3.0: cross-platform turn-end hooks for mainstream agents (v1.3.0)
-
-- **Cross-platform turn-end capture** — new `integrations/agent-turn-hook/` provides a stdlib-only collector, per-platform hook setups and Amp/OpenCode plugins for Claude Code, Codex, Gemini CLI, Qwen Code, Cursor/Grok Build, Trae, WorkBuddy/CodeBuddy, Windsurf, Kiro, Cline, GitHub Copilot CLI, OpenCode and Amp; Aider, Roo Code and Zed use wrapper/MCP fallbacks. Hooks fail open, read the key from the environment, omit optional project/domain by default and keep a contiguous per-session `turn_seq`.
-- **Tests, CI and contract sync** — 28 unit/CLI tests plus a dedicated `agent-turn-hook` CI job; the platform setup matrix cites official references. `POST /api/agent/turn` is documented in the contract and `GET /api/agent/guide` as the Wiki-Hint coverage denominator, and DSH adapter docs explain the opt-in reporting path.
-- **Release process and DSH plugin** — legacy standalone release-note files were consolidated into GitHub Releases + `CHANGELOG.md` with the process in `RELEASING.md`. The DSH turn-hook package is unchanged at 1.2.0; `sean-turn-hook-1.2.0.tgz` remains on the v1.2.0 release.
 
 ## SEAN is for you if
 
@@ -603,7 +603,7 @@ In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose
 
 #### Automatic session-end capture
 
-For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.5.0; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.6.0; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
 
 ```yaml
 - id: sean-turn-hook

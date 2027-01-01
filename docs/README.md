@@ -36,4 +36,4 @@ SEAN — Spiking Emergence Associative Network — is an open-source shared memo
 
 ---
 
-*Last reviewed: 2026-12-31 · applies to v1.4.0*
+*Last reviewed: 2027-01-02 · applies to v1.6.0*

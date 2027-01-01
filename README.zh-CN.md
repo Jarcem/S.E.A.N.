@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.5.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.5.0">发布说明与下载</a></p>
+<p align="center"><strong>v1.6.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.6.0">发布说明与下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.5.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.6.0 在**可治理、可度量、可持续维护的记忆生命周期**之上，新增面向 Antigravity 与 Muse Code 的可选本地 **Agent 适配器**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -83,6 +83,12 @@ v1.5.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2027-01-02 · v1.6.0：Antigravity 与 Muse Code Agent 适配器（手动启停）（v1.6.0）
+
+- **Agent 适配器** — 新增可选的本地兼容适配器服务（`integrations/client-adapters/`），支持 Google Antigravity 与 Meta Muse Code。Antigravity 过滤 `Stop` 并从 JSONL transcript 提取最终回复（`transcript_full.jsonl` 兜底 + 短轮询）；Muse 原样转发 `Stop` payload。两者都调用现有 `sean_turn_hook.py` 采集器与 `POST /api/events/turn-concluded`，SEAN 核心、`/mcp`、数据库 schema（保持 v6）与采集器均未改动。适配器**默认不启动**，SEAN 启动/重启不会自动拉起；管理员在侧边栏 **Agent 适配器** 页面（顶部紧凑状态栏与按钮）或管理端 API（`GET /api/admin/adapters`、`POST /api/admin/adapters/{name}/start|stop`，`system/*` maintain，写审计，仅回环监听）手动启停。客户端 hook 调用本地适配器时不携带 Key；适配器持有 Agent 平台用 `rd-agent` Key（目标 ACL + 至少 `propose`）。平台管理员（bootstrap/admin）Key、Agent 平台 `rd-agent` Key 与适配器转发 Key（同一 `rd-agent` 类型）在界面与文档中明确区分。DSH 插件包未改动（`sean-turn-hook-1.2.0.tgz` 保留在 v1.2.0）。
+- **文档与配方** — 新增 [Antigravity / Gemini CLI / Muse Code 接入](docs/integrations/antigravity-gemini-muse-mcp.zh-CN.md)（中/英）配方，含 MCP/hook 配置、Key 说明与未实测版本提示；README、`SEAN_AGENT_USAGE.md`、适配器 README、`.env.example`、Dockerfile 与 CHANGELOG 同步更新；修正 Gemini CLI 文档（`type: "http"` + `url`、`httpUrl` deprecated、hook 环境默认继承、folder trust/scope 注意事项）。
+- **验证** — 适配器 18 个测试、采集器 28 个测试、Go manager/API/Web/config 测试与全量 Go 测试通过；覆盖合成 payload 与真实采集器 + 本地 mock SEAN 的 E2E。**本次发布未对真实 Antigravity / Muse Code / Gemini CLI 客户端做实测**；宣称已实测前请在安装版本上验证。
+
 ### 2027-01-01 · v1.5.0：运行监控累计计数器落库与手动重置（v1.5.0）
 
 - **累计计数器落库** — 运行监控的 5 个累计计数器（MCP 检索调用、MCP 提案调用、MCP 检索错误、MCP 提案错误与 HTTP 请求）同步写入新增的 `metric_counter` 表（`schema_migrations` 升至 v6，纯新增），启动时恢复，服务重启不再归零；写失败保留内存值并每 5 秒重试，优雅退出 / 自重启前 flush；`/metrics` 中同源的 5 个无 label `_total` 跨重启保留。
@@ -94,12 +100,6 @@ v1.5.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 - **存储膨胀治理** — 周期任务改为每类一条固定行并带租约/心跳，`scheduler_run` 保留有界运行历史；`knowledge_index_state` 驱动脏集增量对账；LanceDB 写入改用 `merge_insert`，新增单飞 `/maintain` 与 `/stats`；备份改为 gzip（`.db.gz`）并按份数/总量裁剪、恢复前校验；Embedding 模型/维度变更进入 fail-closed 的重建状态机；`sean maintenance` 新增 `db vacuum`、`db prune-jobs`、`backup restore`、`legacy` 与 `index rebuild`；补齐存储指标、告警、WebUI 与 PostgreSQL 索引状态修复。`schema_migrations` 升至 v5（纯新增）。
 - **管理台布局改版** — 运行监控首屏收拢 12 个 KPI、8 个质量环、6 个系统环与 7 个系统数字，指标定义、原始计数与明细表下沉到「资产与队列 / 治理与实验 / 调度与审计」分组（最近运行默认显示 6 条，可展开全部）。配置页在保持 13 个配置组、121 个字段不变的前提下改为 5 个 Tab，支持语义分组、卡片级搜索、未保存标记与离开守卫，并用 `sessionStorage` 记住当前 Tab。两页均支持到 390 px 的响应式布局与基础键盘/ARIA 无障碍；Embedding 全局横幅改为紧凑两行。仅界面改版：不新增依赖、构建步骤，不改变 API、权限或审计。
 - **升级与兼容** — 首次 v5 启动前停止旧实例（旧二进制会重新产生重复周期链）；旧 `.db` 备份与既有运维配置继续有效；Embedding 模型/维度变更后需执行 `sean maintenance index rebuild --reembed`；LanceDB 是派生索引、可重建（C1/C2 仍不做）；DSH turn-hook 插件包仍为 1.2.0，保留在 v1.2.0 Release。Linux/Windows 目标为交叉编译与静态校验，macOS arm64/amd64 已完成原生冒烟。
-
-### 2026-12-30 · v1.3.0：主流 Agent 跨平台 turn-end 采集（v1.3.0）
-
-- **跨平台 turn-end 采集** — 新增 `integrations/agent-turn-hook/`：Python 标准库采集器、各平台原生 hook 配置与 Amp/OpenCode 插件，覆盖 Claude Code、Codex、Gemini CLI、Qwen Code、Cursor/Grok Build、Trae、WorkBuddy/CodeBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode 与 Amp；Aider、Roo Code、Zed 走 wrapper/MCP 兜底。hook 默认 fail-open、Key 只读环境变量、默认省略可选 project/domain，并按会话维护连续 `turn_seq`。
-- **测试、CI 与契约同步** — 28 个单元/CLI 测试与独立 `agent-turn-hook` CI job；平台配置矩阵附官方参考。`POST /api/agent/turn` 已写入契约与 `GET /api/agent/guide`，作为 Wiki-Hint 覆盖率分母，DSH 适配文档说明可选上报路径。
-- **发布流程与 DSH 插件** — 历史独立发布说明文件已收口到 GitHub Release 与 `CHANGELOG.md`，流程见 `RELEASING.md`。DSH turn-hook 包未改动，仍为 1.2.0；`sean-turn-hook-1.2.0.tgz` 保留在 v1.2.0 Release。
 
 ## SEAN 适合你，如果你
 
@@ -603,7 +603,7 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 #### 自动按会话捕获
 
-要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.5.0 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
+要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.6.0 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
 
 ```yaml
 - id: sean-turn-hook

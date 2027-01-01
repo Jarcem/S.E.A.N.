@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Jarcem/SEAN/internal/auth"
+	"github.com/Jarcem/SEAN/internal/clientadapters"
 	"github.com/Jarcem/SEAN/internal/config"
 	"github.com/Jarcem/SEAN/internal/domain"
 	"github.com/Jarcem/SEAN/internal/lifecycle"
@@ -41,6 +42,11 @@ type Server struct {
 	// seamless self-restart for config changes that cannot apply in place
 	// (model providers, storage backend/paths). API tests leave it nil.
 	RestartFunc func(reason string)
+
+	// Adapters supervises the optional client compatibility adapter services
+	// (Antigravity, Muse Code). They are started/stopped manually via the
+	// admin API / Web console and are never auto-started.
+	Adapters *clientadapters.Manager
 
 	// Input-boundary controls (M1.1-A R-06). keyLimiter is shared by the
 	// authenticated HTTP API and MCP; adminLimiter is the single per-IP budget
@@ -112,6 +118,7 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 	}
 	s := &Server{
 		Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux(), Metrics: newMetricSet(),
+		Adapters:             clientadapters.FromConfig(cfg),
 		keyLimiter:           newKeyLimiter(cfg.KeyRateLimitQPS, cfg.KeyRateLimitBurst, cfg.KeyMaxConcurrent),
 		adminLimiter:         newIPLimiter(time.Minute, cfg.AdminRateLimitPerMin),
 		loginGuard:           newLoginFailureGuard(cfg.LoginMaxFailures, time.Duration(cfg.LoginLockSeconds)*time.Second),
@@ -278,6 +285,9 @@ func (s *Server) register() {
 	// Lightweight embedding index state for the WebUI global status banner.
 	// Identity-only admin scope: any authenticated admin may read it.
 	s.Mux.HandleFunc("GET /api/admin/system-status", s.adminHandler(adminIdentityScope, s.handleSystemStatus))
+	s.Mux.HandleFunc("GET /api/admin/adapters", s.adminHandler(adminIdentityScope, s.handleListAdapters))
+	s.Mux.HandleFunc("POST /api/admin/adapters/{name}/start", s.adminHandler(adminSystemMaintainScope, s.handleStartAdapter))
+	s.Mux.HandleFunc("POST /api/admin/adapters/{name}/stop", s.adminHandler(adminSystemMaintainScope, s.handleStopAdapter))
 	s.Mux.HandleFunc("POST /api/admin/backup", s.adminHandler(adminSystemMaintainScope, s.handleBackup))
 	s.Mux.HandleFunc("DELETE /api/admin/sessions/{session_id}", s.adminHandler(adminSystemMaintainScope, s.handleDeleteSession))
 	s.Mux.HandleFunc("GET /api/admin/wiki", s.adminHandler(adminKnowledgeReadScope, s.handleListWiki))

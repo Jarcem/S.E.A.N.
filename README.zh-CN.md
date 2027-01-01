@@ -161,7 +161,7 @@ Argon2id 哈希的 API Key（明文只显示一次）、Casbin 角色和 scopes�
 <tr>
 <td align="center">
 <h3>🖥️ 内嵌管理控制台</h3>
-无需构建、无外部 CDN：流式全宽布局与监控优先的仪表盘（服务状态条、12 个 KPI、8 个质量环、6 个系统环、存储/质量门/预算卡片，以及资产与队列、治理与实验、调度与审计明细分组），加上 5 个 Tab 的配置工作区（13 个配置组、121 个字段；支持卡片搜索与未保存守卫）、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核与 Agent 接入指南，全部由 Go 二进制直接托管。
+无需构建、无外部 CDN：流式全宽布局与监控优先的仪表盘（服务状态条、12 个 KPI、8 个质量环、6 个系统环、存储/质量门/预算卡片，以及资产与队列、治理与实验、调度与审计明细分组），加上 5 个 Tab 的配置工作区（13 个配置组、121 个字段；支持卡片搜索与未保存守卫）、资料导入、API Key、权限策略、知识、带版本历史的 LLM-Wiki 内容浏览、复核、Agent 接入指南与 Agent 适配器，全部由 Go 二进制直接托管。
 </td>
 <td align="center">
 <h3>🔁 调度、对账与指标</h3>
@@ -305,7 +305,7 @@ HTTP、MCP、管理 UI 与后台任务同在一个 Go 二进制；SQLite 与快�
 <tr>
 <td>
 
-**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：监控优先的仪表盘（服务状态条、12 个 KPI、8 个质量环、6 个系统环、存储与质量门卡片，以及资产与队列、治理与实验、调度与审计明细分组，含最近运行、traces 与审计），5 个 Tab 的配置工作区（13 个配置组、121 个字段；搜索与未保存守卫），资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核与 Agent 接入指南。
+**管理控制台** — 内嵌 HTML/CSS/JS，流式全宽布局：监控优先的仪表盘（服务状态条、12 个 KPI、8 个质量环、6 个系统环、存储与质量门卡片，以及资产与队列、治理与实验、调度与审计明细分组，含最近运行、traces 与审计），5 个 Tab 的配置工作区（13 个配置组、121 个字段；搜索与未保存守卫），资料导入、API Key、ACL、知识、LLM-Wiki 浏览、复核、Agent 接入指南与 Agent 适配器。
 
 </td>
 <td>
@@ -424,7 +424,11 @@ POST /api/events/turn-concluded
 
 打开 `http://localhost:8000/admin/`，用 bootstrap 管理 Key 登录。控制台是一个内嵌单页应用，采用**流式全宽布局**：左侧导航保持 sticky，主区域充分利用可视范围。
 
-标签页：**运行监控**、**Agent 接入**、**资料导入**、**知识**、**LLM-Wiki**、**复核**、**API Key**、**权限策略**、**配置**、**审计**。
+标签页：**运行监控**、**Agent 接入**、**Agent 适配器**、**资料导入**、**知识**、**LLM-Wiki**、**复核**、**API Key**、**权限策略**、**配置**、**审计**。
+
+### Agent 适配器（Antigravity / Muse Code）
+
+侧边栏的 **Agent 适配器** 入口用于手动启停 Google Antigravity 与 Meta Muse Code 使用的可选本地兼容适配器。两个适配器**默认关闭**：SEAN 启动或自动重启时不会拉起；SEAN 关闭或自动重启时会停止正在运行的适配器。页面展示状态、监听地址、PID、健康检查、最后错误与转发 Key 是否已配置；启停需要管理员具备 `system/*` `maintain`，会写入 `adapter_start`/`adapter_stop` 审计，并可填入一次性 Agent 平台用 `rd-agent` Key（不持久化、不写日志、不返回；也可通过 `SEAN_ADAPTER_AGENT_KEY` / `SEAN_AGENT_KEY` 配置）。该输入框需要的是 **Agent 平台** `rd-agent` Key（与 MCP 使用的同类 Key；绑定目标 ACL 且至少含 `propose`），**不是**平台 bootstrap/管理员 Key，详见 [Key 类型与发放对象](#attach-agents-mcp)。适配器经现有 `sean_turn_hook.py` 采集器转发到 `POST /api/events/turn-concluded`，客户端 MCP 仍直连 `/mcp`。详见 [Antigravity / Gemini CLI / Muse Code 接入](docs/integrations/antigravity-gemini-muse-mcp.zh-CN.md) 与 [Agent 适配器 README](integrations/client-adapters/README.md)。
 
 ### 运行监控
 
@@ -513,6 +517,16 @@ POST /api/events/turn-concluded
 
 明文 Key 只会出现一次。同样的步骤也可在管理台 **Agent 接入** 页面查看。
 
+**Key 类型与发放对象。** SEAN 所有 Key 的字符串格式相同（`sean_<id>.<secret>`）；真正决定权限的是**角色、ACL 与 scopes**，不是 Key 字符串本身。请按用途清晰命名并分开保管：
+
+| Key | 来源 / 角色 | 用途 | 交给谁 |
+| --- | --- | --- | --- |
+| **平台管理员 Key（主体 Key / bootstrap / admin）** | `SEAN_BOOTSTRAP_KEY` 环境变量，或首次启动写入的 `<SEAN_DATA_DIR>/bootstrap_admin_key.txt`；`admin` 角色（或在控制台创建的 admin 角色 Key） | 登录管理台；创建/吊销 Key 与 ACL；修改配置；启停 Agent 适配器 | 只由 SEAN 管理员持有。**不要**放进 Agent 平台、MCP 配置、客户端 hook，或填入适配器的转发 Key 输入框。 |
+| **Agent 平台 Key** | 在管理台 **API Key** 页创建：角色 `rd-agent`，绑定目标 ACL，scopes 常用 `search, read, propose` | Agent 平台通过 MCP/HTTP 调用：`search_knowledge`、`propose_knowledge`、`search_feedback`、读取类接口 | 各 Agent 平台部署（MCP 配置 header 或 HTTP Bearer）。 |
+| **适配器转发 Key**（不是单独 Key 类型） | 同样是 `rd-agent` Key，绑定目标 ACL，至少具备 `propose` | 本地 Agent 适配器代表 Agent 平台调用 `POST /api/events/turn-concluded` | 只交给本地适配器进程：启动时的一次性输入框，或 `SEAN_ADAPTER_AGENT_KEY` / `SEAN_AGENT_KEY`。客户端 hook 不携带 Key。 |
+
+同一把 `rd-agent` Key 可以同时给 Agent 平台的 MCP 调用与适配器使用；也可以为适配器单独创建一把**同 ACL** 的 `rd-agent` Key（最小权限、便于轮换）。`turn-concluded` 的 `session_id` 绑定的是提交者 Key 的 **ACL 策略**而非 Key ID；同一 `session_id` 不要跨 ACL 混用（会返回 409）。区分 Key 请以 API Key 列表中的**名称 / 归属人 / 角色 / ACL / scopes** 为准（建议命名：`admin-bootstrap`、`agent-antigravity-mcp`、`adapter-antigravity-forward`）。不要用 bootstrap/管理员 Key 接入 Agent 或适配器。
+
 ### A. Streamable HTTP（推荐）
 
 端点：`http://<host>:8000/mcp`，客户端需携带：
@@ -545,7 +559,7 @@ claude mcp add --transport http sean http://127.0.0.1:8000/mcp \
 }
 ```
 
-Cursor CLI 与 Cline CLI 的已实测 Streamable HTTP MCP 接入配方（含 Key/ACL 创建与验证步骤）见 [`docs/integrations/cursor-cline-mcp.zh-CN.md`](docs/integrations/cursor-cline-mcp.zh-CN.md)。
+Cursor CLI 与 Cline CLI 的已实测 Streamable HTTP MCP 接入配方（含 Key/ACL 创建与验证步骤）见 [`docs/integrations/cursor-cline-mcp.zh-CN.md`](docs/integrations/cursor-cline-mcp.zh-CN.md)。Antigravity、Gemini CLI 与 Muse Code 的配方（含 Antigravity/Muse 使用的手动本地适配器）见 [`docs/integrations/antigravity-gemini-muse-mcp.zh-CN.md`](docs/integrations/antigravity-gemini-muse-mcp.zh-CN.md)。
 
 ### B. stdio（本地子进程）
 
@@ -605,6 +619,8 @@ Agent Key（角色 `rd-agent`、`propose` scope + ACL）在运行时从环境变
 本插件只负责 turn-end 采集。turn-start Wiki-Hint 与 turn-end `search_feedback` 提醒见 [`integrations/agent-adapters/dsh/`](integrations/agent-adapters/dsh/README.md) 的 DSH 参考适配脚本，需要接入 DSH 的 prompt/turn hook runner；它们不属于 Host 插件包，本插件也不会自动提交反馈。
 
 其他 Agent 平台（Claude Code、Codex CLI、Gemini CLI、Qwen Code、Cursor/Grok Build、Trae、CodeBuddy/WorkBuddy、Windsurf、Kiro、Cline、GitHub Copilot CLI、OpenCode、Amp 以及 wrapper 兜底）使用跨平台采集器与各平台 hook 配置：见 [`integrations/agent-turn-hook/`](integrations/agent-turn-hook/README.md)（[平台配置](integrations/agent-turn-hook/platforms/README.md)）。
+
+Google Antigravity 与 Meta Muse Code 使用 [`integrations/client-adapters/`](integrations/client-adapters/README.md) 中的可选兼容适配器，而不是直连采集器：适配器**默认不启动**，由管理员在管理端手动启停（侧边栏 **Agent 适配器** → **手动启停**）。配方见 [Antigravity / Gemini CLI / Muse Code 接入](docs/integrations/antigravity-gemini-muse-mcp.zh-CN.md)。
 
 ### D. 普通 HTTP Agent（AUC-3）
 

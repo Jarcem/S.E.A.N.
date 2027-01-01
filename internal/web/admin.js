@@ -12,7 +12,7 @@
   // ===========================================================================
   // 常量与状态
   // ===========================================================================
-  var TABS = ['monitor', 'agent-guide', 'sources', 'api-keys', 'acls', 'knowledge', 'content', 'review', 'config', 'audit'];
+  var TABS = ['monitor', 'agent-guide', 'adapters', 'sources', 'api-keys', 'acls', 'knowledge', 'content', 'review', 'config', 'audit'];
   var JOB_STATUSES = { queued: 1, parsing: 1, chunking: 1, indexing: 1, ready: 1, failed: 1 };
   var TERMINAL_JOB = { ready: 1, failed: 1 };
   var POLL_INTERVAL_MS = 1500;
@@ -223,7 +223,10 @@
     systemStatusError: '',
     systemStatusTimer: null,
     systemStatusLoading: false,
-    systemStatusRequest: 0
+    systemStatusRequest: 0,
+    adapters: null,
+    adaptersError: '',
+    adaptersRequest: 0
   };
 
   var authEpoch = 0;
@@ -589,6 +592,8 @@
     ensureTabLoaded(tab);
     // 再次进入运行监控时静默刷新一次（首次进入由 LOADERS 加载）。
     if (tab === 'monitor' && previous !== tab && state.loaded.monitor) loadMonitor({ silent: true });
+    // 再次进入 Agent 适配器页时刷新适配器状态（首次进入由 LOADERS 加载）。
+    if (tab === 'adapters' && previous !== tab && state.loaded.adapters) loadAdapters();
     syncMonitorAutoRefresh();
     if (state.me !== null) refreshSystemStatus();
   }
@@ -665,6 +670,13 @@
     state.systemStatusError = '';
     state.systemStatusLoading = false;
     state.systemStatusRequest += 1;
+    state.adapters = null;
+    state.adaptersError = '';
+    state.adaptersRequest += 1;
+
+    var adapterKeyInput = $('adapter-api-key');
+    if (adapterKeyInput) adapterKeyInput.value = '';
+    if ($('adapters-root')) $('adapters-root').replaceChildren(el('p', { class: 'muted small' }, '正在加载适配器状态…'));
 
     hideOneTimeKey();
 
@@ -5695,8 +5707,130 @@
   // ===========================================================================
   // 事件绑定与启动
   // ===========================================================================
+  // ===========================================================================
+  // Agent 适配器（手动启停；默认不启动）
+  // ===========================================================================
+  function adapterStatusMeta(a) {
+    if (!a) return { label: '未知', tone: 'neutral' };
+    if (a.status === 'running') {
+      return a.healthy ? { label: '运行中', tone: 'ok' } : { label: '运行中（健康检查失败）', tone: 'warn' };
+    }
+    if (a.status === 'starting') return { label: '启动中', tone: 'info' };
+    if (a.status === 'error') return { label: '异常', tone: 'danger' };
+    return { label: '已停止', tone: 'neutral' };
+  }
+
+  function renderAdapters(data) {
+    var root = $('adapters-root');
+    if (!root) return;
+    var list = (data && Array.isArray(data.adapters)) ? data.adapters : [];
+    var keyEnv = !!(data && data.key_env_configured);
+    root.replaceChildren();
+    if (data && data.adapter_available === false) {
+      var pathText = data.adapters_dir ? '（当前解析到：' + data.adapters_dir + '）' : '';
+      root.appendChild(el('div', { class: 'guide-callout guide-callout-warn' },
+        el('strong', null, '未找到 Agent 适配器代码：'),
+        document.createTextNode('请把 SEAN_CLIENT_ADAPTERS_DIR 指向 SEAN 仓库的 integrations/client-adapters 目录后重启 SEAN。' + pathText)));
+    }
+    var hint = $('adapters-key-hint');
+    if (hint) {
+      hint.textContent = keyEnv
+        ? '服务端已配置转发 Key（SEAN_ADAPTER_AGENT_KEY / SEAN_AGENT_KEY，应为 rd-agent Key），可留空；不要填管理员 Key。Key 仅随本次启动请求发送并由适配器持有，不写入数据库、日志或浏览器存储。'
+        : '服务端未配置转发 Key；请填写 Agent 平台用 rd-agent Key（绑定目标 ACL，至少含 propose；不是管理员 Key）。Key 仅随本次启动请求发送并由适配器持有，不写入数据库、日志或浏览器存储。';
+    }
+    if (!list.length) {
+      root.appendChild(el('p', { class: 'muted small' }, '没有可管理的适配器。'));
+      return;
+    }
+    list.forEach(function (a) {
+      var meta = adapterStatusMeta(a);
+      var active = a.status === 'running' || a.status === 'starting';
+      var startBtn = el('button', { class: 'btn btn-primary btn-sm', type: 'button' }, active ? '运行中' : '启动');
+      startBtn.disabled = active || a.available === false;
+      startBtn.addEventListener('click', function () { onAdapterStart(a.name, startBtn); });
+      var stopBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button' }, '停止');
+      stopBtn.disabled = !active;
+      stopBtn.addEventListener('click', function () { onAdapterStop(a.name, stopBtn); });
+      var detail = [];
+      if (a.description) detail.push(a.description);
+      if (a.started_at) detail.push('启动于 ' + formatTime(a.started_at));
+      if (a.pid) detail.push('PID ' + a.pid);
+      var nameEl = el('strong', { class: 'adapter-name' }, a.label || a.name);
+      if (detail.length) nameEl.setAttribute('title', detail.join(' · '));
+      var metaRow = el('p', { class: 'adapter-meta' },
+        el('span', null, '监听 '), el('code', null, a.listen || '—'));
+      metaRow.appendChild(el('span', null, a.key_configured ? 'Key 已配置' : 'Key 未配置'));
+      if (a.pid) metaRow.appendChild(el('span', null, 'PID ' + a.pid));
+      var main = el('div', { class: 'adapter-main' },
+        el('div', { class: 'adapter-head' }, nameEl, badge(meta.label, meta.tone)),
+        metaRow);
+      if (a.last_error) main.appendChild(el('p', { class: 'adapter-error', role: 'alert' }, a.last_error));
+      root.appendChild(el('div', { class: 'adapter-row', dataset: { adapter: a.name } }, main,
+        el('div', { class: 'adapter-actions' }, startBtn, stopBtn)));
+    });
+  }
+
+  async function loadAdapters() {
+    var root = $('adapters-root');
+    var req = ++state.adaptersRequest;
+    if (root && !state.adapters) root.replaceChildren(loadingBox('正在加载适配器状态…'));
+    try {
+      var data = await api('/api/admin/adapters');
+      if (req !== state.adaptersRequest) return;
+      state.adapters = data;
+      state.adaptersError = '';
+      renderAdapters(data);
+    } catch (err) {
+      if (req !== state.adaptersRequest) return;
+      state.adapters = null;
+      state.adaptersError = (err && err.message) || '加载适配器状态失败';
+      if (root) root.replaceChildren(errorBox(state.adaptersError, function () { loadAdapters(); }));
+      if (err && err.status === 401) return;
+    } finally {
+      state.loaded.adapters = true;
+    }
+  }
+
+  async function onAdapterStart(name, btn) {
+    var data = state.adapters || {};
+    var input = $('adapter-api-key');
+    var key = input ? input.value.trim() : '';
+    if (!key && !data.key_env_configured) {
+      toast('请填写 Agent 平台用的 rd-agent Key（不是管理员 Key），或为 SEAN 配置 SEAN_ADAPTER_AGENT_KEY / SEAN_AGENT_KEY 后重启。', 'error');
+      if (input) { try { input.focus(); } catch (e) { /* ignore */ } }
+      return;
+    }
+    setButtonBusy(btn, true, '启动中…');
+    try {
+      var body = {};
+      if (key) body.api_key = key;
+      await api('/api/admin/adapters/' + encodeURIComponent(name) + '/start', { method: 'POST', json: body });
+      if (input) input.value = '';
+      toast('适配器已启动：' + name, 'success');
+      await loadAdapters();
+    } catch (err) {
+      if (err && err.status === 401) return;
+      toast((err && err.message) || '启动适配器失败', 'error');
+      await loadAdapters();
+    }
+  }
+
+  async function onAdapterStop(name, btn) {
+    setButtonBusy(btn, true, '停止中…');
+    try {
+      await api('/api/admin/adapters/' + encodeURIComponent(name) + '/stop', { method: 'POST', json: {} });
+      toast('适配器已停止：' + name, 'success');
+      await loadAdapters();
+    } catch (err) {
+      if (err && err.status === 401) return;
+      toast((err && err.message) || '停止适配器失败', 'error');
+      await loadAdapters();
+    }
+  }
+
   var LOADERS = {
     monitor: loadMonitor,
+    adapters: loadAdapters,
     sources: loadSources,
     'api-keys': loadKeys,
     acls: loadAcls,
@@ -5777,6 +5911,7 @@
     $('wiki-plan-pick').addEventListener('change', onWikiPlanPick);
     $('wiki-plan-delete').addEventListener('click', onWikiPlanDelete);
     $('audit-refresh').addEventListener('click', function () { loadAudit(); });
+    if ($('adapters-refresh')) $('adapters-refresh').addEventListener('click', function () { loadAdapters(); });
     $('audit-limit').addEventListener('change', function () {
       state.loaded.audit = false;
       loadAudit();

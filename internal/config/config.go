@@ -48,6 +48,14 @@ type Config struct {
 	TrustProxy           bool
 	CookieSecure         bool
 	MaxUploadMB          int
+
+	// Optional C-end client compatibility adapters (manual start/stop in the
+	// admin console; never auto-started by the server).
+	ClientAdaptersDir      string
+	AdapterAntigravityAddr string
+	AdapterMuseAddr        string
+	AdapterBaseURL         string
+	AdapterAgentKey        string
 }
 
 // Default values for the input-boundary settings. Keep these compatible with
@@ -197,7 +205,23 @@ func Load() Config {
 		TrustProxy:           envBool("SEAN_TRUST_PROXY", DefaultTrustProxy),
 		CookieSecure:         envBool("SEAN_COOKIE_SECURE", DefaultCookieSecure),
 		MaxUploadMB:          envInt("SEAN_MAX_UPLOAD_MB", DefaultMaxUploadMB),
+
+		ClientAdaptersDir:      strings.TrimSpace(os.Getenv("SEAN_CLIENT_ADAPTERS_DIR")),
+		AdapterAntigravityAddr: env("SEAN_ADAPTER_ANTIGRAVITY_ADDR", "127.0.0.1:18080"),
+		AdapterMuseAddr:        env("SEAN_ADAPTER_MUSE_ADDR", "127.0.0.1:18081"),
+		AdapterBaseURL:         strings.TrimSpace(os.Getenv("SEAN_ADAPTER_BASE_URL")),
+		AdapterAgentKey:        adapterAgentKey(),
 	}
+}
+
+// adapterAgentKey prefers the dedicated adapter variable and falls back to the
+// already-documented SEAN_AGENT_KEY hook variable. The value is only passed to
+// adapter child processes; it is never persisted or returned by the API.
+func adapterAgentKey() string {
+	if v := strings.TrimSpace(os.Getenv("SEAN_ADAPTER_AGENT_KEY")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("SEAN_AGENT_KEY"))
 }
 
 func randomSeed() int64 {

@@ -106,6 +106,11 @@ func run() error {
 		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
+	// Optional client compatibility adapters are manual-only: nothing starts
+	// here, but any adapter an admin started is stopped with the server. The
+	// explicit StopAll in performAutoRestart covers the exec handoff where
+	// defers do not run.
+	defer srv.Adapters.StopAll()
 	// Persisted monitor counters retry failed write-throughs every 5s and are
 	// flushed on graceful shutdown / before a seamless auto-restart.
 	go srv.RunMonitorCounterRetry(ctx)
@@ -200,6 +205,7 @@ func run() error {
 		if wp != nil {
 			_ = wp.Stop()
 		}
+		srv.Adapters.StopAll()
 		nonce := ""
 		if n, nerr := newRestartNonce(); nerr == nil {
 			if werr := writeRestartSessions(cfg.DataDir, n, srv.Sessions); werr == nil {

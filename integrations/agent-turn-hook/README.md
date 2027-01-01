@@ -47,6 +47,14 @@ the Agent Usage Contract adapters (`integrations/agent-adapters`).
 | Zed | No shipped turn-end hook (PR closed) | — | — | Fallback: ACP wrapper / MCP `propose_knowledge` |
 | Devin Desktop / OpenClaw | Stop/agent_end without documented assistant text | — | — | Experimental/fallback; see `platforms/README.md` |
 
+Google Antigravity and Meta Muse Code are supported through the optional
+compatibility adapters in [`integrations/client-adapters/`](../client-adapters/README.md)
+(started/stopped manually from the admin console, never auto-started). Those
+adapters call this collector as their forwarding core (`--platform generic`
+with `--message-file` for Antigravity, `--platform claude-code` for Muse), so
+the single `POST /api/events/turn-concluded` channel and all state/dedupe/auth
+handling stay here. See the [Antigravity / Gemini CLI / Muse Code recipes](../../docs/integrations/antigravity-gemini-muse-mcp.md).
+
 ## Quick start
 
 ```bash
@@ -108,10 +116,16 @@ Continue, and the generic wrapper path.
 ## Known limitations
 
 - Native hook support is version-dependent. Codex native hooks require trust
-  approval via `/hooks`; Gemini's synchronous hook has a sanitized environment
-  (use a wrapper that exports `SEAN_AGENT_KEY` if it is not inherited); Qwen
+  approval via `/hooks`; Gemini CLI hooks inherit the CLI environment by default
+  (redaction is off unless `security.environmentVariableRedaction.enabled` is
+  turned on; if you enable redaction, allow `SEAN_AGENT_KEY` in
+  `security.environmentVariableRedaction.allowed` or use a wrapper); Qwen
   project hooks need approval or user-level config; Cline hooks are disabled in
   CLI `--yolo`; Copilot cloud agents have restricted egress and ephemeral disks.
+  Project-level Gemini `hooks.AfterAgent` overrides the user-level array, and
+  untrusted workspaces may disable hooks. The Gemini CLI MCP config (`type: http`
+  + `url`, or legacy `httpUrl`) is in the
+  [Antigravity / Gemini CLI / Muse Code recipes](../../docs/integrations/antigravity-gemini-muse-mcp.md).
 - Platforms whose Stop payload has no assistant text (WorkBuddy, CodeBuddy,
   Copilot, Kiro, Continue, Devin) rely on a transcript or fail-open skip. Their
   transcript schemas are not official stable interfaces; treat support as

@@ -103,9 +103,17 @@ Source: [Codex hooks](https://developers.openai.com/codex/hooks) and
 - **Output**: exit 0 with **no stdout** (silence is mandatory; non-JSON stdout
   breaks Gemini's hook parser).
 - **Timeout**: **milliseconds**; default 60000. Hooks run synchronously.
-- **Environment**: hooks run with a sanitized environment; if your
-  `SEAN_AGENT_KEY`/`SEAN_BASE_URL` are not inherited, invoke the collector via a
-  user-level wrapper script that exports them from your secret manager.
+- **Environment**: hooks inherit the CLI environment by default (redaction is
+  off unless `security.environmentVariableRedaction.enabled` is enabled). If
+  redaction is enabled, allow `SEAN_AGENT_KEY` in
+  `security.environmentVariableRedaction.allowed` or invoke the collector via a
+  user-level wrapper script that exports it from your secret manager.
+- **Scope/trust**: use one scope (user or project); a project-level
+  `hooks.AfterAgent` array overrides the user-level array, and untrusted
+  workspaces may disable hooks.
+- **MCP config**: see the dedicated recipe for
+  `mcpServers` (`type: "http"` + `url`; legacy `httpUrl`) in
+  [docs/integrations/antigravity-gemini-muse-mcp.md](../../../docs/integrations/antigravity-gemini-muse-mcp.md).
 
 ```json
 {

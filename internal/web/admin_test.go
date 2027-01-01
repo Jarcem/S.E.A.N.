@@ -264,6 +264,69 @@ func TestAdminMonitorCountersResetWired(t *testing.T) {
 	}
 }
 
+// TestAdminAdaptersWired guards the manual agent-adapter controls in the
+// dedicated Agent adapters sidebar panel: adapters default to stopped,
+// start/stop manually through the admin API, and never auto-start with SEAN.
+func TestAdminAdaptersWired(t *testing.T) {
+	html := readAsset(t, "admin.html")
+	js := readAsset(t, "admin.js")
+	css := readAsset(t, "admin.css")
+
+	for _, id := range []string{
+		"panel-adapters", "adapters-title", "adapters-card", "adapters-default-badge",
+		"adapters-root", "adapter-api-key", "adapters-key-hint", "adapters-refresh", "adapters-help",
+	} {
+		if !strings.Contains(html, "id=\""+id+"\"") {
+			t.Errorf("admin.html missing adapter element id %q", id)
+		}
+	}
+	for _, hook := range []string{`data-tab="adapters"`, `data-panel="adapters"`, `href="#adapters"`, `<span>Agent 适配器</span>`, `<h1 id="adapters-title">Agent 适配器</h1>`, `平台管理员 Key（主体 Key / bootstrap）`, `Agent 平台用的 <code>rd-agent</code> Key`, `如何区分：`, `不要填管理员 Key`} {
+		if !strings.Contains(html, hook) {
+			t.Errorf("admin.html missing adapter navigation hook %q", hook)
+		}
+	}
+	if strings.Contains(html, `<span>客户端适配器</span>`) || strings.Contains(html, `<h1 id="adapters-title">客户端适配器</h1>`) {
+		t.Error("old 客户端适配器 label should be renamed to Agent 适配器")
+	}
+	// The start/stop status and buttons live in a compact top card; explanations
+	// stay below it instead of pushing controls down the page.
+	controlAt := strings.Index(html, `id="adapters-card"`)
+	helpAt := strings.Index(html, `id="adapters-help"`)
+	if controlAt == -1 || helpAt == -1 || controlAt > helpAt {
+		t.Error("adapters status/buttons card must appear before the help card")
+	}
+	if !strings.Contains(html, `adapter-top-card`) || !strings.Contains(css, ".adapter-list { display: grid;") {
+		t.Error("adapters top controls must use the compact grid layout")
+	}
+	if strings.Contains(html, `id="guide-adapters"`) || strings.Contains(html, `data-guide-target="guide-adapters"`) {
+		t.Error("adapter controls must not remain buried in the Agent guide panel")
+	}
+	for _, needle := range []string{
+		"'/api/admin/adapters'",
+		"/api/admin/adapters/' + encodeURIComponent(name) + '/start'",
+		"/api/admin/adapters/' + encodeURIComponent(name) + '/stop'",
+		"adapters: loadAdapters",
+		"tab === 'adapters'",
+		"state.loaded.adapters",
+		"function loadAdapters()",
+		"function renderAdapters(",
+		"function onAdapterStart(",
+		"function onAdapterStop(",
+		"state.adapters",
+		"不是管理员 Key",
+		"rd-agent Key",
+	} {
+		if !strings.Contains(js, needle) {
+			t.Errorf("admin.js missing adapter hook %q", needle)
+		}
+	}
+	for _, sel := range []string{".adapter-list", ".adapter-row", ".adapter-actions", ".adapter-error"} {
+		if !strings.Contains(css, sel) {
+			t.Errorf("admin.css missing adapter style %q", sel)
+		}
+	}
+}
+
 func readAsset(t *testing.T, name string) string {
 	t.Helper()
 	raw, err := Assets.ReadFile(name)

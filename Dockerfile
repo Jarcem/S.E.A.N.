@@ -16,6 +16,9 @@ WORKDIR /app
 COPY --from=go-build /out/sean /usr/local/bin/sean
 COPY --from=py-deps /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY python/ ./python/
+# Optional C-end client compatibility adapters (manual start/stop from the admin console).
+COPY integrations/client-adapters/ ./integrations/client-adapters/
+COPY integrations/agent-turn-hook/ ./integrations/agent-turn-hook/
 ENV PYTHONPATH=/app/python     SEAN_PYTHON=python     SEAN_DATA_DIR=/data     SEAN_CACHE_DIR=/cache     SEAN_WORKER_MODE=embedded
 EXPOSE 8000 8765
 ENTRYPOINT ["sean"]

@@ -79,3 +79,44 @@ func TestConfigWithDefaultsIsCompatibleWithZeroConfig(t *testing.T) {
 		t.Fatalf("WithDefaults overwrote explicit values: %+v", custom)
 	}
 }
+
+func TestLoadClientAdapterDefaultsAndOverrides(t *testing.T) {
+	for _, key := range []string{
+		"SEAN_CLIENT_ADAPTERS_DIR",
+		"SEAN_ADAPTER_ANTIGRAVITY_ADDR",
+		"SEAN_ADAPTER_MUSE_ADDR",
+		"SEAN_ADAPTER_BASE_URL",
+		"SEAN_ADAPTER_AGENT_KEY",
+		"SEAN_AGENT_KEY",
+	} {
+		t.Setenv(key, "")
+	}
+	cfg := Load()
+	if cfg.AdapterAntigravityAddr != "127.0.0.1:18080" || cfg.AdapterMuseAddr != "127.0.0.1:18081" {
+		t.Fatalf("adapter defaults = %q / %q", cfg.AdapterAntigravityAddr, cfg.AdapterMuseAddr)
+	}
+	if cfg.ClientAdaptersDir != "" || cfg.AdapterBaseURL != "" || cfg.AdapterAgentKey != "" {
+		t.Fatalf("unexpected adapter option defaults: %+v", cfg)
+	}
+
+	t.Setenv("SEAN_CLIENT_ADAPTERS_DIR", "/tmp/sean-adapters")
+	t.Setenv("SEAN_ADAPTER_ANTIGRAVITY_ADDR", "127.0.0.1:19080")
+	t.Setenv("SEAN_ADAPTER_MUSE_ADDR", "127.0.0.1:19081")
+	t.Setenv("SEAN_ADAPTER_BASE_URL", "http://127.0.0.1:9000")
+	t.Setenv("SEAN_ADAPTER_AGENT_KEY", "adapter-key")
+	t.Setenv("SEAN_AGENT_KEY", "fallback-key")
+	cfg = Load()
+	if cfg.ClientAdaptersDir != "/tmp/sean-adapters" || cfg.AdapterAntigravityAddr != "127.0.0.1:19080" ||
+		cfg.AdapterMuseAddr != "127.0.0.1:19081" || cfg.AdapterBaseURL != "http://127.0.0.1:9000" ||
+		cfg.AdapterAgentKey != "adapter-key" {
+		t.Fatalf("adapter overrides = %+v", cfg)
+	}
+
+	// The dedicated adapter variable is optional; SEAN_AGENT_KEY is the
+	// documented fallback for hook deployments.
+	t.Setenv("SEAN_ADAPTER_AGENT_KEY", "")
+	cfg = Load()
+	if cfg.AdapterAgentKey != "fallback-key" {
+		t.Fatalf("adapter fallback key = %q, want fallback-key", cfg.AdapterAgentKey)
+	}
+}

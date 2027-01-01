@@ -161,7 +161,7 @@ Argon2id-hashed API keys with one-time plaintext, Casbin roles and scopes, ACL p
 <tr>
 <td align="center">
 <h3>🖥️ Embedded admin console</h3>
-No build step, no CDN: a fluid full-width layout with a monitor-first dashboard (service strip, 12 KPIs, 8 quality rings, 6 system rings, storage/gate/budget cards, and detail groups for assets & queues, governance & experiments and scheduler & audit), a five-tab configuration workspace (13 groups, 121 fields) with card search and unsaved-change guards, plus sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review and the Agent guide — all served from the Go binary.
+No build step, no CDN: a fluid full-width layout with a monitor-first dashboard (service strip, 12 KPIs, 8 quality rings, 6 system rings, storage/gate/budget cards, and detail groups for assets & queues, governance & experiments and scheduler & audit), a five-tab configuration workspace (13 groups, 121 fields) with card search and unsaved-change guards, plus sources, API keys, ACLs, knowledge, LLM-Wiki content browser, review, the Agent guide and Agent adapters — all served from the Go binary.
 </td>
 <td align="center">
 <h3>🔁 Scheduler, reconciliation &amp; metrics</h3>
@@ -424,7 +424,11 @@ POST /api/events/turn-concluded
 
 Open `http://localhost:8000/admin/` and sign in with the bootstrap admin key. The console is a single embedded page with a **fluid, full-width layout**: the left navigation stays sticky while the main area uses the available viewport.
 
-Tabs: **Monitor**, **Agent guide**, **Sources**, **Knowledge**, **LLM-Wiki**, **Review**, **API keys**, **ACL policies**, **Configuration**, **Audit**.
+Tabs: **Monitor**, **Agent guide**, **Agent adapters**, **Sources**, **Knowledge**, **LLM-Wiki**, **Review**, **API keys**, **ACL policies**, **Configuration**, **Audit**.
+
+### Agent adapters (Antigravity / Muse Code)
+
+The **Agent 适配器** entry in the left navigation (Agent adapters) provides manual start/stop for the optional local compatibility adapters used by Google Antigravity and Meta Muse Code. Both adapters are **stopped by default**: they are not started when SEAN boots or auto-restarts, and running adapters are stopped when SEAN shuts down or auto-restarts. The page shows status, listen address, PID, health, last error and whether a forwarding key is configured; start/stop requires an admin with `system/*` `maintain`, writes `adapter_start`/`adapter_stop` audit rows, and may take a one-time Agent-platform `rd-agent` key (not persisted, logged or returned; alternatively configure `SEAN_ADAPTER_AGENT_KEY` / `SEAN_AGENT_KEY`). This input expects the **Agent platform** `rd-agent` key (same key type used for MCP; target ACL + `propose`), **not** the platform bootstrap/admin key — see [Key types and where each key goes](#attach-agents-mcp). The adapters forward through the existing `sean_turn_hook.py` collector to `POST /api/events/turn-concluded`; clients still use `/mcp` directly. See the [Antigravity / Gemini CLI / Muse Code recipes](docs/integrations/antigravity-gemini-muse-mcp.md) and the [Agent adapters README](integrations/client-adapters/README.md).
 
 ### Runtime monitor
 
@@ -513,6 +517,16 @@ In the admin console open **API Key** and create a key:
 
 The plaintext key appears exactly once. The same instructions are available in the admin UI under **Agent 接入** (Agent guide).
 
+**Key types and where each key goes.** All SEAN keys share the same string format (`sean_<id>.<secret>`); roles, ACLs and scopes — not the string itself — decide what a key can do. Name keys clearly and keep them in separate places:
+
+| Key | Where it comes from / role | What it is for | Who receives it |
+| --- | --- | --- | --- |
+| **Platform admin key (bootstrap / admin)** | `SEAN_BOOTSTRAP_KEY` or `<SEAN_DATA_DIR>/bootstrap_admin_key.txt` written on first start; `admin` role (or an admin-role key created in the console) | Sign in to the admin console; create/revoke keys and ACLs; change configuration; start/stop Agent adapters | Only the SEAN administrator. Never put it in an Agent platform, MCP config, client hook, or the adapter forwarding-key field. |
+| **Agent platform key** | Create in the admin console → **API Key**: role `rd-agent`, target ACL, scopes such as `search, read, propose` | Agent platform MCP/HTTP calls: `search_knowledge`, `propose_knowledge`, `search_feedback`, `read` endpoints | Each Agent platform deployment (MCP config header or HTTP Bearer). |
+| **Adapter forwarding key** (not a separate key type) | Same `rd-agent` key type with the target ACL and at least `propose` | Local Agent adapter calls `POST /api/events/turn-concluded` on behalf of the Agent platform | The local adapter process only: one-time key field when starting it, or `SEAN_ADAPTER_AGENT_KEY` / `SEAN_AGENT_KEY`. Client hooks carry no key. |
+
+Use the same `rd-agent` key for an Agent platform's MCP calls and its adapter, or create a dedicated `rd-agent` key with the same ACL for the adapter (least privilege / easier rotation). A `turn-concluded` `session_id` is bound to the submitting key's **ACL policy**, not the key ID; never reuse one `session_id` across different ACLs (409). To tell keys apart, use the **name / owner / role / ACL / scopes** in the API Key list (suggested names: `admin-bootstrap`, `agent-antigravity-mcp`, `adapter-antigravity-forward`). Do not use the bootstrap/admin key for Agent platforms or adapters.
+
 ### A. Streamable HTTP (recommended)
 
 Endpoint: `http://<host>:8000/mcp` — the client must send:
@@ -545,7 +559,7 @@ Project `.mcp.json`:
 }
 ```
 
-For tested Streamable HTTP MCP recipes for Cursor CLI and Cline CLI (key/ACL setup and verification steps), see [`docs/integrations/cursor-cline-mcp.md`](docs/integrations/cursor-cline-mcp.md).
+For tested Streamable HTTP MCP recipes for Cursor CLI and Cline CLI (key/ACL setup and verification steps), see [`docs/integrations/cursor-cline-mcp.md`](docs/integrations/cursor-cline-mcp.md). For Antigravity, Gemini CLI and Muse Code recipes (including the manual local adapters used by Antigravity and Muse Code), see [`docs/integrations/antigravity-gemini-muse-mcp.md`](docs/integrations/antigravity-gemini-muse-mcp.md).
 
 ### B. stdio (local child process)
 
@@ -605,6 +619,8 @@ The agent key (role `rd-agent`, `propose` scope + ACL) is read from the environm
 This plugin covers turn-end capture only. For turn-start Wiki-Hint and a turn-end `search_feedback` reminder, see the DSH reference adapter in [`integrations/agent-adapters/dsh/`](integrations/agent-adapters/dsh/README.md); wire it into the DSH prompt/turn hook runner. It is not part of the Host plugin package, and the plugin does not submit feedback automatically.
 
 For other agent platforms (Claude Code, Codex CLI, Gemini CLI, Qwen Code, Cursor/Grok Build, Trae, CodeBuddy/WorkBuddy, Windsurf, Kiro, Cline, GitHub Copilot CLI, OpenCode, Amp, and wrapper fallbacks), use the cross-platform collector and per-platform hook setups in [`integrations/agent-turn-hook/`](integrations/agent-turn-hook/README.md) ([platform configs](integrations/agent-turn-hook/platforms/README.md)).
+
+Google Antigravity and Meta Muse Code use the optional compatibility adapters in [`integrations/client-adapters/`](integrations/client-adapters/README.md) instead of direct collector hooks: the adapters are **not started by default** and are started/stopped manually from the admin console (**Agent 适配器** in the sidebar → **手动启停**). See the [Antigravity / Gemini CLI / Muse Code recipes](docs/integrations/antigravity-gemini-muse-mcp.md).
 
 ### D. Plain HTTP agents (AUC-3)
 

@@ -36,6 +36,7 @@ type Service struct {
 	Sched     *scheduler.Store
 	acache    activationCache
 	gate      gateCircuit
+	gateMu    sync.Mutex
 	sessLease sessionLease
 	breakerMu sync.Mutex
 	// budgetMu serialises R-08 unified LLM budget records (settings JSON and
@@ -132,6 +133,7 @@ func New(ctx context.Context, st *store.Store, cfg config.Config) (*Service, err
 			return nil, err
 		}
 	}
+	s.loadGateCircuit(ctx)
 	if _, err := st.EnsureActivationConfig(ctx, "global", "global"); err != nil {
 		return nil, err
 	}

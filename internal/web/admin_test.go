@@ -243,6 +243,27 @@ func TestAdminConsoleRedesignWired(t *testing.T) {
 	}
 }
 
+func TestAdminMonitorCountersResetWired(t *testing.T) {
+	monitor := readAsset(t, "admin-monitor.js")
+	consoleCSS := readAsset(t, "admin-console.css")
+	for _, needle := range []string{
+		"monitor-reset-counters", "'/api/admin/monitor/reset'", "monitor-reset-dialog",
+		"monitor-reset-cancel", "monitor-reset-confirm", "monitor-reset-error",
+		"aria-modal", "metrics_reset_at", "累计计数器已落库，重启不清零",
+		"resetBaselineText", "MCP 检索调用（mcp_search_total）", "HTTP 请求（http_requests_total）",
+		"质量门失败率", "reset 不清空、不解除熔断",
+	} {
+		if !strings.Contains(monitor, needle) {
+			t.Errorf("admin-monitor.js missing monitor counter reset hook %q", needle)
+		}
+	}
+	for _, needle := range []string{".mon-reset-overlay", ".mon-reset-dialog", ".mon-reset-error", ".mon-head-actions"} {
+		if !strings.Contains(consoleCSS, needle) {
+			t.Errorf("admin-console.css missing reset style %q", needle)
+		}
+	}
+}
+
 func readAsset(t *testing.T, name string) string {
 	t.Helper()
 	raw, err := Assets.ReadFile(name)

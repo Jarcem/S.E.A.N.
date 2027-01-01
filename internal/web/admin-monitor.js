@@ -73,6 +73,9 @@
   var submitting = false;
   var tooltipShowTimer = null;
   var suppressScrollUntil = 0;
+  var resetDialog = null;
+  var resetDialogKeyHandler = null;
+  var resetDialogState = { open: false, busy: false, trigger: null };
 
   // ===========================================================================
   // 基础工具（与 admin.js 的约定一致：动态文本只走 DOM 文本节点）
@@ -846,6 +849,108 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  // 累计计数器手动重置（设计稿 §4.9）：确认层打开期间暂停重绘。
+  function resetBaselineText(ctx) {
+    var resetAt = ctx && ctx.m ? ctx.m.metrics_reset_at : null;
+    return resetAt ? fmtTime(resetAt) : '尚未重置';
+  }
+
+  function resetFocusables() {
+    if (!resetDialog) return [];
+    return Array.prototype.slice.call(resetDialog.querySelectorAll('button'));
+  }
+
+  function closeResetDialog(restoreFocus) {
+    if (resetDialog) {
+      if (resetDialogKeyHandler) resetDialog.removeEventListener('keydown', resetDialogKeyHandler);
+      if (resetDialog.parentNode) resetDialog.parentNode.removeChild(resetDialog);
+    }
+    resetDialog = null;
+    resetDialogKeyHandler = null;
+    resetDialogState.open = false;
+    resetDialogState.busy = false;
+    var trigger = resetDialogState.trigger;
+    resetDialogState.trigger = null;
+    if (restoreFocus && trigger && typeof trigger.focus === 'function') {
+      try { trigger.focus(); } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  function submitResetCounters(ctx, confirmBtn, cancelBtn, errorEl) {
+    if (resetDialogState.busy) return;
+    resetDialogState.busy = true;
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    confirmBtn.textContent = '重置中…';
+    errorEl.hidden = true;
+    callApi(ctx.opts, '/api/admin/monitor/reset', { method: 'POST' }).then(function () {
+      resetDialogState.busy = false;
+      closeResetDialog(false);
+      showToast(ctx.opts, '累计计数已重置。', 'success');
+      reloadMonitor(ctx.opts);
+    }).catch(function (err) {
+      resetDialogState.busy = false;
+      confirmBtn.disabled = false;
+      cancelBtn.disabled = false;
+      confirmBtn.textContent = '确认重置';
+      var msg = (err && err.message) ? err.message : '重置失败';
+      if (err && err.status === 403) msg = '无权限：需要系统维护权限（system/* maintain）。';
+      errorEl.textContent = '重置失败：' + msg;
+      errorEl.hidden = false;
+      try { confirmBtn.focus(); } catch (e) { /* 忽略 */ }
+    });
+  }
+
+  function openResetDialog(ctx, trigger) {
+    if (resetDialogState.open) return;
+    resetDialogState.open = true;
+    resetDialogState.busy = false;
+    resetDialogState.trigger = trigger || null;
+    var errorEl = el('p', { class: 'mon-reset-error', id: 'monitor-reset-error', role: 'alert' }, '');
+    errorEl.hidden = true;
+    var cancelBtn = el('button', { class: 'btn btn-secondary', type: 'button', id: 'monitor-reset-cancel' }, '取消');
+    var confirmBtn = el('button', { class: 'btn btn-danger', type: 'button', id: 'monitor-reset-confirm' }, '确认重置');
+    var dialog = el('div', { class: 'mon-reset-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'monitor-reset-title', 'aria-describedby': 'monitor-reset-desc', tabindex: '-1' },
+      el('h2', { id: 'monitor-reset-title' }, '重置累计计数？'),
+      el('div', { id: 'monitor-reset-desc' },
+        el('p', null, '将把以下累计计数器归零（重启后仍保持已归零状态）：'),
+        el('ul', null,
+          el('li', null, 'MCP 检索调用（mcp_search_total）'),
+          el('li', null, 'MCP 提案调用（mcp_propose_total）'),
+          el('li', null, 'MCP 错误合计（mcp_search_error_total + mcp_propose_error_total）'),
+          el('li', null, 'HTTP 请求（http_requests_total）')),
+        el('p', null, '不影响知识、检索与反馈记录、审计、调度历史、预算与使用率；质量门失败率与熔断状态不会清空或解除。操作会写入审计，且不可撤销。'),
+        el('p', { class: 'mon-reset-hint' }, '重置后刷新页面会让 HTTP 请求计数从 0 重新累计，显示 1 或更多属于正常。')),
+      errorEl,
+      el('div', { class: 'mon-reset-actions' }, cancelBtn, confirmBtn));
+    var overlay = el('div', { class: 'mon-reset-overlay', id: 'monitor-reset-dialog' }, dialog);
+    overlay.addEventListener('mousedown', function (e) {
+      if (e.target === overlay) { closeResetDialog(true); reloadMonitor(ctx.opts); }
+    });
+    cancelBtn.addEventListener('click', function () { closeResetDialog(true); reloadMonitor(ctx.opts); });
+    confirmBtn.addEventListener('click', function () { submitResetCounters(ctx, confirmBtn, cancelBtn, errorEl); });
+    resetDialogKeyHandler = function (e) {
+      if (e.key === 'Escape' || e.key === 'Esc') {
+        if (resetDialogState.busy) return;
+        e.preventDefault();
+        closeResetDialog(true);
+        reloadMonitor(ctx.opts);
+        return;
+      }
+      if (e.key === 'Tab') {
+        var f = resetFocusables();
+        if (!f.length) return;
+        var first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+    overlay.addEventListener('keydown', resetDialogKeyHandler);
+    resetDialog = overlay;
+    document.body.appendChild(overlay);
+    try { cancelBtn.focus(); } catch (e) { /* 忽略 */ }
+  }
+
   function fetchJson(path, options) {
     var o = options || {};
     var init = { method: o.method || 'GET', credentials: 'include', headers: {} };
@@ -1087,7 +1192,7 @@
       flag: searchErr !== null ? (searchErr > 0 ? { text: '错误 ' + fmtInt(searchErr), tone: 'danger' } : { text: '无错误', tone: 'ok' }) : null,
       sub: '错误率 ' + searchErrRate,
       tip: tipSpec('MCP 检索调用', 'mcp_search_total',
-        ['search_knowledge 的进程内累计调用次数；服务重启后归零。',
+        ['search_knowledge 的累计调用次数（已落库，重启不清零）；自上次重置（' + resetBaselineText(ctx) + '）起累计。',
           '错误率 = mcp_search_error_total / mcp_search_total',
           '当前：错误 ' + fmtInt(searchErr) + ' / 调用 ' + fmtInt(searchTotal) + ' = ' + searchErrRate],
         '数据来源：/api/admin/monitor · 每 15 秒刷新')
@@ -1099,7 +1204,7 @@
       flag: proposeErr !== null ? (proposeErr > 0 ? { text: '错误 ' + fmtInt(proposeErr), tone: 'danger' } : { text: '无错误', tone: 'ok' }) : null,
       sub: '错误率 ' + proposeErrRate,
       tip: tipSpec('MCP 提案调用', 'mcp_propose_total',
-        ['propose_knowledge 的进程内累计调用次数；服务重启后归零。',
+        ['propose_knowledge 的累计调用次数（已落库，重启不清零）；自上次重置（' + resetBaselineText(ctx) + '）起累计。',
           '错误率 = mcp_propose_error_total / mcp_propose_total',
           '当前：错误 ' + fmtInt(proposeErr) + ' / 调用 ' + fmtInt(proposeTotal) + ' = ' + proposeErrRate],
         '数据来源：/api/admin/monitor · 每 15 秒刷新')
@@ -1193,9 +1298,9 @@
       key: 'kpi-http', label: 'HTTP 请求', icon: 'activity', tone: 'indigo',
       value: fmtInt(httpTotal),
       flag: null,
-      sub: '进程内累计',
+      sub: '累计（已落库）',
       tip: tipSpec('HTTP 请求总数', 'http_requests_total',
-        ['进程内累计 HTTP 请求数；服务重启后归零。',
+        ['累计 HTTP 请求数（已落库，重启不清零）；自上次重置（' + resetBaselineText(ctx) + '）起累计。',
           '含管理端、MCP HTTP 与 Agent HTTP 接口。'],
         '数据来源：/api/admin/monitor')
     });
@@ -1229,13 +1334,17 @@
 
   function buildKpis(ctx) {
     var specs = buildKpiSpecs(ctx);
+    var resetBtn = el('button', { class: 'btn btn-secondary btn-sm mon-reset-btn', id: 'monitor-reset-counters', type: 'button', 'aria-haspopup': 'dialog' }, '重置累计');
+    resetBtn.addEventListener('click', function () { openResetDialog(ctx, resetBtn); });
     return el('section', { class: 'card mon-card mon-kpi-card', id: 'monitor-metrics', 'aria-label': '关键指标' },
       el('div', { class: 'mon-head' },
         el('div', { class: 'mon-head-title' },
           el('span', { class: 'mon-head-icon' }, icon('gauge')),
           el('h2', null, '关键指标'),
           badge(specs.length + ' 项', 'neutral')),
-        el('span', { class: 'mon-head-note' }, '进程内累计计数器，服务重启后归零 · 悬停 ⓘ 查看口径')),
+        el('div', { class: 'mon-head-actions' },
+          el('span', { class: 'mon-head-note' }, '累计计数器已落库，重启不清零 · 上次重置：' + resetBaselineText(ctx)),
+          resetBtn)),
       el('div', { class: 'mon-kpi-grid', id: 'monitor-kpis' }, specs.map(function (s) { return kpiTile(ctx, s); })));
   }
 
@@ -1705,6 +1814,7 @@
       gate ? ['failures / attempts', '= ' + fmtInt(failures) + ' / ' + fmtInt(attempts) + ' = ' + rateText,
         '达到熔断阈值时自动发布质量门强制转人工复核。',
         '当前熔断阈值 ' + formatConfidence(threshold) + '；状态：' + (gateOpen ? '已熔断' : '未熔断') + '。',
+        '最近 20 次自动发布质量门结果；已落库，重启保留；reset 不清空、不解除熔断。',
         (attempts !== null && attempts <= 0 ? '当前尝试数为 0，显示 —（不显示 0%）。' : '')]
         : ['monitor.gate 未返回。'],
       '数据来源：/api/admin/monitor');
@@ -2947,6 +3057,7 @@
     if (!root) return;
     opts = isObj(opts) ? opts : {};
     ensureTooltip();
+    if (resetDialogState.open) return;
     if (!isObj(m)) {
       root.replaceChildren(errorState('运行监控响应为空或格式无法识别。', opts));
       root.setAttribute('aria-busy', 'false');

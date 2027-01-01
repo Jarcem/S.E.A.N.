@@ -38,6 +38,7 @@ var tables = []string{
 	"error_citation_review",
 	"knowledge_conflict", "knowledge_classification", "wiki_change_event",
 	"wiki_draft", "wiki_summary_card", "wiki_hint_event", "agent_turn",
+	"metric_counter",
 	"scheduler_job", "scheduler_run",
 }
 

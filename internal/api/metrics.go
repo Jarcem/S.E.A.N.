@@ -46,6 +46,38 @@ func (m *metricSet) Inc(key string) {
 	m.mu.Unlock()
 }
 
+// IncAndGet increments a counter and returns its new value. The persisted
+// monitor counters use the returned absolute value for their write-through.
+func (m *metricSet) IncAndGet(key string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.counters[key]++
+	return m.counters[key]
+}
+
+// SetCounter sets one counter to an absolute value (startup restore).
+func (m *metricSet) SetCounter(key string, v int64) {
+	m.mu.Lock()
+	m.counters[key] = v
+	m.mu.Unlock()
+}
+
+// CounterValue returns one counter's current value.
+func (m *metricSet) CounterValue(key string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.counters[key]
+}
+
+// ResetCounters zeroes the named counters (manual monitor reset).
+func (m *metricSet) ResetCounters(keys []string) {
+	m.mu.Lock()
+	for _, key := range keys {
+		m.counters[key] = 0
+	}
+	m.mu.Unlock()
+}
+
 func (m *metricSet) Add(key string, delta int64) {
 	m.mu.Lock()
 	m.counters[key] += delta

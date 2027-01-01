@@ -22,7 +22,7 @@ func (s *Service) createReviewTicket(ctx context.Context, k domain.Knowledge, de
 func (s *Service) rollbackPublish(ctx context.Context, knowledgeID string) {
 	_, _ = s.St.UpdateKnowledgeStatus(ctx, knowledgeID, "provisional")
 	_ = s.deleteIndexedKnowledge(ctx, []string{knowledgeID})
-	s.gate.record(false, s.MVP.CircuitBreakerPct)
+	s.recordGate(ctx, false)
 }
 
 // CorrectKnowledge applies a correction to an existing knowledge item, bumps its
@@ -166,7 +166,7 @@ func (s *Service) decideKnowledge(ctx context.Context, knowledgeID, ticketID, de
 	if err := s.publishWiki(ctx, k); err != nil {
 		return err
 	}
-	s.gate.record(true, s.MVP.CircuitBreakerPct)
+	s.recordGate(ctx, true)
 	if ticketID != "" {
 		if _, _, err := s.St.DecideDecisionTicket(ctx, ticketID, "approved", actor, note); err != nil {
 			return err

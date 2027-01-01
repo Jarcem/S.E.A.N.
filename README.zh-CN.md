@@ -438,6 +438,8 @@ POST /api/events/turn-concluded
 - **治理与实验** — 近 30 天检索采纳与噪声、按 `activation_enabled` 的 on/off 分组、任务结果与人工错误引用复核表单；AUC 使用率与 Wiki-Hint 指标；SNN 激活层参数与图谱摘要；索引对账。指标定义收在 tooltip 或折叠块中。
 - **调度与审计** — 全宽的 `scheduler_run` 最近运行表（最新在前；默认显示最近 6 条，「显示全部 N 条」展开其余，最多 100 条）、最近激活 traces（紧凑行）与审计时间线。
 
+**累计计数器落库与重置** — 5 个累计计数器（MCP 检索调用、MCP 提案调用、MCP 检索错误、MCP 提案错误与 HTTP 请求）同步写入 `metric_counter` 表（schema v6），启动时恢复，服务重启不再归零；质量门失败率窗口（最近 20 次自动发布质量门结果）同样持久化在 `settings.gate_circuit_state` 并在启动时恢复。关键指标卡中的「重置累计」按钮（admin + `system/*` maintain）经确认后只清零这 5 个计数器，写入含重置前值的 `monitor_counter_reset` 审计，并在监控接口暴露 `metrics_reset_at`；不会清空质量门窗口、不会解除已熔断的熔断器，也不删除知识、检索、反馈、审计或调度历史。重置后的刷新请求会让 HTTP 请求计数从 0 重新累计。
+
 ⓘ 按钮在悬停或键盘聚焦时显示说明，`Esc` 或滚动关闭。自动刷新会保留滚动位置、`<details>` 展开状态、当前 tooltip 焦点与错误引用复核表单草稿。布局在 1181 / 1024 / 901 / 721 / 560 px 断点自适应：KPI 从 6 列降为 4/3/2 列，环形指标从 8 列降为 4/2 列；390 px 下无横向溢出。
 
 **Embedding 状态横幅**：当 `embedding_status` 不是 `ok` 时，所有管理端页面顶部显示紧凑两行的全局横幅（高约 60–70 px），展示当前 / 索引模型与维度、重建进度、最近错误与建议操作；横幅读取 `GET /api/admin/system-status`，因此所有管理员角色都能看到；状态同时用文字与颜色表达。监控页的「系统与存储」卡片还会显示 Embedding 基线环。
@@ -719,7 +721,8 @@ curl -X POST "http://127.0.0.1:8000/api/events/turn-concluded" \
 | GET/POST | `/api/admin/activation/graph-health` | SNN-V2 图健康、边/度数统计与 A/B 前置检查 |
 | POST/GET | `/api/admin/knowledge/{id}/links` | 添加 / 列出人工关联边（同 ACL；管理员发布权限） |
 | DELETE | `/api/admin/knowledge/{id}/links/{target}` | 移除人工关联边 |
-| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `feedback.error_citation`、`feedback.by_activation_enabled`、`usage`、`distill_budget`、`update` 更新检查状态、`storage` 存储块、`system.index` 与 `scheduler.recent_runs`） |
+| GET | `/api/admin/monitor` | 聚合运行监控总览（含 `feedback.error_citation`、`feedback.by_activation_enabled`、`usage`、`distill_budget`、`update` 更新检查状态、`storage` 存储块、`system.index`、`scheduler.recent_runs`、`metrics` 中的累计计数器与 `metrics_reset_at`） |
+| POST | `/api/admin/monitor/reset` | 清零 5 个已落库的累计监控计数器（MCP 检索 / 提案 / 错误计数与 HTTP 请求）；权限 admin + `system/*` maintain；写含重置前值的 `monitor_counter_reset` 审计；不清空质量门窗口 / 熔断状态，不删除任何历史；返回 `{ok, reset_at, counters}` |
 | GET | `/api/admin/system-status` | 轻量只读系统状态：embedding 重建状态与操作指引，供 WebUI 全局横幅覆盖所有管理端角色（仅状态字段，不返回配置 / 密钥） |
 | POST | `/api/admin/backup` | 立即执行一次备份（与定时备份互斥，冲突返回 `409`；返回 `.db.gz` 的 `backup_path`，成功后自动裁剪） |
 | POST | `/api/admin/error-citation/reviews` | 提交/更新人工错误引用复核（仅 adopted 项；不能自复核；管理员 approve） |

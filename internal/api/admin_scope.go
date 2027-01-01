@@ -37,7 +37,7 @@ import (
 //   - Review decisions (ticket approve/reject, conflict resolve):
 //     knowledge/* + approve.
 //   - Operational maintenance (backup, wiki reconcile, activation weight
-//     import): system/* + maintain.
+//     import, monitor counter reset): system/* + maintain.
 //
 // An empty/non-identity scope with missing obj or act is denied (fail closed).
 type adminScope struct {

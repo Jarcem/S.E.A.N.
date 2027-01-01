@@ -887,7 +887,7 @@ func (s *Service) ProcessDistillationTask(ctx context.Context, taskID string) er
 			s.rollbackPublish(ctx, k.ID)
 			return fail(err)
 		}
-		s.gate.record(true, s.MVP.CircuitBreakerPct)
+		s.recordGate(ctx, true)
 	}
 	if classifyRec != nil {
 		_ = s.St.InsertKnowledgeClassification(ctx, *classifyRec)
@@ -1235,7 +1235,7 @@ func (s *Service) ProposeKnowledge(ctx context.Context, in ProposeInput, apiKeyI
 			s.rollbackPublish(ctx, k.ID)
 			return ProposeResult{}, err
 		}
-		s.gate.record(true, s.MVP.CircuitBreakerPct)
+		s.recordGate(ctx, true)
 	}
 	_ = s.audit(ctx, proposeActor, "knowledge_propose", "knowledge", id, aclPolicyID, "allow", fmt.Sprintf("status=%s", k.Status))
 	return ProposeResult{VersionID: id + "_v1", KnowledgeID: id, Status: k.Status, Next: "quality_gate"}, nil

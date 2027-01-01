@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jarcem/SEAN/internal/auth"
@@ -48,6 +49,12 @@ type Server struct {
 	keyLimiter   *keyLimiter
 	adminLimiter *ipLimiter
 	loginGuard   *loginFailureGuard
+
+	// Persisted runtime-monitor cumulative counters (design §4.9). The mutex
+	// serializes increments, retries and reset so reset cannot race a write-through.
+	monitorCounterMu     sync.Mutex
+	monitorCounterDirty  map[string]bool
+	monitorCounterLogged map[string]bool
 }
 
 type ctxKey string
@@ -105,10 +112,13 @@ func New(ctx context.Context, svc *service.Service, st *store.Store, cfg config.
 	}
 	s := &Server{
 		Svc: svc, St: st, Cfg: cfg, Auth: enf, Sessions: auth.NewSessionStore(0), Mux: http.NewServeMux(), Metrics: newMetricSet(),
-		keyLimiter:   newKeyLimiter(cfg.KeyRateLimitQPS, cfg.KeyRateLimitBurst, cfg.KeyMaxConcurrent),
-		adminLimiter: newIPLimiter(time.Minute, cfg.AdminRateLimitPerMin),
-		loginGuard:   newLoginFailureGuard(cfg.LoginMaxFailures, time.Duration(cfg.LoginLockSeconds)*time.Second),
+		keyLimiter:           newKeyLimiter(cfg.KeyRateLimitQPS, cfg.KeyRateLimitBurst, cfg.KeyMaxConcurrent),
+		adminLimiter:         newIPLimiter(time.Minute, cfg.AdminRateLimitPerMin),
+		loginGuard:           newLoginFailureGuard(cfg.LoginMaxFailures, time.Duration(cfg.LoginLockSeconds)*time.Second),
+		monitorCounterDirty:  map[string]bool{},
+		monitorCounterLogged: map[string]bool{},
 	}
+	s.loadMonitorCounters(ctx)
 	s.register()
 	if err := s.ensureBootstrapAdmin(ctx); err != nil {
 		return nil, err
@@ -128,7 +138,7 @@ func (r *statusRecorder) WriteHeader(code int) {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.Metrics.Inc("http_requests_total")
+		s.bumpMonitorCounter(r.Context(), "http_requests_total")
 		start := time.Now()
 		sw := &statusRecorder{ResponseWriter: w, status: 200}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -264,6 +274,7 @@ func (s *Server) register() {
 	s.Mux.HandleFunc("GET /api/review/tickets", s.adminHandler(adminKnowledgeReadScope, s.handleListTickets))
 	s.Mux.HandleFunc("GET /api/activation/traces", s.adminHandler(adminKnowledgeReadScope, s.handleListTraces))
 	s.Mux.HandleFunc("GET /api/admin/monitor", s.adminHandler(adminKnowledgeReadScope, s.handleMonitor))
+	s.Mux.HandleFunc("POST /api/admin/monitor/reset", s.adminHandler(adminSystemMaintainScope, s.handleMonitorReset))
 	// Lightweight embedding index state for the WebUI global status banner.
 	// Identity-only admin scope: any authenticated admin may read it.
 	s.Mux.HandleFunc("GET /api/admin/system-status", s.adminHandler(adminIdentityScope, s.handleSystemStatus))

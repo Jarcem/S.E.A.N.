@@ -117,7 +117,7 @@ func (s *Service) PromoteObservations(ctx context.Context) (int, error) {
 		if err := s.publishWiki(ctx, k); err != nil {
 			return promoted, err
 		}
-		s.gate.record(true, s.MVP.CircuitBreakerPct)
+		s.recordGate(ctx, true)
 		_ = s.audit(ctx, actor, "knowledge_promoted", "knowledge", k.ID, k.ACLPolicyID, "allow", "observation complete")
 		promoted++
 	}

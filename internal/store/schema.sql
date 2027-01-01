@@ -483,3 +483,12 @@ CREATE TABLE IF NOT EXISTS wiki_hint_event (
 );
 CREATE INDEX IF NOT EXISTS idx_wiki_hint_event_session_turn ON wiki_hint_event(session_id, turn_id);
 CREATE INDEX IF NOT EXISTS idx_wiki_hint_event_created ON wiki_hint_event(created_at);
+
+-- Persisted cumulative counters shown on the admin runtime monitor (schema v6).
+-- Only the whitelisted monitor counters are stored here. /metrics labeled
+-- counters and histograms remain in-process. updated_at is RFC3339 (UTC).
+CREATE TABLE IF NOT EXISTS metric_counter (
+  name       TEXT PRIMARY KEY,
+  value      BIGINT NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);

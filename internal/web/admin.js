@@ -5576,7 +5576,7 @@
     var kpiSection = el('section', { class: 'card', id: 'monitor-metrics', 'aria-label': '关键指标' },
       el('div', { class: 'card-head' },
         el('h2', null, '关键指标'),
-        el('span', { class: 'muted small' }, '进程内计数器，服务重启后归零')),
+        el('span', { class: 'muted small' }, '累计计数器已落库，重启不清零')),
       el('div', { class: 'kpi-grid', id: 'monitor-kpis' }, renderMonitorKpis(m)));
     root.setAttribute('aria-busy', 'false');
     var distributions = renderMonitorDistributions(m);

@@ -130,6 +130,7 @@ func TestAdminScopeDeniedForNarrowAdminKeys(t *testing.T) {
 		{"POST", "/api/admin/conflicts/c_missing/resolve", map[string]any{}},
 		// Maintenance: system/* + maintain.
 		{"POST", "/api/admin/backup", map[string]any{}},
+		{"POST", "/api/admin/monitor/reset", map[string]any{}},
 		{"POST", "/api/admin/wiki/reconcile", map[string]any{}},
 		{"POST", "/api/admin/activation/weights/import", map[string]any{"schema_version": 1}},
 	}
@@ -461,6 +462,10 @@ func TestAdminScopeAllowsMatchingOperations(t *testing.T) {
 		resp, body = adminScopedRequest(t, http.DefaultClient, "POST", f.ts.URL+"/api/admin/activation/weights/import", maintainKey, map[string]any{"schema_version": 1})
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("system:maintain admin POST /api/admin/activation/weights/import = %d: %s, want 200", resp.StatusCode, body)
+		}
+		resp, body = adminScopedRequest(t, http.DefaultClient, "POST", f.ts.URL+"/api/admin/monitor/reset", maintainKey, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("system:maintain admin POST /api/admin/monitor/reset = %d: %s, want 200", resp.StatusCode, body)
 		}
 		for _, p := range []struct {
 			method, path string

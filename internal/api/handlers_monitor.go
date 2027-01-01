@@ -158,6 +158,7 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request, p auth.Pr
 	}
 
 	out["metrics"] = s.Metrics.snapshot()
+	out["metrics_reset_at"] = s.monitorCountersResetAt(ctx)
 
 	// Knowledge asset counts.
 	byStatus, _ := s.St.CountKnowledgeByStatus(ctx)

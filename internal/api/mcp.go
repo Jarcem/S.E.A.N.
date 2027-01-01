@@ -36,7 +36,7 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		if !s.can(p, "knowledge/*", "search", "search_knowledge") {
 			return nil, nil, errors.New("E4031: no permission to search knowledge")
 		}
-		s.Metrics.Inc("mcp_search_total")
+		s.bumpMonitorCounter(ctx, "mcp_search_total")
 		traceEnabled := args.TraceEnabled
 		if traceEnabled == nil && req != nil && req.Extra != nil {
 			switch strings.ToLower(strings.TrimSpace(req.Extra.Header.Get("X-Activation-Trace"))) {
@@ -54,7 +54,7 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		}
 		out, err := s.Svc.SearchKnowledge(ctx, args.Query, service.SearchOptions{ProjectID: args.ProjectID, KnowledgeDomain: args.KnowledgeDomain, PostID: args.PostID, SessionID: args.SessionID, HintID: args.HintID, ContractVersion: contractVersion, EntrySource: "mcp", APIKeyID: p.ID, TopK: args.TopK, IncludeEvidence: args.IncludeEvidence, ActivationEnabled: args.ActivationEnabled, TraceEnabled: traceEnabled}, s.allowedACLIDs(p))
 		if err != nil {
-			s.Metrics.Inc("mcp_search_error_total")
+			s.bumpMonitorCounter(ctx, "mcp_search_error_total")
 			return nil, nil, err
 		}
 		_ = s.St.InsertAudit(ctx, domainAuditFromPrincipal(p, "mcp_search", "knowledge", args.Query, p.ACLPolicyID, "allow", fmt.Sprintf("top_k=%d", args.TopK)))
@@ -70,10 +70,10 @@ func (s *Server) newMCPServer(p auth.Principal) *mcp.Server {
 		if args.KnowledgeDomain == "" {
 			args.KnowledgeDomain = "general"
 		}
-		s.Metrics.Inc("mcp_propose_total")
+		s.bumpMonitorCounter(ctx, "mcp_propose_total")
 		out, err := s.Svc.ProposeKnowledge(ctx, args, p.ID, p.ACLPolicyID)
 		if err != nil {
-			s.Metrics.Inc("mcp_propose_error_total")
+			s.bumpMonitorCounter(ctx, "mcp_propose_error_total")
 			return nil, nil, err
 		}
 		_ = s.St.InsertAudit(ctx, domainAuditFromPrincipal(p, "mcp_propose", "knowledge", out.KnowledgeID, p.ACLPolicyID, "allow", out.Status))

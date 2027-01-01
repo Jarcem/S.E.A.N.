@@ -106,6 +106,10 @@ func run() error {
 		_ = lc.Set(lifecycle.StateFailed, err.Error())
 		return err
 	}
+	// Persisted monitor counters retry failed write-throughs every 5s and are
+	// flushed on graceful shutdown / before a seamless auto-restart.
+	go srv.RunMonitorCounterRetry(ctx)
+	defer srv.FlushMonitorCounters(context.Background())
 	srv.Lifecycle = lc
 	restartCh := make(chan string, 1)
 	srv.RestartFunc = func(reason string) {
@@ -211,6 +215,7 @@ func run() error {
 			Action: "auto_restart", ResourceType: "service", ResourceID: "default", Decision: "allow",
 			Detail: fmt.Sprintf("reason=%s listener_handoff=%t sessions_handoff=%t", reason, listenerFile != nil, nonce != ""),
 		})
+		srv.FlushMonitorCounters(context.Background())
 		_ = st.Close()
 		extra := map[string]string{}
 		if nonce != "" {

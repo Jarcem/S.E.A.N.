@@ -1019,3 +1019,26 @@
   #panel-monitor .mon-kpi:hover { transform: none; }
   #mon-tooltip { transform: none; }
 }
+
+/* ==========================================================================
+   11. 累计计数器落库与手动重置（2026-12-31 追加）
+   ========================================================================== */
+#panel-monitor .mon-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; }
+#panel-monitor .mon-reset-btn { padding: 4px 9px; font-size: 11px; border-radius: 8px; white-space: nowrap; line-height: 1.5; }
+#panel-monitor .mon-reset-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.mon-reset-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(15, 23, 42, 0.46); }
+.mon-reset-dialog { width: min(480px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: #fff; color: #0f172a; border-radius: 14px; box-shadow: 0 22px 60px rgba(15, 23, 42, 0.28); padding: 18px 20px 16px; box-sizing: border-box; }
+.mon-reset-dialog h2 { margin: 0 0 8px; font-size: 16px; line-height: 1.4; }
+.mon-reset-dialog p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.65; color: #334155; }
+.mon-reset-dialog ul { margin: 0 0 10px; padding-left: 18px; font-size: 12px; line-height: 1.75; color: #334155; }
+.mon-reset-dialog .mon-reset-hint { color: #64748b; font-size: 11.5px; }
+.mon-reset-dialog .mon-reset-error { margin: 4px 0 8px; padding: 7px 9px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; }
+.mon-reset-dialog .mon-reset-error[hidden] { display: none; }
+.mon-reset-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.mon-reset-actions .btn { padding: 6px 12px; font-size: 12px; border-radius: 8px; }
+.mon-reset-actions .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 560px) {
+  .mon-reset-dialog { padding: 16px 14px 14px; }
+  .mon-reset-actions { justify-content: stretch; }
+  .mon-reset-actions .btn { flex: 1 1 auto; }
+}

@@ -739,12 +739,12 @@ func TestMigrateV4ToV5AddsIndexStateAndChunkMetaColumns(t *testing.T) {
 		t.Fatalf("idx_knowledge_index_dirty not created: %v", err)
 	}
 	v, err := st.SchemaVersion(ctx)
-	if err != nil || v != "5" {
-		t.Fatalf("schema version = %q err=%v, want 5", v, err)
+	if err != nil || v != "6" {
+		t.Fatalf("schema version = %q err=%v, want 6", v, err)
 	}
 	var versions int
-	if err := st.queryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&versions); err != nil || versions != 5 {
-		t.Fatalf("schema_migrations count = %d err=%v, want 5", versions, err)
+	if err := st.queryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&versions); err != nil || versions != 6 {
+		t.Fatalf("schema_migrations count = %d err=%v, want 6", versions, err)
 	}
 
 	// Legacy rows and embeddings survive the upgrade with default metadata.
@@ -798,7 +798,7 @@ func TestMigrateV4ToV5AddsIndexStateAndChunkMetaColumns(t *testing.T) {
 		t.Fatalf("idempotent backfill touched=%d err=%v, want 0", touched, err)
 	}
 
-	// Reopen keeps the migration idempotent and the schema at v5.
+	// Reopen keeps the migration idempotent and the schema at v6.
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -807,22 +807,22 @@ func TestMigrateV4ToV5AddsIndexStateAndChunkMetaColumns(t *testing.T) {
 		t.Fatalf("reopen migrated db: %v", err)
 	}
 	defer st2.Close()
-	if v, err := st2.SchemaVersion(ctx); err != nil || v != "5" {
-		t.Fatalf("schema version after reopen = %q err=%v", v, err)
+	if v, err := st2.SchemaVersion(ctx); err != nil || v != "6" {
+		t.Fatalf("schema version after reopen = %q err=%v, want 6", v, err)
 	}
 	var migrationRows int
 	if err := st2.queryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&migrationRows); err != nil {
 		t.Fatal(err)
-	} else if migrationRows != 5 {
-		t.Fatalf("schema_migrations rows after reopen = %d, want 5", migrationRows)
+	} else if migrationRows != 6 {
+		t.Fatalf("schema_migrations rows after reopen = %d, want 6", migrationRows)
 	}
 }
 
 func TestFreshSchemaHasV5IndexStateAndChunkMeta(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
-	if v, err := s.SchemaVersion(ctx); err != nil || v != "5" {
-		t.Fatalf("schema version = %q err=%v, want 5", v, err)
+	if v, err := s.SchemaVersion(ctx); err != nil || v != "6" {
+		t.Fatalf("schema version = %q err=%v, want 6", v, err)
 	}
 	var n int
 	if err := s.queryRow(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_knowledge_index_dirty'").Scan(&n); err != nil || n != 1 {

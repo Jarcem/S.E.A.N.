@@ -1,6 +1,6 @@
 # Changelog / 变更日志
 
-## Unreleased — 2027-01-01 · Persisted monitor counters and manual reset / 运行监控累计计数器落库与手动重置
+## v1.5.0 — 2027-01-01 · Persisted monitor counters and manual reset / 运行监控累计计数器落库与手动重置
 
 > 运行监控的 5 个累计计数器（`mcp_search_total`、`mcp_propose_total`、`mcp_search_error_total`、`mcp_propose_error_total`、`http_requests_total`）由进程内计数改为落库持久化，服务重启后继续累计；质量门失败率窗口（`gateCircuit` 最近 20 次结果）同样落库并在启动时恢复。新增管理员手动重置接口与管理台「重置累计」按钮。`schema_migrations` 由 v5 升至 v6（新增 `metric_counter` 表，纯新增，无数据回填）；不改变其他业务表、权限或审计语义。
 > The runtime monitor's five cumulative counters (`mcp_search_total`, `mcp_propose_total`, `mcp_search_error_total`, `mcp_propose_error_total`, `http_requests_total`) are now persisted in the `metric_counter` table and restored at startup; the quality-gate failure-rate window (last 20 `gateCircuit` outcomes) is also persisted. Adds an admin manual reset endpoint and a 重置累计 button. `schema_migrations` moves from v5 to v6 (new `metric_counter` table only, additive); no other business table, permission or audit semantics change.

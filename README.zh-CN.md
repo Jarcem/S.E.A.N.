@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.4.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.4.0">发布说明与下载</a></p>
+<p align="center"><strong>v1.5.0</strong> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.5.0">发布说明与下载</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN 不解决「资料查不到」的检索问题，而解决「经验留不住
 2. **信得过** —— 权限先于检索、证据可回查、质量门、冲突裁决、去重、低置信度降权、版本与审计；
 3. **越用越准** —— 采纳 / 拒绝反馈进入度量，SNN 联想召回、周期 Wiki 维护与归类重规划保持记忆新鲜。
 
-v1.4.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
+v1.5.0 把上述立意落成一条**可治理、可度量、可持续维护的记忆生命周期**：
 
 `每轮结论 → 提炼 → 质量门 → 冲突 / 去重 / 过期治理 → 发布 → 检索（SNN 联想）→ 采纳反馈 → 周期维护 / 归类重规划 → 再次复用`
 
@@ -83,17 +83,17 @@ v1.4.0 把上述立意落成一条**可治理、可度量、可持续维护的�
 
 > 仅保留最近 3 条更新记录；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### 2027-01-01 · v1.5.0：运行监控累计计数器落库与手动重置（v1.5.0）
+
+- **累计计数器落库** — 运行监控的 5 个累计计数器（MCP 检索调用、MCP 提案调用、MCP 检索错误、MCP 提案错误与 HTTP 请求）同步写入新增的 `metric_counter` 表（`schema_migrations` 升至 v6，纯新增），启动时恢复，服务重启不再归零；写失败保留内存值并每 5 秒重试，优雅退出 / 自重启前 flush；`/metrics` 中同源的 5 个无 label `_total` 跨重启保留。
+- **手动重置** — 新增 `POST /api/admin/monitor/reset`（admin + `system/*` maintain），只清零这 5 个累计计数器并写入含重置前值的 `monitor_counter_reset` 审计，返回 `{ok, reset_at, counters}`；`GET /api/admin/monitor` 新增 `metrics_reset_at`。运行监控的「关键指标」卡新增「重置累计」按钮与确认层。reset 不清空质量门窗口 / 不解除熔断、不删除历史；重置后的刷新请求会让 HTTP 请求计数从 0 重新累计。
+- **质量门窗口落库** — 最近 20 次自动发布质量门结果持久化到 `settings.gate_circuit_state`，启动时恢复并按当前阈值重算 `open`。升级后计数器与质量门窗口从空 / 0 开始，无历史回填。DSH 插件包仍为 1.2.0；Linux/Windows 目标为交叉编译与静态校验，macOS arm64/amd64 已完成原生冒烟。
+
 ### 2026-12-31 · v1.4.0：存储膨胀治理与管理台布局改版（v1.4.0）
 
 - **存储膨胀治理** — 周期任务改为每类一条固定行并带租约/心跳，`scheduler_run` 保留有界运行历史；`knowledge_index_state` 驱动脏集增量对账；LanceDB 写入改用 `merge_insert`，新增单飞 `/maintain` 与 `/stats`；备份改为 gzip（`.db.gz`）并按份数/总量裁剪、恢复前校验；Embedding 模型/维度变更进入 fail-closed 的重建状态机；`sean maintenance` 新增 `db vacuum`、`db prune-jobs`、`backup restore`、`legacy` 与 `index rebuild`；补齐存储指标、告警、WebUI 与 PostgreSQL 索引状态修复。`schema_migrations` 升至 v5（纯新增）。
 - **管理台布局改版** — 运行监控首屏收拢 12 个 KPI、8 个质量环、6 个系统环与 7 个系统数字，指标定义、原始计数与明细表下沉到「资产与队列 / 治理与实验 / 调度与审计」分组（最近运行默认显示 6 条，可展开全部）。配置页在保持 13 个配置组、121 个字段不变的前提下改为 5 个 Tab，支持语义分组、卡片级搜索、未保存标记与离开守卫，并用 `sessionStorage` 记住当前 Tab。两页均支持到 390 px 的响应式布局与基础键盘/ARIA 无障碍；Embedding 全局横幅改为紧凑两行。仅界面改版：不新增依赖、构建步骤，不改变 API、权限或审计。
 - **升级与兼容** — 首次 v5 启动前停止旧实例（旧二进制会重新产生重复周期链）；旧 `.db` 备份与既有运维配置继续有效；Embedding 模型/维度变更后需执行 `sean maintenance index rebuild --reembed`；LanceDB 是派生索引、可重建（C1/C2 仍不做）；DSH turn-hook 插件包仍为 1.2.0，保留在 v1.2.0 Release。Linux/Windows 目标为交叉编译与静态校验，macOS arm64/amd64 已完成原生冒烟。
-
-### 2026-12-31 · v1.3.1：可复用性复核原因拆分（v1.3.1）
-
-- **复核原因分开显示** — 蒸馏复核工单不再统一写“LLM 不可用或置信度低”，而是分别说明：LLM 未配置、LLM 调用失败、每日预算耗尽，或 `reusable_confidence X is below threshold Y`（附实际值与配置阈值）。同一条工单可同时列出 `confidence` 与 `reusable_confidence` 两道阈值的失败。
-- **失败日志有界** — LLM 调用失败会在服务端日志写入一行，包含 task、session、turn 范围以及压成单行、限制长度的错误摘要。工单只提示查看日志，不写入供应商原始响应、提示词或 API Key。
-- **兼容性** — 无数据库 schema、HTTP/MCP API、配置默认值或依赖变化；`schema_migrations` 保持 v4，DSH turn-hook 插件包仍为 1.2.0。
 
 ### 2026-12-30 · v1.3.0：主流 Agent 跨平台 turn-end 采集（v1.3.0）
 
@@ -589,7 +589,7 @@ MCP 客户端拉起 `sean.exe -stdio`，通过 stdio 交换 JSON-RPC。该模式
 
 #### 自动按会话捕获
 
-要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.4.0 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
+要实现“每轮结束自动入库”，安装 [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md) 里的 DSH 宿主插件。它监听 `turn/end`，把每个**已完成**轮次自动 POST 到 `POST /api/events/turn-concluded`，无需 Agent 自己调用 `propose_knowledge`。DSH 插件包在 v1.5.0 中未改动，仍为 1.2.0；可安装 [v1.2.0 Release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0) 附件中的预构建包 `sean-turn-hook-1.2.0.tgz`，或使用 `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook` 从源码安装。插件也已列入 DSH 官方插件目录。
 
 ```yaml
 - id: sean-turn-hook

@@ -15,7 +15,7 @@
   <a href="https://github.com/Jarcem/SEAN"><strong>GitHub</strong></a>
 </p>
 
-<p align="center"><strong>v1.4.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.4.0">Release notes &amp; download</a></p>
+<p align="center"><strong>v1.5.0</strong> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Jarcem/SEAN/releases/tag/v1.5.0">Release notes &amp; download</a></p>
 
 <br/>
 
@@ -43,7 +43,7 @@ SEAN is not about looking up documents. It is about memory that is kept, trusted
 2. **Trust** — permission-first retrieval, checkable evidence, a quality gate, conflict resolution, semantic dedupe, low-confidence down-weighting, versioning and audit.
 3. **Improve** — adoption and rejection feedback feed measurement; SNN associative recall, periodic LLM-Wiki maintenance and taxonomy replanning keep memory fresh.
 
-v1.4.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
+v1.5.0 turns this intent into a **governed, measurable, self-maintaining memory lifecycle**:
 
 `turn conclusion → distillation → quality gate → conflict / dedupe / expiry governance → publish → retrieval (SNN associative recall) → adoption feedback → periodic maintenance / taxonomy replanning → reuse`
 
@@ -83,17 +83,17 @@ v1.4.0 turns this intent into a **governed, measurable, self-maintaining memory 
 
 > Only the latest three update records are kept here; the full history is in [CHANGELOG.md](CHANGELOG.md).
 
+### 2027-01-01 · v1.5.0: persisted monitor counters and manual reset (v1.5.0)
+
+- **Persisted cumulative counters** — the five runtime-monitor counters (MCP search calls / propose calls / search errors / propose errors and HTTP requests) are written through to the new `metric_counter` table (`schema_migrations` v6, additive) and restored at startup, so they survive restarts; failed writes keep the in-memory value and retry every 5 s, and graceful shutdown / auto-restart flushes pending values. The scalar `/metrics` `_total` series share the same values.
+- **Manual reset** — new `POST /api/admin/monitor/reset` (admin + `system/*` maintain) zeroes exactly those five counters, writes a `monitor_counter_reset` audit with the previous values, and returns `{ok, reset_at, counters}`; `GET /api/admin/monitor` exposes `metrics_reset_at`. The monitor's 关键指标 card adds a 重置累计 button with a confirmation dialog. Reset does not clear the quality-gate window/breaker or history; a refresh after reset restarts the HTTP count from zero.
+- **Quality-gate window persistence** — the last 20 auto-publish quality-gate outcomes are stored in `settings.gate_circuit_state` and restored at startup (open recomputed from the current threshold). Upgrade starts both the counters and the gate window from empty/zero; no backfill. DSH plugin remains 1.2.0; Linux/Windows targets cross-compiled and verified, macOS arm64/amd64 smoke-tested natively.
+
 ### 2026-12-31 · v1.4.0: storage growth remediation and admin console layout redesign (v1.4.0)
 
 - **Storage growth remediation** — periodic jobs now run as one fixed row per job type with lease/heartbeat and bounded `scheduler_run` history; `knowledge_index_state` drives dirty-set incremental reconciliation; LanceDB writes use `merge_insert` with single-flight `/maintain` and `/stats`; backups are gzip (`.db.gz`) with count/size pruning and verified restore; an embedding model/dimension change enters a fail-closed rebuild state machine; `sean maintenance` adds `db vacuum`, `db prune-jobs`, `backup restore`, `legacy` and `index rebuild`; storage metrics, alerts, UI and the PostgreSQL index-state fix complete the release. `schema_migrations` moves to v5 (additive).
 - **Admin console layout redesign** — the runtime monitor puts 12 KPIs, 8 quality rings, 6 system rings and 7 system stats on the first screen, with definitions, raw counts and detail tables moved to lower groups (assets & queues / governance & experiments / scheduler & audit; recent runs show 6 by default and expand to all). Configuration is reorganized into five tabs across the same 13 groups and 121 fields, with semantic grouping, card-level search, unsaved-change markers and guards, and a `sessionStorage`-persisted tab. Both pages are responsive down to 390 px with basic keyboard/ARIA accessibility; the embedding banner is a compact two-line bar. Presentation only: no new dependencies, build step, API, permission or audit changes.
 - **Upgrade and compatibility** — stop old instances before the first v5 start (old binaries recreate duplicate periodic chains); old `.db` backups and persisted operations config remain valid; run `sean maintenance index rebuild --reembed` after an embedding model/dimension change; LanceDB is a derived, rebuildable index (C1/C2 remain out of scope); the DSH turn-hook package stays at 1.2.0 on the v1.2.0 release. Linux/Windows targets were cross-compiled and statically verified; macOS arm64/amd64 were smoke-tested natively.
-
-### 2026-12-31 · v1.3.1: clearer reusability review reasons (v1.3.1)
-
-- **Separate review-hold reasons** — distillation review tickets now state the actual cause instead of a combined “LLM unavailable or low confidence” message: LLM not configured, LLM call failure, exhausted daily budget, or `reusable_confidence X is below threshold Y` with the observed value and configured threshold. A ticket can show both the `confidence` and `reusable_confidence` failures.
-- **Bounded failure logs** — an LLM call failure writes one server-log line with task, session, turn range and a flattened, length-limited error summary. Tickets point to the logs instead of embedding provider responses, prompts or API keys.
-- **Compatibility** — no database schema, HTTP/MCP API, configuration default or dependency changes; `schema_migrations` stays at v4 and the DSH turn-hook package remains at 1.2.0.
 
 ### 2026-12-30 · v1.3.0: cross-platform turn-end hooks for mainstream agents (v1.3.0)
 
@@ -589,7 +589,7 @@ In DSH the tools appear as `mcp__sean__search_knowledge` and `mcp__sean__propose
 
 #### Automatic session-end capture
 
-For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.4.0; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
+For fully automatic per-session capture, install the DSH host plugin in [`integrations/dsh-turn-hook/`](integrations/dsh-turn-hook/README.md). It listens for `turn/end` and posts each **completed** turn to `POST /api/events/turn-concluded`, so knowledge is captured without the agent having to call `propose_knowledge` itself. The plugin package is unchanged at 1.2.0 in v1.5.0; install the prebuilt `sean-turn-hook-1.2.0.tgz` attached to the [v1.2.0 release](https://github.com/Jarcem/SEAN/releases/tag/v1.2.0), or install from source with `dsh plugin --profile web add github:Jarcem/SEAN#path:/integrations/dsh-turn-hook`. The plugin is also listed in the official DSH plugin catalog.
 
 ```yaml
 - id: sean-turn-hook

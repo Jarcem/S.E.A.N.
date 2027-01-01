@@ -6,7 +6,7 @@ SEAN is an early-stage self-hosted project. Security reports are taken seriously
 
 | Version | Supported |
 | --- | --- |
-| `v1.2.x` (latest release) | Best-effort security fixes |
+| `v1.5.x` (latest release) | Best-effort security fixes |
 | Older releases / `main` | May receive fixes, but no guarantee |
 
 ## Reporting a vulnerability
